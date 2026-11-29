@@ -1,0 +1,71 @@
+schema: spec-driven
+
+context: |
+  Language: tr
+  All artifacts must be written in tr.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  PROJE
+  FullEntegre: çok satıcı × çok pazaryeri e-ticaret entegrasyon uygulaması.
+  Tek binary, modüler monolit. Her kurulum tek bir firmaya aittir.
+  Go + Fiber + PostgreSQL.
+  Üç istemci: Qt masaüstü, React web, Flutter mobil.
+  Kullanıcının profesyonel yazılım tecrübesi yok; terimler tanımlanarak anlatılır.
+
+  BAĞLAYICI KARARLAR
+  Bütün mimari kararlar docs/02-architecture/adr/tr/ altında, 37 dosya.
+  İndeks: docs/02-architecture/adr/tr/README.md
+  Bir değişiklik planlanırken ilgili ADR okunur. Karara aykırı bir şey gerekiyorsa
+  önce yeni bir ADR yazılır; kod ADR'yi sessizce geçersiz kılmaz.
+
+  KATMANLAR
+  api -> application -> domain <- infrastructure
+  domain/ hiçbir şey import etmez (üçüncü parti yasak).
+  application/ pgx, fiber, zap, gobreaker, retryablehttp, validator import etmez.
+  modules/arch_test.go bu kuralları import testiyle zorlar.
+
+  MODÜL YAPISI
+  modules/<context>/module.go  — dışa açık tek yüz
+  modules/<context>/internal/{api,application,domain,infrastructure}
+  Modüller arası: senkron gateway (ADR-0012), asenkron outbox (ADR-0014).
+  Hiçbir modül başka modülün tablosunu okumaz; şema ayrımı ADR-0016.
+
+  DOSYA BAŞLIĞI
+  Her kod dosyası package satırından önce ROL ve KALIP yorumu taşır.
+  ROL: DRIVING ADAPTER | INBOUND PORT | OUTBOUND PORT | DRIVEN ADAPTER |
+       DOMAIN | COMPOSITION
+  KALIP: uygulanan GoF kalıbı ya da "-"
+  Klasör ve dosya adları "port" / "adapter" kelimelerini içermez.
+
+  GÜVENLİK
+  Güvenlik ve şifreleme yalnız Go standart kütüphanesiyle (ADR-0022).
+  28 kural ADR-0036'da. En kritiği kayıt sahipliği: hiçbir sorgu yalnız id ile
+  çalışmaz, her sorgu satıcı kimliğiyle birlikte çalışır.
+  Hiçbir kimlik bilgisi koda, belgeye, log'a ya da commit'e yazılmaz.
+
+  BELGE DİSİPLİNİ
+  Bir dosya = bir soruya cevap. Terimler İngilizce, anlatım Türkçe.
+  Diyagramlar Mermaid. Aforizma ve vurucu tek cümle yazılmaz; düz teknik anlatım.
+  Karar değişirse dosya yeniden yazılır, altına ekleme yapılmaz.
+
+rules:
+  proposal:
+    - Hangi ADR'lere dayandığını ve hangisini değiştirdiğini açıkça yaz.
+    - Kapsam dışında kalanı ayrı bir başlıkta say.
+  design:
+    - Her tasarım kararında "neden diğerini seçmedik" bölümü bulunsun.
+    - Katman ve modül yerleşimini dosya yoluyla göster.
+    - Mimari bir karar değişiyorsa design.md'de değil, yeni bir ADR'de yazılır.
+  tasks:
+    - Görevleri en fazla iki saatlik parçalara böl.
+    - Her kod görevinde dosya başlığı (ROL/KALIP) yazımı da görev kapsamındadır.
+    - Test görevi ayrı madde olarak yazılır; "sonra test yazılır" denmez.
+  specs:
+    - Davranışı kullanıcı gözünden yaz; SQL ve paket adı spec'e girmez.
+
+operations:
+  apply:
+    guidance:
+      - Kod yazarken ilgili ADR'yi önce oku.
+      - Her yeni dosyaya ROL ve KALIP başlığını ekle.
+      - Her yeni HTTP ucu openapi.yaml'a da yazılır (ADR-0035).

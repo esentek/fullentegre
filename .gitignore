@@ -1,0 +1,48 @@
+# Sırlar — ADR-0022
+.env
+.env.local
+*.key
+*.pem
+
+# Go derleme çıktıları
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/FullEntegre/backend/bin/
+
+# Yedek dosyaları — ADR-0031
+*.dump
+*.sql.gz
+*.backup
+
+# Node / React
+node_modules/
+dist/
+build/
+.vite/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+
+# Qt / C++
+*.o
+*.obj
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+CMakeCache.txt
+CMakeFiles/
+/FullEntegre/desktop/build*/
+
+# IDE ve işletim sistemi
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

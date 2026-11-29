@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 110" width="640" height="110" role="img" aria-label="Pazaryeri API'si upstream, Listeleme downstream, arada anti-corruption layer çeviri katmanı">
+  <defs>
+    <marker id="m5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8f8fb0"/>
+    </marker>
+    <style>
+      .p  { fill:#13112a; stroke:#2a2748; stroke-width:1; }
+      .b  { fill:#0d0b1f; stroke:#e8613c; stroke-width:1.6; }
+      .g  { fill:none; stroke:#5a5a7a; stroke-width:1.2; stroke-dasharray:5 4; }
+      .t  { font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#f0f0f5; text-anchor:middle; }
+      .t2 { font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#9a9ab5; text-anchor:middle; }
+      .l  { stroke:#8f8fb0; stroke-width:1.5; fill:none; }
+      .c  { fill:#13112a; stroke:#4a4770; stroke-width:1; }
+      .ct { font:10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#d6d6e4; text-anchor:middle; }
+      .u  { font:600 10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#e8613c; text-anchor:middle; }
+      .n  { font:10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#7d7d9c; text-anchor:middle; }
+    </style>
+  </defs>
+  <rect class="p" x="4" y="4" width="632" height="102" rx="10"/>
+  <path class="l" d="M 230 55 L 404 55" marker-end="url(#m5)"/>
+  <text class="u" x="244" y="44">U</text>
+  <text class="u" x="394" y="44">D</text>
+  <rect class="g" x="50" y="32" width="180" height="46" rx="7"/>
+  <text class="t2" x="140" y="60">pazaryeri API'si</text>
+  <rect class="b" x="410" y="32" width="180" height="46" rx="7"/>
+  <text class="t" x="500" y="60">Listeleme</text>
+  <rect class="c" x="342" y="45" width="56" height="20" rx="4"/>
+  <text class="ct" x="370" y="59">ACL</text>
+  <text class="n" x="320" y="88">çeviri katmanı Listeleme'nin kenarında durur</text>
+</svg>

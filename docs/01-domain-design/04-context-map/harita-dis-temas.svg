@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 560" width="880" height="560" role="img" aria-label="Beş dış sistem ve bunlara bakan beş context; her temasta bir anti-corruption layer">
+  <defs>
+    <marker id="ok3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8f8fb0"/>
+    </marker>
+    <style>
+      .panel { fill:#13112a; stroke:#2a2748; stroke-width:1; }
+      .box   { fill:#0d0b1f; stroke:#4a4770; stroke-width:1.4; }
+      .core  { stroke:#e8613c; stroke-width:2; }
+      .dis   { fill:none; stroke:#5a5a7a; stroke-width:1.2; stroke-dasharray:5 4; }
+      .nm    { font:600 15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#f0f0f5; text-anchor:middle; }
+      .dn    { font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#9a9ab5; text-anchor:middle; }
+      .rl    { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#9a9ab5; text-anchor:middle; }
+      .rlc   { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#e8613c; text-anchor:middle; }
+      .ln    { stroke:#8f8fb0; stroke-width:1.5; fill:none; }
+      .chip  { fill:#13112a; stroke:#4a4770; stroke-width:1; }
+      .cht   { font:10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#d6d6e4; text-anchor:middle; }
+      .lg    { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#7d7d9c; }
+      .ttl   { font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#c9c9da; }
+      .hdr   { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#7d7d9c; text-anchor:middle; }
+    </style>
+  </defs>
+
+  <rect class="panel" x="8" y="8" width="864" height="544" rx="12"/>
+  <text class="ttl" x="32" y="34">Harita C · dış sistemlerle temas</text>
+  <text class="hdr" x="140" y="52">bizim olmayan sistemler</text>
+  <text class="hdr" x="720" y="52">dışarıya bakan context'ler</text>
+
+  <!-- kenarlar -->
+  <path class="ln" d="M 240 86 L 614 86" marker-end="url(#ok3)"/>
+  <path class="ln" d="M 240 100 L 330 100 L 330 166 L 614 166" marker-end="url(#ok3)"/>
+  <path class="ln" d="M 240 216 L 430 216 L 430 244 L 614 244" marker-end="url(#ok3)"/>
+  <path class="ln" d="M 240 316 L 490 316 L 490 268 L 614 268" marker-end="url(#ok3)"/>
+  <path class="ln" d="M 240 396 L 430 396 L 430 386 L 614 386" marker-end="url(#ok3)"/>
+  <path class="ln" d="M 240 476 L 430 476 L 430 466 L 614 466" marker-end="url(#ok3)"/>
+
+  <!-- ilişki tipi kutucukları -->
+  <g><rect class="chip" x="552" y="76" width="52" height="20" rx="4"/><text class="cht" x="578" y="90">ACL</text></g>
+  <g><rect class="chip" x="552" y="156" width="52" height="20" rx="4"/><text class="cht" x="578" y="170">ACL</text></g>
+  <g><rect class="chip" x="552" y="234" width="52" height="20" rx="4"/><text class="cht" x="578" y="248">ACL</text></g>
+  <g><rect class="chip" x="528" y="258" width="76" height="20" rx="4"/><text class="cht" x="566" y="272">ACL + CF</text></g>
+  <g><rect class="chip" x="552" y="376" width="52" height="20" rx="4"/><text class="cht" x="578" y="390">ACL</text></g>
+  <g><rect class="chip" x="552" y="456" width="52" height="20" rx="4"/><text class="cht" x="578" y="470">ACL</text></g>
+
+  <!-- dış sistemler -->
+  <g><rect class="dis" x="40" y="60" width="200" height="52" rx="8"/>
+     <text class="dn" x="140" y="82">pazaryeri ve site</text><text class="dn" x="140" y="98">API'leri</text></g>
+  <g><rect class="dis" x="40" y="190" width="200" height="52" rx="8"/>
+     <text class="dn" x="140" y="221">kargo servisi</text></g>
+  <g><rect class="dis" x="40" y="290" width="200" height="52" rx="8"/>
+     <text class="dn" x="140" y="312">pazaryerinin</text><text class="dn" x="140" y="328">anlaşmalı kargosu</text></g>
+  <g><rect class="dis" x="40" y="370" width="200" height="52" rx="8"/>
+     <text class="dn" x="140" y="401">fatura entegrasyonu</text></g>
+  <g><rect class="dis" x="40" y="450" width="200" height="52" rx="8"/>
+     <text class="dn" x="140" y="481">tedarikçi XML'i</text></g>
+
+  <!-- context'ler -->
+  <g><rect class="box core" x="620" y="60" width="200" height="52" rx="8"/>
+     <text class="nm" x="720" y="83">Listeleme</text><text class="rlc" x="720" y="101">core</text></g>
+  <g><rect class="box core" x="620" y="140" width="200" height="52" rx="8"/>
+     <text class="nm" x="720" y="163">Sipariş</text><text class="rlc" x="720" y="181">core</text></g>
+  <g><rect class="box" x="620" y="230" width="200" height="52" rx="8"/>
+     <text class="nm" x="720" y="253">Kargo</text><text class="rl" x="720" y="271">generic</text></g>
+  <g><rect class="box" x="620" y="360" width="200" height="52" rx="8"/>
+     <text class="nm" x="720" y="383">Faturalandırma</text><text class="rl" x="720" y="401">generic</text></g>
+  <g><rect class="box" x="620" y="440" width="200" height="52" rx="8"/>
+     <text class="nm" x="720" y="463">Stoksuz tedarik</text><text class="rl" x="720" y="481">supporting</text></g>
+
+  <text class="lg" x="32" y="534">Kutucuk context tarafında duruyor, çünkü çeviri katmanı bizim: ACL Anti-Corruption Layer · CF Conformist, olduğu gibi kabul</text>
+</svg>

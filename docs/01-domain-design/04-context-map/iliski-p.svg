@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 110" width="640" height="110" role="img" aria-label="Sipariş ile Stok arasında iki yönlü Partnership ilişkisi, upstream yok">
+  <defs>
+    <marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8f8fb0"/>
+    </marker>
+    <style>
+      .p  { fill:#13112a; stroke:#2a2748; stroke-width:1; }
+      .b  { fill:#0d0b1f; stroke:#e8613c; stroke-width:1.6; }
+      .t  { font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#f0f0f5; text-anchor:middle; }
+      .l  { stroke:#8f8fb0; stroke-width:1.5; fill:none; }
+      .c  { fill:#13112a; stroke:#4a4770; stroke-width:1; }
+      .ct { font:10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#d6d6e4; text-anchor:middle; }
+      .n  { font:10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#7d7d9c; text-anchor:middle; }
+    </style>
+  </defs>
+  <rect class="p" x="4" y="4" width="632" height="102" rx="10"/>
+  <path class="l" d="M 236 55 L 398 55" marker-start="url(#m2)" marker-end="url(#m2)"/>
+  <rect class="b" x="50" y="32" width="180" height="46" rx="7"/>
+  <text class="t" x="140" y="60">Sipariş</text>
+  <rect class="b" x="410" y="32" width="180" height="46" rx="7"/>
+  <text class="t" x="500" y="60">Stok</text>
+  <rect class="c" x="303" y="45" width="34" height="20" rx="4"/>
+  <text class="ct" x="320" y="59">P</text>
+  <text class="n" x="320" y="88">U / D yok · iki taraf da upstream değil</text>
+</svg>
