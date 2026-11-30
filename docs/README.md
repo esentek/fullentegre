@@ -115,7 +115,7 @@ Klasörler okuma sırasına göre numaralı. İlk üçü projeyi anlamak için, 
 ikisi kullanmak için.
 
 ```
-  FullEntegre/                 kod
+  fullentegre/                 kod
   docs/
     README.md                  bu dosya
     01-domain-design/          isin kendisi — problem uzayi

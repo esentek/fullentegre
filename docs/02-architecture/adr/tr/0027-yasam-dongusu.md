@@ -44,9 +44,9 @@ edilmiyor.
 ### Kapanış (graceful shutdown)
 
 ```go
-rootCtx, iptal := signal.NotifyContext(context.Background(),
+rootCtx, cancel := signal.NotifyContext(context.Background(),
     os.Interrupt, syscall.SIGTERM)
-defer iptal()
+defer cancel()
 ```
 
 `rootCtx` bütün arka plan işlerine geçiyor. `Ctrl+C` ya da `SIGTERM` geldiğinde:
@@ -74,10 +74,10 @@ kaldığı yerden devam ediyor.
 İki uç, `api/` katmanında:
 
 ```
-GET /saglik/canli    süreç ayakta mı
+GET /health/live     süreç ayakta mı
                      her zaman 200 döner, hiçbir şeye bağımlı değil
 
-GET /saglik/hazir    istek alabilir durumda mı
+GET /health/ready    istek alabilir durumda mı
                      veritabanına basit bir sorgu atar
                      migration tamam mı kontrol eder
                      başarısızsa 503
@@ -93,13 +93,13 @@ Masaüstü istemci bu uçları kullanarak "arka uç hazır" göstergesi göstere
 Her goroutine turu `recover` ile sarılır:
 
 ```go
-func (p *Poller) turAt(ctx context.Context) {
+func (p *Poller) runOnce(ctx context.Context) {
     defer func() {
         if r := recover(); r != nil {
-            p.log.Error("tur panik", "ad", p.ad, "panik", r)
+            p.log.Error("tur panik", "ad", p.name, "panik", r)
         }
     }()
-    p.is(ctx)
+    p.work(ctx)
 }
 ```
 
@@ -135,7 +135,7 @@ gerekiyor.
 
 ### Tek sağlık kontrolü ucu
 
-`GET /saglik` tek uç. İki durumu ayırt edemiyor; açılış sırasında "ayakta ama
+`GET /health` tek uç. İki durumu ayırt edemiyor; açılış sırasında "ayakta ama
 hazır değil" durumu "çökmüş" ile aynı görünüyor.
 
 ### `init()` ile otomatik başlatma

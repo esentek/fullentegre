@@ -23,7 +23,7 @@ Senkron modüller arası çağrı gateway üzerinden yapılır. Üç kural:
 ```
 modules/siparis/internal/application/stock_reducer.go
     type StockReducer interface {
-        Dus(ctx context.Context, satici SellerID, barkod Barkod, adet int) error
+        Reduce(ctx context.Context, sellerID SellerID, barcode Barcode, quantity int) error
     }
 
 modules/siparis/internal/infrastructure/stokgw/reducer.go
@@ -52,7 +52,7 @@ sequenceDiagram
     participant S as Sipariş
     participant K as Stok
     S->>S: tx1 aç · kaydet · tx1 kapat
-    S->>K: Dus(satici, barkod, adet)
+    S->>K: Reduce(sellerID, barcode, quantity)
     K->>K: tx2 aç · düş · tx2 kapat
     K-->>S: error / nil
 ```

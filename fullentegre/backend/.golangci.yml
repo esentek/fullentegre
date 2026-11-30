@@ -1,0 +1,57 @@
+# golangci-lint yapılandırması — ADR-0030
+#
+# Burada etkinleştirilen denetleyiciler, ADR-0036'nın makine tarafından
+# zorlanabilen kurallarını karşılar. İnsan denetimine bırakılan kural
+# güvenilmez bir kuraldır.
+
+version: "2"
+
+linters:
+  default: none
+  enable:
+    # ADR-0036: güvenlik kalıpları — InsecureSkipVerify, zayıf rastgele
+    # sayı üreteci, SQL birleştirme
+    - gosec
+    # Yoksayılan hata dönüşleri
+    - errcheck
+    # Kullanılmayan atamalar
+    - ineffassign
+    # Genel statik çözümleme
+    - staticcheck
+    # Kullanılmayan kod
+    - unused
+    # Derleyicinin yakalamadığı yaygın hatalar
+    - govet
+
+  settings:
+    gosec:
+      excludes:
+        # G115: tam sayı dönüşümünde taşma. Yapılandırmadan okunan
+        # max_connections int32'ye çevriliyor; aralık config katmanında
+        # doğrulanıyor.
+        - G115
+
+    errcheck:
+      # Kapatma ve senkronizasyon hatalarının yoksayılması bilinçli;
+      # kapanış sırasında yapacak bir şey yok.
+      exclude-functions:
+        - (*go.uber.org/zap.Logger).Sync
+        - (io.Closer).Close
+
+  exclusions:
+    rules:
+      # Test dosyalarında gosec gürültü üretiyor: sabit "şifre" dizeleri
+      # ve geçici dosya izinleri gerçek birer açık değil.
+      - path: _test\.go
+        linters:
+          - gosec
+
+formatters:
+  enable:
+    - gofmt
+
+issues:
+  # Aynı kuralın tekrarlanan bulgularının tamamı gösterilir; ilk üçüyle
+  # yetinilmez.
+  max-same-issues: 0
+  max-issues-per-linter: 0

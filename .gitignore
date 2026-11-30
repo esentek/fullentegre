@@ -11,7 +11,10 @@
 *.dylib
 *.test
 *.out
-/FullEntegre/backend/bin/
+/fullentegre/backend/bin/
+# uzantısız binary (Linux ve konteyner derlemesi)
+/fullentegre/backend/server
+/fullentegre/backend/cmd/server/server
 
 # Yedek dosyaları — ADR-0031
 *.dump
@@ -38,7 +41,7 @@ qrc_*.cpp
 ui_*.h
 CMakeCache.txt
 CMakeFiles/
-/FullEntegre/desktop/build*/
+/fullentegre/desktop/build*/
 
 # IDE ve işletim sistemi
 .vscode/

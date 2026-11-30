@@ -31,12 +31,18 @@ Her kod dosyasının başında, `package` satırından önce:
 //          application/order_repository.go'daki Repository
 //          outbound port'unu karşılar.
 // KALIP:   Adapter (GoF, yapısal)
+
 package postgres
 ```
 
 `ROL` şunlardan biri: `DRIVING ADAPTER` · `INBOUND PORT` · `OUTBOUND PORT` ·
 `DRIVEN ADAPTER` · `DOMAIN` · `COMPOSITION`.
 `KALIP` uygulanan GoF kalıbı ya da `-`.
+
+**Başlıktan sonra boş satır zorunlu.** Boş satır olmazsa başlık paket
+dokümantasyonu sayılıyor ve `gofmt` girintili satırları kod bloğuna çeviriyor.
+Boş satırla ayrıldığında `gofmt` dokunmuyor ve başlık `go doc` çıktısına
+girmiyor — doğrusu da bu, çünkü bu bir dosya notu, paket dokümantasyonu değil.
 
 Klasör ve dosya **adları** "port" / "adapter" kelimelerini içermez. Hexagonal
 eşlemesi yalnızca yorum satırlarında yaşar.
@@ -84,6 +90,11 @@ izlemeden geliyor.
 - Kısa yaz. Madde madde yaz. Uzun paragraf okunamıyor.
 - Kararı iki seçeneğe indir, her birinin bedelini bir cümleyle söyle.
 - Bir karar değişirse NE değişti / NE değişmedi ayrı yazılır.
+- **Açıklama tarzı:** Ne uzun uzun detaylara ve kalabalık cümlelere boğ,
+  ne de 1-2 kelimelik slayt cümleleri kur. Karşındaki yazılım, programlama
+  dili ve sistem tecrübesi olmayan biri. Açıkladığın şeylerin neyden
+  bahsettiği anlaşılabilir olacak — bağlamı ver, sebebi anlat, ama lafı
+  uzatma.
 
 ## Belge disiplini
 
@@ -105,7 +116,7 @@ izlemeden geliyor.
 
 ## Yayınlama
 
-GitHub'a yalnızca şunlar gider: `FullEntegre/`, `docs/`, `openspec/`,
+GitHub'a yalnızca şunlar gider: `fullentegre/`, `docs/`, `openspec/`,
 `.claude/`, kök dosyalar. Geri kalanı `.gitignore`'dadır.
 
 Kategori eşleştirme ve maliyet bazlı fiyatlama mantığı Katalog context'i içinde,

@@ -93,6 +93,7 @@ eşlemesi dosya başlığı yorumunda yaşar:
 //          application/order_repository.go'daki Repository
 //          outbound port'unu karşılar.
 // KALIP:   Adapter (GoF, yapısal)
+
 package postgres
 ```
 

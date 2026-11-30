@@ -45,7 +45,7 @@ Spring'in getirdiği yapı bu projenin ihtiyacından büyük.
 
 ### Fiber yerine `net/http`
 
-Go 1.22'den beri yol değişkenli yönlendirme (`GET /urun/{id}`) standart
+Go 1.22'den beri yol değişkenli yönlendirme (`GET /products/{id}`) standart
 kütüphanede. Fiber'ı atmak projedeki üçüncü parti kütüphane sayısını `pgx`
 dışında sıfıra indirirdi.
 

@@ -1,0 +1,57 @@
+# FullEntegre — geliştirme, test ve dağıtım için tek dosya (ADR-0030)
+#
+# Ortam farkı .env dosyasıyla çözülüyor; ayrı bir compose dosyası yok.
+#
+# Kullanım:
+#     cp fullentegre/backend/.env.example .env   (ve doldur)
+#     docker compose up
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DATABASE_NAME:-fullentegre}
+      POSTGRES_USER: ${DATABASE_USER:-fullentegre}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD gerekli, .env dosyasina yaz}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Yalnız yerel makineye açık; ağdan erişilemiyor (ADR-0036).
+      #
+      # Host tarafı varsayılan olarak 55432: makinede kurulu bir PostgreSQL
+      # varsa 5432 dolu olur ve konteyner açılmaz. Değiştirmek için .env
+      # içine POSTGRES_HOST_PORT yazılır.
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:-fullentegre} -d ${DATABASE_NAME:-fullentegre}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      # Sırlar yalnız ortam değişkeninden (ADR-0022, ADR-0028)
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD gerekli}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET gerekli}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY gerekli}
+      # Konteyner içinde veritabanı servis adıyla bulunuyor; config.yaml'daki
+      # "localhost" değeri bu satırla eziliyor.
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+    ports:
+      # Host tarafı .env içindeki SERVER_HOST_PORT ile değiştirilebilir.
+      - "127.0.0.1:${SERVER_HOST_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        # Veritabanı hazır olmadan açılış denenmiyor; şema adımları ilk
+        # girişimde başarısız olmasın (ADR-0027).
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:

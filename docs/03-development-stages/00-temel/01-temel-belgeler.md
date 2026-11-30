@@ -60,5 +60,5 @@ Sonraki aşamaları doğrudan bağlayanlar:
 
 ## Sırada ne var
 
-İskelet: `cmd/`, `pkg/`, `modules/` yerleşimi, katman kuralını zorlayan import
-testi, Docker ve CI adımları. Bu iş bir OpenSpec change'i olarak yürüyecek.
+Altyapı kurulumu: `cmd/`, `pkg/`, `modules/` yerleşimi, katman kuralını zorlayan
+import testi, Docker ve CI adımları. → [02-altyapi-kurulumu.md](02-altyapi-kurulumu.md)

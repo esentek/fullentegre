@@ -73,6 +73,7 @@ bu tırnak zorunluluğu ortadan kalkıyor.
 //          application/order_repository.go'daki Repository
 //          outbound port'unu karşılar.
 // KALIP:   Adapter (GoF, yapısal)
+
 package postgres
 
 // Save, siparişi ve kalemlerini tek transaction'da yazar.

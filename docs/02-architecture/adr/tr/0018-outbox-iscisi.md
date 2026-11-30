@@ -25,7 +25,7 @@ func (w *Worker) Start(ctx context.Context) {
             case <-ctx.Done():
                 return
             case <-ticker.C:
-                w.turAt(ctx)
+                w.runOnce(ctx)
             }
         }
     }()

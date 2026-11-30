@@ -30,7 +30,7 @@ görmemesini söylüyor. Bu da aynı şekilde zorlanmak zorunda.
 ### Proje ağacı
 
 ```
-FullEntegre/
+fullentegre/backend/      Go kodu buraya; desktop/ frontend/ mobil/ ayri agaclar
   cmd/
     server/
       main.go          composition root — her şeyi burada bağlıyoruz
@@ -40,7 +40,7 @@ FullEntegre/
     httpclient/
     ...
   modules/             her bounded context bir klasör
-    siparis/
+    order/
       module.go        dışarıya açık TEK dosya
       migrations/      bu modülün şema adımları
       internal/        DIŞARIDAN ERİŞİLEMEZ
@@ -48,14 +48,14 @@ FullEntegre/
         application/
         domain/
         infrastructure/
-    stok/
+    inventory/
       ...
-    katalog/
+    catalog/
       ...
     arch_test.go       import testi
 ```
 
-On bounded context, on klasör. Hepsinin içi `siparis/` ile birebir aynı:
+On bounded context, on klasör. Hepsinin içi `order/` ile birebir aynı:
 `module.go`, `migrations/` ve `internal/` altında dört katman.
 
 Katmanların içinde ne olduğu [ADR-0005](0005-katmanlar.md) içinde.
@@ -65,20 +65,20 @@ Katmanların içinde ne olduğu [ADR-0005](0005-katmanlar.md) içinde.
 Go'da `internal` özel bir klasör adı. Kural şu:
 
 ```
-  modules/siparis/internal/... içindeki kodu
-  YALNIZCA modules/siparis/ ağacının içindeki kod import edebilir.
+  modules/order/internal/... icindeki kodu
+  YALNIZCA modules/order/ agacinin icindeki kod import edebilir.
 ```
 
 Yani Stok modülü şu satırı yazarsa:
 
 ```go
-import "fullentegre/modules/siparis/internal/domain"
+import "fullentegre/modules/order/internal/domain"
 ```
 
 program **derlenmiyor.** Hata şöyle geliyor:
 
 ```
-use of internal package fullentegre/modules/siparis/internal/domain not allowed
+use of internal package fullentegre/modules/order/internal/domain not allowed
 ```
 
 Bu bir anlaşma, bir yorum satırı ya da bir inceleme kuralı değil — Go
@@ -94,13 +94,13 @@ Modülün dışarıya gösterdiği tek dosya `module.go`. Diğer modüller ve `m
 yalnızca onu görüyor:
 
 ```go
-// modules/stok/module.go
+// modules/inventory/module.go
 
 type Module struct { /* ... */ }
 
 func NewModule(pool *pgxpool.Pool, bus eventbus.Bus, log *slog.Logger) *Module
 func (m *Module) RegisterRoutes(r fiber.Router)
-func (m *Module) Dus(ctx context.Context, satici SellerID, barkod Barkod, adet int) error
+func (m *Module) Reduce(ctx context.Context, sellerID SellerID, barcode Barcode, quantity int) error
 ```
 
 İçteki repository, handler ve aggregate tipleri dışarıdan görünmüyor. Bir modülün
@@ -151,7 +151,7 @@ bağımlılık güncellemesinde on ayrı işlem demek.
 Kuralı yazıp zorlamamak. Bağlam bölümündeki birinci sorun: ilk acil iş
 geldiğinde ihlal ediliyor ve kimse farketmiyor.
 
-### `internal/` yerine düz klasör (`modules/siparis/domain/`)
+### `internal/` yerine düz klasör (`modules/order/domain/`)
 
 Bir klasör seviyesi az, yollar kısa. `internal/` kelimesi gittiği anda Go'nun
 kuralı da devre dışı kalıyor: her modül her modülün iç paketini import
@@ -182,4 +182,4 @@ kendisi Go kodu olduğu için okunabiliyor ve hata ayıklanabiliyor.
   bu da `pkg/`'nin zamanla çöplük olma riskini taşıyor.
 - İmport testi elle yazılmış kurallara dayanıyor; yeni bir kütüphane eklenirse
   yasaklı listeye eklenmesi hatırlanmak zorunda.
-- `internal/` yolları uzatıyor: `modules/siparis/internal/application/...`
+- `internal/` yolları uzatıyor: `modules/order/internal/application/...`

@@ -77,7 +77,7 @@ Dağıtım iki dosyayla yapılır:
 
 ```
 Dockerfile          çok aşamalı (multi-stage)
-                    derleme aşaması: golang:1.25-alpine
+                    derleme aşaması: golang:1.26-alpine
                     çalışma aşaması: alpine, yalnız binary
                     CGO_ENABLED=0, -ldflags="-s -w"
                     migration'lar binary'ye gömülü ([ADR-0017](0017-migration.md))
@@ -85,6 +85,13 @@ Dockerfile          çok aşamalı (multi-stage)
 docker-compose.yml  postgres + backend
                     geliştirme, test ve dağıtım için aynı dosya
 ```
+
+**Go sürümü `govulncheck` tarafından belirleniyor.** Go standart
+kütüphanesindeki bir açık yalnız yeni bir Go sürümüyle kapanıyor; `govulncheck`
+kırmızıya düştüğünde çözüm sürümü yükseltmek oluyor. Bu yüzden Go sürümü
+sabitlenmiyor, açık taramasının gerektirdiği en düşük sürümde tutuluyor.
+Tek kaynak `go.mod`; Dockerfile ve CI onu okuyor.
+
 
 ### Dal stratejisi
 

@@ -52,6 +52,9 @@ rules:
   proposal:
     - Hangi ADR'lere dayandığını ve hangisini değiştirdiğini açıkça yaz.
     - Kapsam dışında kalanı ayrı bir başlıkta say.
+    - Capabilities bölümünde her yeteneğin gereksinim başlıklarını tek tek
+      listele. Kullanıcı yalnız proposal.md okuyor; spec dosyalarına girmek
+      zorunda kalmamalı. Senaryolar proposal'a girmez, yalnız başlıklar.
   design:
     - Her tasarım kararında "neden diğerini seçmedik" bölümü bulunsun.
     - Katman ve modül yerleşimini dosya yoluyla göster.

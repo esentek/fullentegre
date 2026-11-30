@@ -1,0 +1,103 @@
+# Sürekli bütünleştirme — ADR-0030
+#
+# Her yüklemede ve her değişiklik teklifinde proje başka bir makinede
+# sıfırdan derlenir ve testler koşar. Biri başarısız olursa değişiklik
+# birleştirilmez.
+#
+# Adımlar scripts/kontrol.ps1 ile birebir aynı: "bende çalışıyordu"
+# durumunu ortadan kaldırmak için.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Aynı dalda yeni bir yükleme gelirse eskisini iptal et; boşa kaynak
+# harcanmasın.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # golangci-lint sürümü SABİT. Sabitlenmezse aracın yeni sürümü yeni
+  # kurallar getiriyor ve hiç değişmemiş kod bir gün kırmızıya düşüyor.
+  GOLANGCI_LINT_VERSION: v2.6.2
+
+jobs:
+  kontrol:
+    name: Derleme ve denetim
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fullentegre/backend
+
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: Go kur
+        uses: actions/setup-go@v5
+        with:
+          # Sürüm go.mod'dan okunuyor; iki yerde tutulup birbirinden
+          # ayrı düşmesin.
+          go-version-file: fullentegre/backend/go.mod
+          cache-dependency-path: fullentegre/backend/go.sum
+
+      - name: Biçim denetimi
+        run: |
+          bicimsiz=$(gofmt -l .)
+          if [ -n "$bicimsiz" ]; then
+            echo "Biçimi bozuk dosyalar:"
+            echo "$bicimsiz"
+            echo "Düzeltmek için: gofmt -w ."
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          working-directory: fullentegre/backend
+
+      - name: Testler
+        run: go test -race ./...
+
+      - name: Bilinen güvenlik açığı taraması
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+      - name: Derleme
+        run: go build ./...
+
+  imaj:
+    name: Konteyner imajı
+    runs-on: ubuntu-latest
+    # Denetim geçmeden imaj derlenmiyor.
+    needs: kontrol
+
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: Buildx kur
+        uses: docker/setup-buildx-action@v3
+
+      - name: İmajı derle
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          # İmaj yayınlanmıyor; amaç Dockerfile'ın derlendiğini doğrulamak.
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

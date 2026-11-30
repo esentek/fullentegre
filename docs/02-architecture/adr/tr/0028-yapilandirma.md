@@ -31,7 +31,7 @@ başlatılmak zorunda kalıyor.
 
 ```
 .env            SIRLAR
-                DB_PASSWORD · JWT_SECRET · SMTP şifresi · SIFRELEME_ANAHTARI
+                DB_PASSWORD · JWT_SECRET · SMTP_PASSWORD · ENCRYPTION_KEY
                 .gitignore'da · yanında .env.example (değerler boş)
 
 config.yaml     DAVRANIŞ AYARLARI
@@ -53,36 +53,36 @@ düzenlemek gerekmiyor.
 `config.yaml` örneği:
 
 ```yaml
-sunucu:
+server:
   port: 8080
-  kapanis_suresi: 15s
+  shutdown_timeout: 15s
 
-veritabani:
+database:
   host: localhost
   port: 5432
-  ad: fullentegre
-  max_baglanti: 20
+  name: fullentegre
+  max_connections: 20
 
-senkron:
-  acik_siparis: 10s
-  kapali_siparis: 60s
-  iade_talebi: 60s
-  urun_ilan: 1h
+sync:
+  open_orders: 10s
+  closed_orders: 60s
+  claims: 60s
+  products_listings: 1h
 
 httpclient:
-  varsayilan:
-    zaman_asimi: 30s
-    tekrar_sayisi: 3
-  kaynaklar:
+  default:
+    timeout: 30s
+    retries: 3
+  sources:
     trendyol:
-      istek_saniye: 10
-      devre_esigi: 5
+      requests_per_second: 10
+      breaker_threshold: 5
     hepsiburada:
-      istek_saniye: 5
-      devre_esigi: 5
+      requests_per_second: 5
+      breaker_threshold: 5
 
 log:
-  seviye: info
+  level: info
 ```
 
 **Yapılandırma `main.go`'da bir kez okunur** ve değerler modüllere parametre
@@ -113,9 +113,9 @@ gerçekten değişiyor.
 
 Küçük projelerde yaygın: senkron aralığı da, hız sınırı da `.env`'de bir satır.
 
-İki sorun. Birincisi iç içe yapı: `httpclient.kaynaklar.trendyol.istek_saniye`
+İki sorun. Birincisi iç içe yapı: `httpclient.sources.trendyol.requests_per_second`
 gibi bir ağacı düz ortam değişkenleriyle ifade etmek
-`HTTPCLIENT_KAYNAKLAR_TRENDYOL_ISTEK_SANIYE` gibi okunamaz adlar üretiyor.
+`HTTPCLIENT_SOURCES_TRENDYOL_REQUESTS_PER_SECOND` gibi okunamaz adlar üretiyor.
 İkincisi sürümleme: davranış ayarları repoda olmalı ki bir değişiklik git
 geçmişinde görünsün, ama `.env` repoda olamıyor çünkü sır içeriyor.
 

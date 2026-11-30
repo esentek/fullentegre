@@ -1,0 +1,25 @@
+# FullEntegre — davranış ayarları (ADR-0028)
+#
+# Bu dosya sürüm kontrolünde yaşar. HİÇBİR SIR BURAYA YAZILMAZ —
+# şifreler ve anahtarlar .env dosyasından okunur, bkz. .env.example.
+#
+# Buradaki her değer ortam değişkeniyle ezilebilir. Ad, yolun büyük harfli
+# ve alt çizgili hâlidir: server.port -> SERVER_PORT
+
+server:
+  port: 8080
+  # Kapanma sinyali geldikten sonra çalışan isteklere verilen süre.
+  shutdown_timeout: 15s
+
+database:
+  host: localhost
+  port: 5432
+  name: fullentegre
+  user: fullentegre
+  max_connections: 20
+  # Ofis ağında TLS yok; uzak bir sunucuya bağlanılırsa "require" yapılır.
+  ssl_mode: disable
+
+log:
+  # debug · info · warn · error
+  level: info

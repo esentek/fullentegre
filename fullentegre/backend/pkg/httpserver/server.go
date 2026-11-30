@@ -1,0 +1,190 @@
+// ROL:     COMPOSITION
+//          HTTP sunucusunu kurup başlatan paylaşılan altyapı.
+//          (ADR-0003, ADR-0027, ADR-0035).
+// KALIP:   -
+
+// Bu dosya HTTP sunucusunu kurup başlatan ana dosya.
+// main.go'daki httpserver.New(...) ve srv.Run(rootCtx) çağrıları buraya geliyor.
+//
+// Driving adapter ne demek: dış dünya (masaüstü, web, mobil) programa istek
+// gönderiyor, bu sunucu o istekleri karşılıyor ve programı harekete geçiriyor.
+// Driven adapter'ın tersi — orada program dışarı çıkıyordu (veritabanı gibi),
+// burada dışarısı programa geliyor.
+//
+// Fiber: Go'nun en hızlı HTTP framework'lerinden biri. Express.js'e benzer
+// bir yapısı var. İstekleri karşılama, yönlendirme (routing) ve middleware
+// işlerini o yapıyor.
+
+package httpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"go.uber.org/zap"
+)
+
+// Server, HTTP sunucusunu temsil eden struct.
+// app: Fiber uygulaması (istekleri karşılayan motor).
+// log: log yazıcı.
+// port: hangi portu dinliyor (varsayılan 8080).
+// shutdownTimeout: kapanma sinyali gelince açık isteklere kaç saniye süre ver.
+type Server struct {
+	app             *fiber.App
+	log             *zap.Logger
+	port            int
+	shutdownTimeout time.Duration
+}
+
+// Options, sunucuyu kurarken main.go'dan gelen ayarlar.
+type Options struct {
+	Port            int
+	ShutdownTimeout time.Duration
+	Logger          *zap.Logger
+	Health          ReadinessChecker
+}
+
+// New, sunucuyu kuruyor. main.go'daki httpserver.New(httpserver.Options{...})
+// çağrısı buraya geliyor.
+//
+// Sunucuda iki tür adres (uç/endpoint) var:
+//
+//	/health/*   → Docker'ın "yaşıyor musun?" diye sorduğu sağlık kontrolü
+//	/api/v1/*   → masaüstü, web ve mobil arayüzlerin istek gönderdiği yer
+//
+// /api/v1 grubu burada açılıyor ama içi boş — modüller gelince kendi
+// uçlarını bu gruba kaydedecek.
+func New(opts Options) *Server {
+
+	// Logger verilmemişse sessiz bir logger kullan (test için).
+	if opts.Logger == nil {
+		opts.Logger = zap.NewNop()
+	}
+	if opts.ShutdownTimeout <= 0 {
+		opts.ShutdownTimeout = 15 * time.Second
+	}
+
+	// Fiber uygulamasını oluştur.
+	app := fiber.New(fiber.Config{
+		// Bir hata olunca kullanıcıya ne döneceğini belirliyor (aşağıda).
+		ErrorHandler:          errorHandler(opts.Logger),
+		DisableStartupMessage: true,
+
+		// 30 saniye içinde istek okunmazsa bağlantıyı kes.
+		ReadTimeout: 30 * time.Second,
+
+		// 30 saniye içinde cevap yazılamazsa bağlantıyı kes.
+		WriteTimeout: 30 * time.Second,
+
+		// Bağlantı 60 saniye hiç kullanılmazsa kapat — boş yere açık kalmasın.
+		IdleTimeout: 60 * time.Second,
+	})
+
+	// recoverMiddleware: beklenmeyen hata (panic) olursa sunucuyu ayakta tutar
+	// (detay recover.go'da).
+	app.Use(recoverMiddleware(opts.Logger))
+
+	// Sağlık kontrolü uçlarını kaydet (detay health.go'da).
+	registerHealth(app, opts.Health, opts.Logger)
+
+	// Modüllerin uçlarını kaydedeceği API grubu.
+	app.Group("/api/v1")
+
+	return &Server{
+		app:             app,
+		log:             opts.Logger,
+		port:            opts.Port,
+		shutdownTimeout: opts.ShutdownTimeout,
+	}
+}
+
+// API, modüllerin kendi uçlarını kaydedeceği /api/v1 grubunu döndürüyor.
+func (s *Server) API() fiber.Router {
+	return s.app.Group("/api/v1")
+}
+
+// Test, testlerde gerçek HTTP isteği göndermek için kullanılıyor.
+func (s *Server) Test(req *http.Request, timeout ...int) (*http.Response, error) {
+	return s.app.Test(req, timeout...)
+}
+
+// Run, sunucuyu başlatıyor ve kapanma sinyali gelene kadar istek kabul ediyor.
+//
+// İçeride iki şey paralel çalışıyor:
+// 1. go func() ile sunucu arka planda dinlemeye başlıyor.
+// 2. select ile ya sunucu hatasını ya da kapanma sinyalini bekliyoruz.
+//
+// Kapanma sinyali gelince (ctx.Done):
+//   - Yeni istek kabul edilmiyor
+//   - Açık isteklere shutdownTimeout kadar süre veriliyor
+//   - Süre dolarsa zorla kapatılıyor
+func (s *Server) Run(ctx context.Context) error {
+	// hata kanalı: arka plandaki sunucu hata döndürürse buraya yazıyor.
+	hata := make(chan error, 1)
+
+	// Sunucuyu arka planda başlat. go func() yeni bir goroutine (hafif iş
+	// parçacığı) açıyor — böylece Run fonksiyonu bloklanmıyor.
+	go func() {
+		adres := fmt.Sprintf(":%d", s.port)
+		s.log.Info("HTTP sunucusu başlıyor", zap.String("adres", adres))
+		if err := s.app.Listen(adres); err != nil {
+			hata <- err
+			return
+		}
+		hata <- nil
+	}()
+
+	// İki olaydan hangisi önce gelirse ona göre davran.
+	select {
+	// Sunucu kendi kendine hata verdiyse (port zaten kullanılıyorsa mesela):
+	case err := <-hata:
+		if err != nil {
+			return fmt.Errorf("HTTP sunucusu başlatılamadı: %w", err)
+		}
+		return nil
+
+	// Kapanma sinyali geldiyse (Ctrl+C veya Docker durdurma):
+	case <-ctx.Done():
+		s.log.Info("kapanma sinyali alındı, çalışan istekler bekleniyor",
+			zap.Duration("sure_siniri", s.shutdownTimeout))
+
+		// ShutdownWithTimeout: açık isteklere verilen süreyi bekle, sonra kapat.
+		if err := s.app.ShutdownWithTimeout(s.shutdownTimeout); err != nil {
+			s.log.Warn("kapanma süre sınırı doldu, zorla kapatılıyor",
+				zap.Error(err))
+			return nil
+		}
+
+		s.log.Info("HTTP sunucusu temiz kapandı")
+		return nil
+	}
+}
+
+// errorHandler, bir istek hata döndürdüğünde kullanıcıya ne döneceğini belirliyor.
+// 500 ve üstü hatalar log'a yazılıyor (sunucu hatası).
+// Kullanıcıya detay verilmiyor, sadece "beklenmeyen bir hata oluştu" mesajı dönüyor.
+func errorHandler(log *zap.Logger) fiber.ErrorHandler {
+	return func(c *fiber.Ctx, err error) error {
+		kod := fiber.StatusInternalServerError
+		var fe *fiber.Error
+		if errors.As(err, &fe) {
+			kod = fe.Code
+		}
+
+		if kod >= 500 {
+			log.Error("istek başarısız",
+				zap.String("yol", c.Path()),
+				zap.Int("durum", kod),
+				zap.Error(err))
+		}
+
+		return c.Status(kod).JSON(fiber.Map{
+			"code":    "internal_error",
+			"message": "beklenmeyen bir hata oluştu",
+		})
+	}
+}
