@@ -8,18 +8,28 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/gofiber/fiber/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
+	"fullentegre/modules/account"
+	"fullentegre/modules/identity"
+	"fullentegre/modules/order"
+	"fullentegre/modules/partners"
 	"fullentegre/pkg/config"
 	"fullentegre/pkg/database"
+	"fullentegre/pkg/httpclient"
 	"fullentegre/pkg/httpserver"
 	"fullentegre/pkg/logger"
+	"fullentegre/pkg/scheduler"
+	"fullentegre/pkg/token"
 )
 
 // Neden işi doğrudan main() içinde yapmıyoruz?
@@ -184,8 +194,145 @@ func run() error {
 		Health:          readiness{pool: pool}, // readiness ne? aşağıda açıklanıyor
 	})
 
-	// Modüller buraya kurulacak; şimdilik hiçbiri yok.
-	// srv.API() sürümlenmiş grubu veriyor (ADR-0035).
+	// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	// 6.5 · MODÜLLER
+	// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+	// Jeton yöneticisi: access ve refresh jetonlarını üretip doğrulayan nesne.
+	tokenMgr, err := token.NewManager(
+		cfg.Secrets.JWTSecret, cfg.Token.AccessTTL, cfg.Token.RefreshTTL)
+	if err != nil {
+		return fmt.Errorf("jeton yöneticisi kurulamadı: %w", err)
+	}
+
+	// SIFRELEME_ANAHTARI base64 kodlu 32 baytlık bir anahtardır (ADR-0022);
+	// örneğin `openssl rand -base64 32` çıktısı 44 karakterdir. Ham string
+	// değil, çözülmüş 32 bayt verilir.
+	encKey, err := base64.StdEncoding.DecodeString(cfg.Secrets.EncryptionKey)
+	if err != nil {
+		return fmt.Errorf("ENCRYPTION_KEY base64 çözülemedi: %w", err)
+	}
+
+	// Dış servislere giden isteklerin ortak taşıma katmanı (ADR-0021). Tek bir
+	// örnek kurulup paylaştırılıyor: devre kesici ve hız sınırı sayım
+	// tuttuğu için her modülün ayrı istemci açması ikisini de işlevsiz
+	// kılardı.
+	outbound := httpclient.New(outboundOptions(cfg.HTTPClient))
+
+	// Bütün modülleri kur, sonra rotalarını tek seferde kaydet.
+	mods, err := newModuleSet(pool.Pool, tokenMgr, encKey, outbound, log)
+	if err != nil {
+		return err
+	}
+	mods.registerRoutes(srv.API())
+
+	// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	// 6.6 · İLK KURULUM (SEED)
+	// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	// Seed adımları veritabanına yazdığı için rota kaydından ayrı duruyor;
+	// newModuleSet havuzsuz da çağrılabiliyor (openapi uyum testi böyle
+	// yapıyor), ama seed çağrılamaz.
+
+	// Sistemde hiç kullanıcı yoksa admin oluştur (ADR-0038). Admin bilgileri
+	// ortam değişkenlerinden okunur. Üçü de doluysa seed çalışır; biri bile
+	// boşsa atlanır — üretimde kontrollü oluşturulsun.
+	if first, last, pass := os.Getenv("ADMIN_FIRST_NAME"),
+		os.Getenv("ADMIN_LAST_NAME"),
+		os.Getenv("ADMIN_PASSWORD"); first != "" && last != "" && pass != "" {
+		if err := mods.identity.SeedAdmin(rootCtx, first, last, pass); err != nil {
+			log.Error("admin seed başarısız", zap.Error(err))
+		} else {
+			log.Info("admin seed kontrol edildi")
+		}
+	}
+
+	// Firma kaydı yoksa seed oluştur.
+	if title := os.Getenv("OWNER_TITLE"); title != "" {
+		taxOffice := os.Getenv("OWNER_TAX_OFFICE")
+		taxNumber := os.Getenv("OWNER_TAX_NUMBER")
+		if err := mods.partners.SeedOwner(rootCtx, title, taxOffice, taxNumber); err != nil {
+			log.Error("firma seed başarısız", zap.Error(err))
+		} else {
+			log.Info("firma seed kontrol edildi")
+		}
+	}
+
+	// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	// 6.7 · SİPARİŞ SENKRONU
+	// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	// Zamanlayıcı bir DRIVING ADAPTER: uygulamayı dışarıdan bir istek
+	// beklemeden harekete geçiriyor (ADR-0023). Açık sipariş listesi 10
+	// saniyede bir çekiliyor; kargocu paketi okuttuğunda ya da satıcı
+	// pazaryerinin kendi panelinden durumu değiştirdiğinde panel bir tur
+	// sonra güncelleniyor.
+	//
+	// Hedefler HER TURDA veritabanından okunuyor: panelden yeni satıcı ya da
+	// yeni bağlantı eklenince yeniden başlatma gerekmiyor.
+	// syncJobFor, bir tur işi kurar. İki tur aynı gövdeyi paylaşıyor; fark
+	// yalnız hangi modül metodunun çağrıldığı.
+	syncJobFor := func(ad string, tur func(context.Context, order.SyncTarget) (order.SyncOutcome, error)) func(context.Context) error {
+		return func(ctx context.Context) error {
+			targets, err := mods.order.SyncTargets(ctx)
+			if err != nil {
+				return err
+			}
+			for _, t := range targets {
+				// Bir pazaryerindeki arıza diğerlerini durdurmuyor: hata
+				// loglanıp sıradaki hedefe geçiliyor.
+				res, err := tur(ctx, t)
+				if err != nil {
+					// Hata olsa bile çekilenler yazılmış olabilir: handler
+					// tamamlanan dilimleri koruyup hatayı birlikte
+					// döndürüyor (ADR-0023 kural 3).
+					log.Warn("sipariş çekilemedi",
+						zap.String("tur", ad),
+						zap.String("satici", t.SellerID),
+						zap.String("pazaryeri", string(t.Marketplace)),
+						zap.Int("yazilan", res.Fetched),
+						zap.Error(err))
+					continue
+				}
+				if res.Skipped {
+					continue // açık siparişimiz yok; sorulacak bir şey de yok
+				}
+
+				// Yazılamayan siparişler burada loglanıyor: application/
+				// katmanı altyapı kütüphanesi import edemediği için
+				// (ADR-0006) handler bunları veri olarak döndürüyor.
+				if len(res.Failed) > 0 {
+					log.Warn("bazı siparişler yazılamadı",
+						zap.String("tur", ad),
+						zap.String("satici", t.SellerID),
+						zap.String("pazaryeri", string(t.Marketplace)),
+						zap.Strings("siparis_no", res.Failed))
+				}
+				if res.Fetched > 0 || res.HasMore {
+					log.Debug("sipariş turu",
+						zap.String("tur", ad),
+						zap.String("satici", t.SellerID),
+						zap.String("pazaryeri", string(t.Marketplace)),
+						zap.Int("cekilen", res.Fetched),
+						zap.Bool("devam_var", res.HasMore))
+				}
+			}
+			return nil
+		}
+	}
+
+	orderSync := scheduler.New("siparis-senkronu", cfg.Sync.OpenOrderInterval,
+		syncJobFor("acik", mods.order.SyncOnce), log)
+	go orderSync.Run(rootCtx)
+
+	// KAPALI SİPARİŞ TURU (ADR-0023). Açık turdan ayrı bir iş çünkü penceresi
+	// ve sıklığı ayrı: bu tur kendi en eski açık siparişimize kadar inip
+	// "kargoya mı verildi, iptal mi edildi" diye soruyor. 10 saniyede bir
+	// sormak gereksiz yük; 60 saniye yeterli.
+	//
+	// Bu iş olmadan uzun bekleyen sipariş hiç kapanmıyordu: açık tur yalnız
+	// son değişiklikleri alıyor.
+	closedSync := scheduler.New("kapali-siparis-senkronu", cfg.Sync.ClosedOrderInterval,
+		syncJobFor("kapali", mods.order.SyncClosedOnce), log)
+	go closedSync.Run(rootCtx)
 
 	// srv.Run sunucuyu başlatıyor ve rootCtx iptal olana kadar (Ctrl+C veya
 	// Docker durdurma) istek kabul ediyor. Kapanma sinyali gelince açık
@@ -200,6 +347,143 @@ func run() error {
 
 	log.Info("uygulama kapandı")
 	return nil
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MODÜLLER
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+// moduleSet, açılışta kurulan modüllerin tamamı. Kurma (newModuleSet) ile rota
+// kaydı (registerRoutes) ayrı tutuluyor; açılışta ikisi sırayla çağrılıyor.
+type moduleSet struct {
+	identity *identity.Module
+	partners *partners.Module
+	account  *account.Module
+	order    *order.Module
+}
+
+// newModuleSet, bütün modülleri kurar (ADR-0015: elle bağlama, container yok).
+//
+// pool nil verilebilir: rota tablosunu kurmak veritabanına dokunmuyor, yalnız
+// "hangi path hangi handler'a gider" eşlemesi yapılıyor. openapi uyum testi
+// bundan faydalanıp modülleri veritabanı olmadan kurup rotaları sayıyor
+// (openapi_test.go). Seed ve istek işleme gerçek bir havuz istiyor.
+func newModuleSet(
+	pool *pgxpool.Pool,
+	tokens *token.Manager,
+	encKey []byte,
+	outbound *httpclient.Client,
+	log *zap.Logger,
+) (moduleSet, error) {
+	accountMod, err := account.New(account.Deps{
+		Pool:          pool,
+		EncryptionKey: encKey,
+		HTTPClient:    outbound,
+	})
+	if err != nil {
+		return moduleSet{}, fmt.Errorf("account modülü kurulamadı: %w", err)
+	}
+
+	partnersMod := partners.New(partners.Deps{Pool: pool})
+
+	orderMod, err := order.New(order.Deps{
+		Pool:       pool,
+		HTTPClient: outbound,
+		Partners:   partnersMod,
+		Accounts:   accountMod,
+	})
+	if err != nil {
+		return moduleSet{}, fmt.Errorf("order modülü kurulamadı: %w", err)
+	}
+
+	return moduleSet{
+		identity: identity.New(identity.Deps{Pool: pool, Tokens: tokens}),
+		partners: partnersMod,
+		account:  accountMod,
+		order:    orderMod,
+	}, nil
+}
+
+// outboundOptions, yapılandırmadaki dış istek ayarlarını taşıma katmanının
+// beklediği biçime çevirir.
+//
+// İki tip ayrı duruyor çünkü biri yapılandırma dosyasının şekli (etiketli,
+// viper'ın okuduğu), diğeri paketin kendi sözleşmesi. Ortada bu çeviri olmazsa
+// pkg/httpclient yapılandırma kütüphanesine bağımlı hale gelirdi.
+func outboundOptions(c config.HTTPClient) httpclient.Options {
+	sources := make(map[string]httpclient.SourceSettings, len(c.Sources))
+	for name, s := range c.Sources {
+		sources[name] = httpclient.SourceSettings{
+			RequestsPerSecond: s.RequestsPerSecond,
+			Burst:             s.Burst,
+			BreakerThreshold:  s.BreakerThreshold,
+			BreakerTimeout:    s.BreakerTimeout,
+			Timeout:           s.Timeout,
+		}
+	}
+
+	return httpclient.Options{
+		Defaults: httpclient.Defaults{
+			Timeout:      c.Defaults.Timeout,
+			RetryMax:     c.Defaults.RetryMax,
+			RetryWaitMin: c.Defaults.RetryWaitMin,
+			RetryWaitMax: c.Defaults.RetryWaitMax,
+		},
+		Sources: sources,
+	}
+}
+
+// guards, korunan uç öneklerinin panel haritası (ADR-0036 kural 5, ADR-0038).
+//
+// Hangi uç hangi panele ait kararı burada duruyor, modüllerin içinde değil:
+// harita uygulamanın tamamına ait bir karar ve tek yerden okunabilmesi
+// gerekiyor. Ayrıca partners ve account modülleri identity'nin middleware'ini
+// import etmek zorunda kalmıyor (ADR-0012).
+//
+// YENİ KORUNAN UÇ ÖNEKİ EKLENİNCE BURAYA DA SATIR EKLENİR; yoksa uç sessizce
+// korumasız kalır.
+var guards = []struct {
+	prefix string
+	perms  []identity.Permission
+}{
+	// Admin etkinlik ve sistem görünümü: hiçbir rolün varsayılanında
+	// panel.admin yok, yani pratikte yalnız admin erişir.
+	{"/activity", []identity.Permission{identity.PanelAdmin}},
+
+	// Kullanıcı ve yetkilendirme yönetimi.
+	{"/users", []identity.Permission{identity.PanelAyarlar}},
+
+	// Müşteri ve tedarikçi yönetimi.
+	{"/business-partners", []identity.Permission{identity.PanelMusteri}},
+
+	// API bağlantıları iki ekrandan yönetiliyor: "Firma Bilgileri"
+	// (panel.ayarlar) ve "Müşteri Ekle" (panel.musteri). Tek izne bağlanırsa
+	// ekranlardan biri çalışmaz.
+	{"/connections", []identity.Permission{identity.PanelAyarlar, identity.PanelMusteri}},
+
+	// Sipariş paneli.
+	{"/orders", []identity.Permission{identity.PanelSiparisler}},
+}
+
+// registerRoutes, bekçileri ve bütün modül rotalarını API grubuna kaydeder.
+//
+// Bekçiler rota kayıtlarından ÖNCE kuruluyor ki Fiber bu öneklerdeki bütün
+// rotaları onların arkasına alsın. İkisinin sırası da önemli: izin kontrolü
+// kullanıcıyı ve rolünü okur, onları context'e koyan AuthMiddleware'dir.
+//
+// /auth açık kalır — giriş ve yenileme jetonu oradan alınıyor.
+func (m moduleSet) registerRoutes(apiGroup fiber.Router) {
+	authMw := m.identity.AuthMiddleware()
+
+	for _, g := range guards {
+		apiGroup.Use(g.prefix, authMw)
+		apiGroup.Use(g.prefix, m.identity.RequireAnyPerm(g.perms...))
+	}
+
+	m.identity.RegisterRoutes(apiGroup)
+	m.partners.RegisterRoutes(apiGroup)
+	m.account.RegisterRoutes(apiGroup)
+	m.order.RegisterRoutes(apiGroup)
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -218,10 +502,14 @@ func configDir() string {
 
 // moduleMigrations: bütün modüllerin şema adımlarını (migration dosyalarını)
 // topluyor. Her yeni modül geldiğinde kendi migrations/ klasörünü bu listeye
-// ekleyecek. Şu an hiçbir modül olmadığı için nil dönüyor — bu hata değil,
-// program şema adımı olmadan da açılabiliyor (ADR-0017).
+// ekler. İlk modül identity; sıra modül eklendikçe uzayacak (ADR-0017).
 func moduleMigrations() []database.ModuleMigrations {
-	return nil
+	return []database.ModuleMigrations{
+		identity.Migrations(),
+		order.Migrations(),
+		partners.Migrations(),
+		account.Migrations(),
+	}
 }
 
 // readiness: veritabanının sağlıklı olup olmadığını kontrol eden yapı.

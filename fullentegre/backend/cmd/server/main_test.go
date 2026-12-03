@@ -125,10 +125,33 @@ func TestConfigDir(t *testing.T) {
 	}
 }
 
-// Henüz hiçbir modül açılmadığı için şema adımı listesi boş; bu bir hata
-// değil (design.md -> karar 7).
-func TestModuleMigrationsBos(t *testing.T) {
-	if got := moduleMigrations(); len(got) != 0 {
-		t.Errorf("%d modül döndü, 0 bekleniyordu", len(got))
+// Şema adımı listesi, açılan her modülün migration'larını taşır. Yeni bir
+// modül eklenince bu listeye de eklenmesi gerekir; test bunu hatırlatır.
+func TestModuleMigrations(t *testing.T) {
+	got := moduleMigrations()
+
+	bekleniyor := []string{"identity", "partners", "account", "order"}
+	if len(got) != len(bekleniyor) {
+		t.Fatalf("%d modül döndü, %d bekleniyordu", len(got), len(bekleniyor))
+	}
+
+	adlar := make(map[string]bool, len(got))
+	for _, m := range got {
+		if m.Module == "" {
+			t.Error("modül adı boş olamaz")
+		}
+		if m.Files == nil {
+			t.Errorf("%s modülünün migration dosyaları boş", m.Module)
+		}
+		if adlar[m.Module] {
+			t.Errorf("%s modülü listede iki kez var", m.Module)
+		}
+		adlar[m.Module] = true
+	}
+
+	for _, ad := range bekleniyor {
+		if !adlar[ad] {
+			t.Errorf("%s modülü şema adımı listesinde yok", ad)
+		}
 	}
 }

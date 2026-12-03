@@ -1,0 +1,2355 @@
+openapi: "3.0.3"
+info:
+  title: FullEntegre API
+  version: "0.1.0"
+  description: Çok satıcı × çok pazaryeri e-ticaret entegrasyon API'si.
+
+servers:
+  - url: http://localhost:8080
+    description: Yerel geliştirme
+
+paths:
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Kullanıcı girişi
+      description: |
+        Ad, soyad ve şifre ile giriş yapar. Başarılı girişte access ve refresh
+        jeton döner. IP başına hız sınırı uygulanır (15 dakikada 10 deneme).
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Giriş başarılı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          description: Geçersiz istek (boş alan)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Hatalı kimlik bilgileri veya kilitli hesap
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Çok fazla giriş denemesi
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/refresh:
+    post:
+      operationId: refreshToken
+      summary: Access jeton yenileme
+      description: Geçerli bir refresh jeton ile yeni access jeton alır.
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: Yenileme başarılı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshResponse"
+        "401":
+          description: Geçersiz veya iptal edilmiş refresh jeton
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Çıkış
+      description: |
+        Mevcut access jetonun jti'sini iptal listesine yazar. İptal süresi
+        jetonun kalan ömrüyle sınırlıdır.
+      tags: [auth]
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Çıkış başarılı
+        "401":
+          description: Jeton bulunamadı veya geçersiz
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/users/:
+    get:
+      operationId: listUsers
+      summary: Kullanıcı listesi
+      description: Sistemdeki tüm kullanıcıları döner.
+      tags: [users]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Kullanıcı listesi
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UserResponse"
+        "401":
+          description: Yetkisiz erişim
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    post:
+      operationId: createUser
+      summary: Kullanıcı oluştur
+      description: |
+        Yeni kullanıcı ekler. İzinler verilmezse rolün varsayılan izinleri
+        atanır. Ad+soyad çifti benzersiz olmalıdır.
+      tags: [users]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Kullanıcı oluşturuldu
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          description: Geçersiz istek
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Ad+soyad çifti zaten mevcut
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/users/{id}:
+    put:
+      operationId: updateUser
+      summary: Kullanıcı güncelle
+      description: |
+        Mevcut kullanıcının rol, aktiflik durumu ve/veya izinlerini günceller.
+      tags: [users]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Kullanıcı kimliği (UUIDv7)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "204":
+          description: Güncelleme başarılı
+        "400":
+          description: Geçersiz istek
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Kullanıcı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/business-partners:
+    get:
+      operationId: listCustomers
+      summary: Müşteri listesi
+      description: Sistemdeki tüm müşteri kayıtlarını döner.
+      tags: [business partners]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Müşteri listesi
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BusinessPartnerResponse"
+        "401":
+          description: Yetkisiz erişim
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    post:
+      operationId: createBusinessPartner
+      summary: İş ortağı oluştur
+      description: |
+        Yeni iş ortağı (firma sahibi, müşteri, tedarikçi vb.) ekler. Owner rolü
+        sistemde tektir; ikinci sahip oluşturulamaz.
+      tags: [business partners]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBusinessPartnerRequest"
+      responses:
+        "201":
+          description: İş ortağı oluşturuldu
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BusinessPartnerResponse"
+        "400":
+          description: Geçersiz istek (boş unvan, geçersiz rol)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: >
+            Vergi numarası zaten mevcut, sahip zaten var ya da kanal satıcı
+            adı başka bir kayıtta kullanılıyor
+            (`business_partner.channel_seller_name_exists`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/business-partners/owner:
+    get:
+      operationId: getOwner
+      summary: Firma sahibi bilgisi
+      description: Sistemdeki tekil firma sahibi (Owner rolü) kaydını döner.
+      tags: [business partners]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Firma sahibi bilgisi
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BusinessPartnerResponse"
+        "404":
+          description: Firma sahibi kaydı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/business-partners/{id}:
+    get:
+      operationId: getBusinessPartner
+      summary: İş ortağı detayı
+      description: Belirtilen kimlikli iş ortağını döner.
+      tags: [business partners]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: İş ortağı kimliği (UUIDv7)
+      responses:
+        "200":
+          description: İş ortağı detayı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BusinessPartnerResponse"
+        "404":
+          description: İş ortağı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    put:
+      operationId: updateBusinessPartner
+      summary: İş ortağı güncelle
+      description: Mevcut iş ortağının bilgilerini günceller.
+      tags: [business partners]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: İş ortağı kimliği (UUIDv7)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBusinessPartnerRequest"
+      responses:
+        "200":
+          description: Güncelleme başarılı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BusinessPartnerResponse"
+        "400":
+          description: Geçersiz istek
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: İş ortağı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: >
+            Vergi numarası zaten mevcut ya da kanal satıcı adı başka bir
+            kayıtta kullanılıyor
+            (`business_partner.channel_seller_name_exists`). Kaydın kendi adı
+            çakışma sayılmaz.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    delete:
+      operationId: deleteBusinessPartner
+      summary: İş ortağı sil
+      description: |
+        İş ortağı kaydını veritabanından kalıcı olarak siler. Firma sahibi
+        (Owner) silinemez; pasife almak için ayrı uç vardır.
+      tags: [business partners]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: İş ortağı kimliği (UUIDv7)
+      responses:
+        "204":
+          description: İş ortağı silindi
+        "400":
+          description: Firma sahibi silinemez
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: İş ortağı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/business-partners/{id}/deactivate:
+    put:
+      operationId: deactivateBusinessPartner
+      summary: İş ortağı pasife al
+      description: |
+        İş ortağını pasife alır. Firma sahibi (Owner) pasife alınamaz.
+      tags: [business partners]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: İş ortağı kimliği (UUIDv7)
+      responses:
+        "204":
+          description: İş ortağı pasife alındı
+        "400":
+          description: Firma sahibi pasife alınamaz
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: İş ortağı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/connections:
+    get:
+      operationId: listConnections
+      summary: İş ortağının platform bağlantıları
+      description: Belirtilen iş ortağının tüm platform bağlantılarını döner.
+      tags: [connections]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: business_partner_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: İş ortağı kimliği
+      responses:
+        "200":
+          description: Bağlantı listesi
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ConnectionResponse"
+        "400":
+          description: business_partner_id parametresi eksik
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    post:
+      operationId: createConnection
+      summary: Platform bağlantısı oluştur
+      description: |
+        Yeni platform bağlantısı ekler. Kimlik bilgileri AES-256-GCM ile
+        şifrelenerek saklanır. Her iş ortağı×platform çifti tektir.
+      tags: [connections]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConnectionRequest"
+      responses:
+        "201":
+          description: Bağlantı oluşturuldu
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionResponse"
+        "400":
+          description: Geçersiz istek veya "yakında" platformu
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Bu iş ortağı×platform çifti zaten mevcut
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/connections/platforms:
+    get:
+      operationId: listPlatforms
+      summary: Platform listesi
+      description: |
+        Desteklenen tüm platformları, alan tanımlarını ve "yakında" durumunu döner.
+      tags: [connections]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Platform listesi
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PlatformInfo"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/connections/{id}:
+    get:
+      operationId: getConnection
+      summary: Bağlantı detayı
+      description: |
+        Bağlantı detayını döner. Kimlik bilgileri maskelenmiş olarak gelir
+        (son 4 karakter hariç).
+      tags: [connections]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Bağlantı kimliği (UUIDv7)
+      responses:
+        "200":
+          description: Bağlantı detayı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionDetailResponse"
+        "404":
+          description: Bağlantı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    put:
+      operationId: updateConnection
+      summary: Bağlantı güncelle
+      description: Kimlik bilgilerini günceller. Durum otomatik olarak "untested"a döner.
+      tags: [connections]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Bağlantı kimliği (UUIDv7)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateConnectionRequest"
+      responses:
+        "200":
+          description: Güncelleme başarılı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionResponse"
+        "404":
+          description: Bağlantı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    delete:
+      operationId: deleteConnection
+      summary: Bağlantı sil
+      description: Platform bağlantısını kalıcı olarak siler.
+      tags: [connections]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Bağlantı kimliği (UUIDv7)
+      responses:
+        "204":
+          description: Bağlantı silindi
+        "404":
+          description: Bağlantı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/connections/{id}/test:
+    post:
+      operationId: testConnection
+      summary: Bağlantı doğrulama
+      description: |
+        Kayıtlı kimlik bilgilerini çözer ve ilgili pazaryerine gerçek bir
+        istek atarak doğrular. Doğrulanırsa bağlantı durumu "ok", aksi hâlde
+        "failed" olur.
+
+        Dört sonucun tamamı HTTP 200 ile döner; başarısızlık istemcinin hatası
+        değil, doğrulamanın sonucudur. İstemci yanıttaki `status` alanına
+        bakarak kullanıcıya hangi mesajı göstereceğini seçer:
+
+        - `ok` — pazaryeri kimliği kabul etti
+        - `bad_credentials` — pazaryeri yetki vermedi, bilgiler kontrol edilmeli
+        - `unreachable` — pazaryerine ulaşılamadı; bilgilerin yanlış olduğu
+          söylenmemeli
+        - `pending_authorization` — entegratör yetkilendirmesi henüz devreye
+          girmemiş olabilir, bir süre sonra tekrar denenmeli
+      tags: [connections]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Bağlantı kimliği (UUIDv7)
+      responses:
+        "200":
+          description: Doğrulama sonucu (başarılı ya da başarısız)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, message]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, bad_credentials, unreachable, pending_authorization]
+                    example: ok
+                  message:
+                    type: string
+                    description: Kullanıcıya gösterilecek açıklama
+                    example: Bağlantı doğrulandı.
+        "400":
+          description: Zorunlu alan eksik ya da platformun doğrulaması yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Bağlantı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/connections/{id}/disconnect:
+    post:
+      operationId: disconnectConnection
+      summary: Bağlantıyı kes
+      description: |
+        Bağlantıyı kullanılmaz hâle getirir: durum "disconnected" olur.
+
+        Kimlik bilgileri SİLİNMEZ; şifreli olarak saklı kalır ki kullanıcı tek
+        adımda yeniden bağlanabilsin. Kaydı tamamen kaldırmak için aynı
+        kaynağın DELETE ucu kullanılır.
+
+        Kesilmiş bağlantı, doğrulama ucu yeniden çağrılarak tekrar
+        kurulabilir; kullanıcı anahtarları baştan girmek zorunda kalmaz.
+      tags: [connections]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Bağlantı kimliği (UUIDv7)
+      responses:
+        "200":
+          description: Bağlantı kesildi
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionResponse"
+        "404":
+          description: Bağlantı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı (jeton yok ya da geçersiz)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/activity:
+    get:
+      operationId: listActivity
+      summary: Etkinlik kaydı
+      description: Sistem etkinlik kaydını listeler. Yalnız admin erişebilir.
+      tags: [activity]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+          description: Sayfa başına kayıt sayısı
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+          description: Atlanacak kayıt sayısı
+      responses:
+        "200":
+          description: Etkinlik kayıtları
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ActivityResponse"
+        "401":
+          description: Yetkisiz erişim
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Yetki yok (admin değil)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/orders/sellers:
+    get:
+      operationId: listOrderSellers
+      summary: Sipariş panelinin satıcı sekmeleri
+      description: |
+        Pazaryeri bağlantısı doğrulanmış iş ortaklarını döner. Liste iki
+        modülün kesişimidir: kanal satıcı adı `partners`'tan, doğrulanmış
+        bağlantı `account`'tan gelir. Firma kaydı her zaman ilk sıradadır.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Satıcı listesi
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrderSellerResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/capabilities:
+    get:
+      operationId: listMarketplaceCapabilities
+      summary: Panel Bilgi Tablosu
+      description: |
+        Pazaryerlerinin sipariş panelindeki davranış farklarını döner. Tablo
+        elle yazılmaz; her adapter'ın yetenek beyanından üretilir. Aynı beyan
+        arayüzdeki düğmeleri de sürdüğü için tablo ile davranış ayrışamaz.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Pazaryeri davranış tablosu
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MarketplaceCapabilityResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/pending-shipments:
+    get:
+      operationId: pendingShipmentCount
+      summary: Gönderilmeyi bekleyen paket sayısı
+      description: |
+        BÜTÜN satıcıların yeni ve gönderime hazır paketlerinin toplamı.
+        Satıcı ve pazaryeri seçiminden bağımsızdır; kullanıcı o gün ne kadar
+        iş kaldığını tek bakışta görür.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Bekleyen paket sayısı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PendingShipmentResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/packages:
+    get:
+      operationId: listPackages
+      summary: Sipariş listesi
+      description: |
+        Süzgece uyan paketleri ve sayaçları birlikte döner. Listedeki bir
+        satır bir PAKETtir: bölünmüş siparişin her paketi kendi satırını ve
+        kendi durumunu taşır.
+
+        Sayaçlar aynı yanıtta döner; panel sekmeleri ve kenar çubuğunu ayrı
+        çağrı yapmadan doldurur. Sekme sayaçları durum süzgecini, kenar
+        çubuğu sayaçları pazaryeri süzgecini yok sayar.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: seller_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Satıcı kimliği. Zorunlu — kayıt sahipliği gereği hiçbir sorgu yalnız kimlikle çalışmaz.
+        - name: marketplace
+          in: query
+          schema:
+            type: string
+            enum: [trendyol, hepsiburada, n11, pazarama]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [new, ready_to_ship, in_transit, delivered, cancelled, returned]
+        - name: customer_name
+          in: query
+          schema:
+            type: string
+        - name: product_name
+          in: query
+          schema:
+            type: string
+        - name: barcode
+          in: query
+          schema:
+            type: string
+        - name: sku
+          in: query
+          schema:
+            type: string
+        - name: order_no
+          in: query
+          schema:
+            type: string
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+          description: YYYY-AA-GG. Gün sınırları Türkiye saatine göre hesaplanır.
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+          description: >
+            Sayfa başına satır. Verilmezse 50 uygulanır. Tavanı aşan değer
+            hata değil, 200'e çekilir; yanıttaki limit alanı sunucunun
+            uyguladığı değeri söyler.
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+          description: Atlanacak satır sayısı. Negatif değer sıfıra çekilir.
+      responses:
+        "200":
+          description: Paket listesi ve sayaçlar
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackageListResponse"
+        "400":
+          description: Geçersiz süzgeç (tanımsız durum, hatalı tarih biçimi)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/packages/prepare:
+    post:
+      operationId: preparePackages
+      summary: Toplu paket hazırla
+      description: |
+        Seçili paketleri sırayla gönderime hazır hâle getirir. Biri başarısız
+        olunca diğerleri devam eder; yanıt paket başına sonucu taşır.
+
+        Sırayla yapılır, paralel değil: pazaryerlerinin hız sınırı vardır ve
+        paralel istek gereksiz yere devre kesiciyi açabilir.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreparePackagesRequest"
+      responses:
+        "200":
+          description: Paket başına sonuç
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrepareBatchResponse"
+        "400":
+          description: Boş seçim ya da satıcı kimliği eksik
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/orders/packages/carrier:
+    post:
+      operationId: changeCarriers
+      summary: Toplu kargo firması değiştir
+      description: |
+        Seçili paketlerin kargo firmasını sırayla değiştirir. Biri
+        reddedilince diğerleri devam eder; yanıt paket başına sonucu taşır.
+
+        Seçim PAKET BAŞINA kod taşır: seçimdeki paketler farklı
+        pazaryerlerine ait olabilir ve her pazaryerinin kodları başkadır.
+        Tek bir kod bütün seçime uygulanırsa bir pazaryerinin firması
+        diğerinin paketine gönderilir ve reddedilir.
+
+        Sırayla yapılır, paralel değil: Trendyol aynı paket için 5 dakikada
+        bir değişikliğe izin verir.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeCarriersRequest"
+      responses:
+        "200":
+          description: Paket başına sonuç
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CarrierChangeBatchResponse"
+        "400":
+          description: Boş seçim ya da satıcı kimliği eksik
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/packages/{id}/carriers:
+    get:
+      operationId: listCarriers
+      summary: Paket için seçilebilir kargo firmaları
+      description: |
+        Paketin şu anki kargo firmasını ve pazaryerinin izin verdiği
+        firmaları döndürür.
+
+        LİSTENİN KESİNLİĞİ PAZARYERİNE GÖRE DEĞİŞİR. Hepsiburada pakete
+        özel bir uç sunar ("bu pakete hangi firmalar olur"); Trendyol ve
+        Pazarama sunmaz, orada liste adapter'ın bildiği kümeden gelir ve
+        seçimin kabul edilip edilmeyeceği ancak değiştirme denendiğinde
+        belli olur.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: seller_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Kayıt sahipliği için zorunlu.
+      responses:
+        "200":
+          description: Seçilebilir firmalar
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CarrierListResponse"
+        "400":
+          description: Bu pazaryerinde ya da bu durumda değiştirilemiyor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Paket bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/packages/{id}/carrier:
+    post:
+      operationId: changeCarrier
+      summary: Kargo firmasını değiştir
+      description: |
+        Paketin kargo firmasını pazaryeri üzerinden değiştirir.
+
+        Taşıyıcı bizim kaydımız değil, pazaryerinin kaydıdır. Pazaryeri
+        kabul etmezse yerel kayıt DEĞİŞMEZ — kullanıcıya yalan söylenmez.
+
+        Paket numarası ve kargo kodu DEĞİŞMEZ: pazaryerlerinin kuralı
+        budur, kullanıcı daha önce bastığı etiketi kaybetmez.
+
+        Hata üç türlüdür ve ayrı mesaj verir: firma kabul edilmedi
+        (başka firma seç), çok sık denendi (bekle), ulaşılamadı (sonra
+        dene).
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeCarrierRequest"
+      responses:
+        "200":
+          description: Değiştirilen paket
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackageResponse"
+        "400":
+          description: Firma seçilmedi, bu durumda değiştirilemiyor ya da pazaryerine ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Paket bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Kargo firması pazaryeri tarafından kabul edilmedi
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Çok sık denendi; pazaryerinin bekleme süresi dolmadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/packages/unpack:
+    post:
+      operationId: unpackPackages
+      summary: Toplu paketi boz
+      description: |
+        Seçili paketleri sırayla bozar. Toplu hazırlamanın aynadaki eşi: biri
+        başarısız olunca diğerleri devam eder, yanıt paket başına sonucu
+        taşır.
+
+        Sırayla yapılır, paralel değil: pazaryerlerinin hız sınırı vardır ve
+        paralel istek gereksiz yere devre kesiciyi açabilir.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnpackPackagesRequest"
+      responses:
+        "200":
+          description: Paket başına sonuç
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrepareBatchResponse"
+        "400":
+          description: Boş seçim ya da satıcı kimliği eksik
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/packages/{id}:
+    get:
+      operationId: getPackage
+      summary: Sipariş ayrıntısı
+      description: |
+        Tek paketin bütün bilgilerini döner. Bölünmüş siparişte YALNIZ O
+        PAKET döner; aynı siparişin diğer paketleri karışmaz.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: seller_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Paket ayrıntısı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackageResponse"
+        "400":
+          description: Satıcı kimliği eksik
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Paket bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/packages/{id}/prepare:
+    post:
+      operationId: preparePackage
+      summary: Paketi gönderime hazır hâle getir
+      description: |
+        Paketi bizim defterimizde gönderime hazır yapar. Pazaryerine bildirim
+        yapılıp yapılmayacağına o pazaryerinin yetenek beyanı karar verir:
+
+          - Trendyol'da bildirim YOK; hazırlık tamamen bizim kaydımızdır.
+          - Hepsiburada'da bildirim ŞART; kargo kodu ancak bundan sonra oluşur.
+          - N11 ve Pazarama'da bildirim ŞART; onay olmadan çıkış yapılamaz.
+
+        Bildirim başarısız olursa DURUM DEĞİŞMEZ: kullanıcıya hazırlandı
+        denmez.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PackageActionRequest"
+      responses:
+        "200":
+          description: Paketin güncel hâli
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackageResponse"
+        "400":
+          description: Paket zaten hazır, kargodaki paket ya da satıcı kimliği eksik
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Paket bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/orders/packages/{id}/unpack:
+    post:
+      operationId: unpackPackage
+      summary: Paketi boz
+      description: |
+        Gönderime hazır paketi bozar ve yeni durumuna geri alır.
+
+        Her pazaryerinde desteklenmez: N11 ve Pazarama'da bozma ucu yoktur ve
+        istek reddedilir. Arayüz düğmeyi zaten göstermez; bu, doğrudan gelen
+        isteğe karşı ikinci savunma hattıdır.
+
+        Hepsiburada'da bozma kargo kodunu geçersizleştirir ve kod silinir.
+      tags: [orders]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PackageActionRequest"
+      responses:
+        "200":
+          description: Paketin güncel hâli
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackageResponse"
+        "400":
+          description: Pazaryeri bozmayı desteklemiyor ya da paket hazır değil
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Paket bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Kimlik doğrulanamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Bu panele erişim yetkisi yok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    LoginRequest:
+      type: object
+      required: [first_name, last_name, password]
+      properties:
+        first_name:
+          type: string
+          example: Ahmet
+        last_name:
+          type: string
+          example: Yilmaz
+        password:
+          type: string
+          format: password
+
+    LoginResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        role:
+          type: string
+          enum: [admin, yonetici, depo, kargo_hazirlama, pazaryeri]
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+
+    RefreshResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+
+    CreateUserRequest:
+      type: object
+      required: [first_name, last_name, password, role]
+      properties:
+        first_name:
+          type: string
+        last_name:
+          type: string
+        password:
+          type: string
+          format: password
+          minLength: 8
+        phone:
+          type: string
+        role:
+          type: string
+          enum: [admin, yonetici, depo, kargo_hazirlama, pazaryeri]
+        permissions:
+          type: array
+          items:
+            type: string
+            enum:
+              - siparis_listesi
+              - siparis_detay
+              - stok_takibi
+              - urun_yonetimi
+              - kargo_hazirlama
+              - iade_yonetimi
+              - musteri_mesajlari
+              - finans_rapor
+              - pazaryeri_ayarlari
+              - kullanici_yonetimi
+              - sistem_ayarlari
+              - etkinlik_kaydi
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        role:
+          type: string
+          enum: [admin, yonetici, depo, kargo_hazirlama, pazaryeri]
+        active:
+          type: boolean
+        permissions:
+          type: array
+          items:
+            type: string
+
+    UserResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        first_name:
+          type: string
+        last_name:
+          type: string
+        role:
+          type: string
+        active:
+          type: boolean
+        permissions:
+          type: array
+          items:
+            type: string
+
+    ActivityResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        actor_id:
+          type: string
+          format: uuid
+        action:
+          type: string
+        detail:
+          type: string
+
+    CreateBusinessPartnerRequest:
+      type: object
+      required: [role, title]
+      properties:
+        role:
+          type: string
+          enum: [owner, customer, supplier, seller, wholesale_customer]
+        title:
+          type: string
+          example: Yazan Teknoloji A.Ş.
+        tax_office:
+          type: string
+        tax_number:
+          type: string
+        contact_name:
+          type: string
+        contact_phone:
+          type: string
+        contact_email:
+          type: string
+          format: email
+        address:
+          type: string
+        channel_seller_name:
+          type: string
+          description: >
+            İş ortağının kanallardaki (pazaryeri, web sitesi) mağazalarının
+            toplandığı tek ad. Boş bırakılabilir; dolduruldu ise sistemde
+            benzersiz olmak zorunda.
+          example: Acme Mağaza
+
+    UpdateBusinessPartnerRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        tax_office:
+          type: string
+        tax_number:
+          type: string
+        contact_name:
+          type: string
+        contact_phone:
+          type: string
+        contact_email:
+          type: string
+          format: email
+        address:
+          type: string
+        channel_seller_name:
+          type: string
+          description: >
+            Kanal satıcı adı. Boş gönderilirse alan boşaltılır; dolu
+            gönderilirse başka bir kayıtta kullanılmamış olmak zorunda.
+          example: Acme Mağaza
+
+    BusinessPartnerResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          type: string
+        title:
+          type: string
+        tax_office:
+          type: string
+        tax_number:
+          type: string
+        contact_name:
+          type: string
+        contact_phone:
+          type: string
+        contact_email:
+          type: string
+        address:
+          type: string
+        active:
+          type: boolean
+        channel_seller_name:
+          type: string
+          description: >
+            Kanal satıcı adı. Girilmemişse boş dize döner.
+          example: Acme Mağaza
+
+    CreateConnectionRequest:
+      type: object
+      required: [business_partner_id, platform, credentials]
+      properties:
+        business_partner_id:
+          type: string
+          format: uuid
+        platform:
+          type: string
+          enum: [trendyol, hepsiburada, n11, pazarama, amazon, idefix, pttavm, ideasoft, kargonomi]
+        credentials:
+          type: object
+          additionalProperties:
+            type: string
+          description: Platform için gereken kimlik bilgileri (alan adı → değer)
+
+    UpdateConnectionRequest:
+      type: object
+      required: [credentials]
+      properties:
+        credentials:
+          type: object
+          additionalProperties:
+            type: string
+
+    ConnectionResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        business_partner_id:
+          type: string
+          format: uuid
+        platform:
+          type: string
+        status:
+          type: string
+          enum: [untested, ok, failed, disconnected]
+          description: |
+            untested — kaydedildi, henüz doğrulanmadı.
+            ok — doğrulandı.
+            failed — doğrulama başarısız.
+            disconnected — kullanıcı bağlantıyı kesti (hata değil, karar).
+        connected:
+          type: boolean
+          description: |
+            Bağlantının kullanılabilir olup olmadığı. Yalnız durumu "ok" olan
+            bağlantı kullanılabilir. Kural sunucuda tutuluyor ki her istemci
+            durum dizisini kendi yorumlamasın.
+
+    ConnectionDetailResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        business_partner_id:
+          type: string
+          format: uuid
+        platform:
+          type: string
+        status:
+          type: string
+          enum: [untested, ok, failed, disconnected]
+        credentials:
+          type: object
+          additionalProperties:
+            type: string
+          description: |
+            Maskelenmiş kimlik bilgileri (son 4 karakter görünür). Çözülmüş
+            hâli hiçbir koşulda gönderilmez.
+
+            Güncellemede bir alan maskeli hâliyle geri gönderilirse
+            "değiştirilmedi" sayılır ve saklı değer korunur; böylece kullanıcı
+            yalnız değiştirdiği alanı yazar.
+
+    PlatformInfo:
+      type: object
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        availability:
+          type: string
+          enum: [ready, coming_soon, deferred]
+          description: |
+            ready — bağlantı kurulabilir.
+            coming_soon — pazaryerinin API desteği yok.
+            deferred — API var ama gereken yetkilendirme akışı henüz yazılmadı.
+        can_connect:
+          type: boolean
+          description: Kimlik bilgisi girilip bağlantı kurulabilir mi.
+        guide:
+          type: string
+          description: |
+            Kimlik bilgilerinin o pazaryerinin satıcı panelinde hangi menüden
+            alınacağını anlatan yönlendirme.
+        fields:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformField"
+
+    PlatformField:
+      type: object
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        secret:
+          type: boolean
+          description: Gizli alan; arayüzde okunamaz yazılır ve maskeli döner.
+        required:
+          type: boolean
+          description: Boş bırakılabilir mi.
+
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+
+    # ── Sipariş paneli ────────────────────────────────────────────────
+
+    OrderSellerResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: >
+            Sekmede yazan ad. Kanal satıcı adı girilmişse o, girilmemişse
+            unvan kullanılır — sekme adsız kalmaz.
+        is_owner:
+          type: boolean
+          description: Firmanın kendi kaydı mı. Firma her zaman ilk sırada.
+        marketplaces:
+          type: array
+          items:
+            type: string
+          description: Bu satıcının doğrulanmış bağlantısı olan pazaryerleri.
+
+    MarketplaceCapabilityResponse:
+      type: object
+      description: >
+        Bir pazaryerinin sipariş işlemlerindeki davranışı. Bu beyan iki şeyi
+        birden sürer: arayüzdeki düğmeyi ve senkronun bağlılığını.
+      properties:
+        marketplace:
+          type: string
+        prepare_pushes:
+          type: boolean
+          description: >
+            "Paketi Hazırla" pazaryerine bildiriliyor mu. true ise lokal
+            durum pazaryerine BAĞLIDIR: pazaryeri hazırlığı geri alırsa biz
+            de geri alırız. false ise bağımsızdır.
+        unpack_supported:
+          type: boolean
+          description: Bozma mümkün mü. false ise düğme hiç gösterilmez.
+        unpack_pushes:
+          type: boolean
+        unpack_loses_cargo_code:
+          type: boolean
+          description: Bozma kargo kodunu geçersizleştiriyor mu. Onay kutusu bunu söyler.
+        cargo_code_at_new:
+          type: boolean
+          description: >
+            Kargo kodu sipariş daha "yeni"yken geliyor mu. BİLGİ AMAÇLI:
+            etiket basma izni buna değil lokal duruma bağlıdır.
+        split_supported:
+          type: boolean
+        prepare_warning:
+          type: string
+          description: >
+            Hazırlık onayında gösterilecek ek uyarı. Pazarama'da hazırlanıp
+            kargoya verilmeyen sipariş otomatik iadeye gider ve satıcı puanı
+            düşer; bu alan onu söyler.
+
+    PendingShipmentResponse:
+      type: object
+      properties:
+        count:
+          type: integer
+
+    OrderLineResponse:
+      type: object
+      properties:
+        product_name:
+          type: string
+        barcode:
+          type: string
+        sku:
+          type: string
+        quantity:
+          type: integer
+        unit_price:
+          type: integer
+          format: int64
+          description: Kuruş cinsinden tam sayı. Kayan sayı para hesabında yuvarlama hatası üretir.
+        total:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        image_url:
+          type: string
+
+    PackageResponse:
+      type: object
+      description: >
+        Panelde BİR SATIR. Bölünmüş siparişin her paketi kendi satırını ve
+        kendi durumunu taşır.
+      properties:
+        id:
+          type: string
+          format: uuid
+        marketplace_order_no:
+          type: string
+        marketplace_package_id:
+          type: string
+          description: >
+            Pazaryerinin paket numarası. Hepsiburada'da paket ancak paketleme
+            işleminden sonra doğduğu için boş olabilir.
+        ordered_at:
+          type: string
+          format: date-time
+          description: UTC. İstemci yerel saate çevirip gösterir.
+        fulfillment_model:
+          type: string
+          enum: [domestic, micro_export, brokered]
+          description: >
+            Siparişin iş modeli. Pazaryeri adı taşımaz: mikro ihracat
+            Trendyol'da micro bayrağından, başka pazaryerinde başka bir
+            alandan gelir. Fatura kuralı buna göre değişir.
+        special_fulfillment:
+          type: boolean
+          description: >
+            Sipariş yurt içi akıştan ayrılıyor mu. Panelde işaret,
+            faturada ayrı kural demek.
+        country_code:
+          type: string
+          description: >
+            Gittiği ülkenin iki harfli kodu. İş modelinden BAĞIMSIZ: mikro
+            ihracat olmayan siparişin de kodu TR olmayabilir.
+        cargo_carrier:
+          type: string
+        cargo_code:
+          type: string
+        tracking_no:
+          type: string
+        marketplace:
+          type: string
+        channel_status:
+          type: string
+          description: >
+            Pazaryerinin HAM durum adı. Çevrilmeden saklanır ve olduğu gibi
+            gösterilir; lokal durumla yan yana yaşar.
+        channel_status_label:
+          type: string
+          description: >
+            Aynı durumun Türkçe karşılığı. Sözlük pazaryeri adapter'ının
+            beyanından geliyor; karşılığı olmayan ham değer olduğu gibi
+            dönüyor. Ham değer ayrıca channel_status alanında duruyor.
+        local_status:
+          type: string
+          enum: [new, ready_to_ship, in_transit, delivered, cancelled, returned]
+          description: >
+            BİZİM defterimizdeki durum. Pazaryerinden gelen hiçbir sipariş
+            doğrudan ready_to_ship olmaz; oraya yalnız kullanıcı taşır.
+        dispatch_deadline:
+          type: string
+          format: date-time
+          description: UTC. Boş olabilir.
+        overdue:
+          type: boolean
+        claim_deadline:
+          type: string
+          format: date-time
+          description: >
+            İade talebine cevap verilmesi gereken son an (UTC). Süresi
+            dolan talebi pazaryeri kendiliğinden kabul eder (Trendyol:
+            48 saat). Süre bildirmeyen pazaryerinde boştur.
+        claim_overdue:
+          type: boolean
+          description: >
+            İade talebinin cevap süresi geçti mi. Süre bildirmeyen
+            pazaryerinde HER ZAMAN false; alan boş diye satırı süresi
+            geçmiş işaretlemek yanlış bilgi olurdu.
+        customer_name:
+          type: string
+        customer_city:
+          type: string
+        customer_district:
+          type: string
+        customer_address:
+          type: string
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderLineResponse"
+        total:
+          type: integer
+          format: int64
+        can_prepare:
+          type: boolean
+          description: >
+            Hazırlama işlemi gösterilsin mi. Karar SUNUCUDA verilir;
+            istemcide pazaryeri adı geçen bir koşul yazılmaz.
+        can_unpack:
+          type: boolean
+          description: Bozma işlemi gösterilsin mi. Pazaryeri desteklemiyorsa false.
+        can_label:
+          type: boolean
+          description: >
+            Kargo etiketi basılabilir mi. İstisnasız kural: yalnız gönderime
+            hazır pakete. Pazaryeri kargo kodunu daha erken vermiş olsa bile.
+        can_change_carrier:
+          type: boolean
+          description: >
+            Bu pakette kargo firması değiştirilebilir mi. Kararı SUNUCU
+            verir: pazaryerinin beyanı ve paketin yerel durumu birlikte
+            bakılır. Masaüstünde pazaryeri adı geçen koşul yazılmaz.
+        prepare_notifies:
+          type: boolean
+          description: >
+            Hazırlama işlemi pazaryerine GERÇEKTEN bildirim gönderecek mi.
+            Pazaryeri paketi zaten hazırlamışsa false olur; istemci onay
+            kutusunu buna bakarak çıkarır, kullanıcıya olmayacak bir
+            değişiklik için onay sorulmaz.
+        unpack_notifies:
+          type: boolean
+          description: >
+            Bozma işlemi pazaryerine bildirim gönderecek mi. Pazaryerinde
+            paket yoksa false.
+    StatusCountResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        count:
+          type: integer
+
+    MarketplaceCountResponse:
+      type: object
+      properties:
+        marketplace:
+          type: string
+        count:
+          type: integer
+
+    PackageListResponse:
+      type: object
+      properties:
+        packages:
+          type: array
+          items:
+            $ref: "#/components/schemas/PackageResponse"
+        status_counts:
+          type: array
+          description: >
+            Sekme sayaçları. Durum süzgeci YOK SAYILARAK hesaplanır; yeni
+            sekmesindeyken diğer sekmelerin sayısı da görünür.
+          items:
+            $ref: "#/components/schemas/StatusCountResponse"
+        marketplace_counts:
+          type: array
+          description: Kenar çubuğu sayaçları. Pazaryeri süzgeci yok sayılarak hesaplanır.
+          items:
+            $ref: "#/components/schemas/MarketplaceCountResponse"
+        total:
+          type: integer
+          description: >
+            Süzgece uyan paketlerin TAMAMI. packages yalnız bu sayfadakileri
+            taşır; sayfa şeridi ikisini birlikte okur ("1-50 / 243").
+        limit:
+          type: integer
+          description: Sunucunun UYGULADIĞI sayfa boyu (istemcinin istediği değil).
+        offset:
+          type: integer
+          description: Sunucunun uyguladığı atlama değeri.
+
+    PackageActionRequest:
+      type: object
+      required: [seller_id]
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+
+    ChangeCarrierRequest:
+      type: object
+      required: [seller_id, carrier_code]
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        carrier_code:
+          type: string
+          description: >
+            Pazaryerine gönderilecek kod. Listeleme ucundan alınır, elle
+            yazılmaz; her pazaryerinde biçimi farklıdır.
+        carrier_name:
+          type: string
+          description: Panelde gösterilecek ad. Boşsa kod gösterilir.
+
+    ChangeCarriersRequest:
+      type: object
+      required: [seller_id, selections]
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        selections:
+          type: array
+          items:
+            $ref: "#/components/schemas/CarrierSelection"
+
+    CarrierSelection:
+      type: object
+      required: [package_id, carrier_code]
+      description: >
+        Bir paket ve ona uygulanacak firma. Kod PAKET BAŞINA taşınır çünkü
+        seçimdeki paketler farklı pazaryerlerine ait olabilir.
+      properties:
+        package_id:
+          type: string
+          format: uuid
+        carrier_code:
+          type: string
+        carrier_name:
+          type: string
+
+    CarrierResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        current:
+          type: boolean
+          description: >
+            Paketin şu anki firması mı. Arayüz bunu seçilemez çizer: aynı
+            firmayı yeniden seçmek bekleme süresini boşa harcar.
+
+    CarrierListResponse:
+      type: object
+      properties:
+        current_carrier:
+          type: string
+          description: >
+            Paketin panelde görünen firması. Listede eşleşen seçenek
+            olmasa bile kullanıcı neyden neye geçtiğini görebilsin diye
+            ayrıca taşınır.
+        carriers:
+          type: array
+          items:
+            $ref: "#/components/schemas/CarrierResponse"
+
+    CarrierChangeResultResponse:
+      type: object
+      properties:
+        package_id:
+          type: string
+          format: uuid
+        ok:
+          type: boolean
+        message:
+          type: string
+          description: Başarısızsa sebebi, kullanıcı diliyle.
+        carrier:
+          type: string
+          description: Başarılıysa paketin yeni firması.
+
+    CarrierChangeBatchResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/CarrierChangeResultResponse"
+
+    UnpackPackagesRequest:
+      type: object
+      required: [seller_id, package_ids]
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        package_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    PreparePackagesRequest:
+      type: object
+      required: [seller_id, package_ids]
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        package_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    PrepareResultResponse:
+      type: object
+      properties:
+        package_id:
+          type: string
+          format: uuid
+        ok:
+          type: boolean
+        message:
+          type: string
+          description: Başarısızsa sebebi. Ham hata metni değil, kullanıcıya gösterilecek mesaj.
+
+    PrepareBatchResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/PrepareResultResponse"
