@@ -13,10 +13,12 @@ context: |
   Kullanıcının profesyonel yazılım tecrübesi yok; terimler tanımlanarak anlatılır.
 
   BAĞLAYICI KARARLAR
-  Bütün mimari kararlar docs/02-architecture/adr/tr/ altında, 37 dosya.
+  Bütün mimari kararlar docs/02-architecture/adr/tr/ altında, 40 dosya.
   İndeks: docs/02-architecture/adr/tr/README.md
   Bir değişiklik planlanırken ilgili ADR okunur. Karara aykırı bir şey gerekiyorsa
   önce yeni bir ADR yazılır; kod ADR'yi sessizce geçersiz kılmaz.
+  Bir kararın yalnız bir maddesi düşerse eski ADR'nin başına hangi maddenin
+  hangi ADR'ye taşındığı yazılır, gövdesine dokunulmaz (örnek: ADR-0039, ADR-0040).
 
   KATMANLAR
   api -> application -> domain <- infrastructure
@@ -24,9 +26,27 @@ context: |
   application/ pgx, fiber, zap, gobreaker, retryablehttp, validator import etmez.
   modules/arch_test.go bu kuralları import testiyle zorlar.
 
+  DOMAIN DESIGN
+  Stratejik DDD tasarımı docs/01-domain-design/ altında.
+  10 bounded context: Kimlik, Hesap Bağlantıları, Katalog, Listeleme,
+  Sipariş, Stok, Kargo, Stoksuz Tedarik, İş Ortakları, Faturalandırma.
+  Yazılmış üç modül: identity, partners, account.
+  Context arası ilişkiler ve dış sistem temas yüzeyleri:
+  docs/01-domain-design/04-context-map/04-context-map.md
+  Terim sözlüğü: docs/01-domain-design/05-sozluk/05-sozluk.md
+
   MODÜL YAPISI
-  modules/<context>/module.go  — dışa açık tek yüz
-  modules/<context>/internal/{api,application,domain,infrastructure}
+  modules/<context>/module.go  — dışa açık tek yüz ve modülün composition root'u
+  modules/<context>/internal/api/server.go              rota tablosu + Handlers
+  modules/<context>/internal/application/port.go        outbound port arayüzleri
+  modules/<context>/internal/application/response.go    paylaşılan yanıt tipleri
+  modules/<context>/internal/application/command/       durum değiştirenler
+  modules/<context>/internal/application/query/         yalnız okuyanlar
+  modules/<context>/internal/{domain,infrastructure}
+  Use case başına bir dosya: <use_case>_handler.go, struct <UseCase>Handler,
+  yapıcı New<UseCase>Handler, istek tipi <UseCase>Request (ADR-0040).
+  service.go ve api/handler.go yazılmaz; her uç pkg/httpserver.Serve[I,O] ile
+  bağlanır (ADR-0006, ADR-0025).
   Modüller arası: senkron gateway (ADR-0012), asenkron outbox (ADR-0014).
   Hiçbir modül başka modülün tablosunu okumaz; şema ayrımı ADR-0016.
 
@@ -38,10 +58,16 @@ context: |
   Klasör ve dosya adları "port" / "adapter" kelimelerini içermez.
 
   GÜVENLİK
-  Güvenlik ve şifreleme yalnız Go standart kütüphanesiyle (ADR-0022).
+  Kütüphane ölçütü alan değil güvenilirliktir (ADR-0039): kaynağı belli, yaygın
+  ve bakımlı bir kütüphane güvenlikte de kullanılabilir. Şifreleme ve şifre
+  özütü stdlib ile yapılıyor (crypto/aes, crypto/pbkdf2); JWT için
+  golang-jwt/jwt/v5, yalnız HS256.
   28 kural ADR-0036'da. En kritiği kayıt sahipliği: hiçbir sorgu yalnız id ile
   çalışmaz, her sorgu satıcı kimliğiyle birlikte çalışır.
   Hiçbir kimlik bilgisi koda, belgeye, log'a ya da commit'e yazılmaz.
+  Yetki iki katmanlı ve cmd/server/main.go içindeki guards tablosunda kurulur
+  (ADR-0038): önce AuthMiddleware (jeton), sonra RequireAnyPerm (panel izni).
+  Yeni korunan uç öneki eklenince o tabloya da satır eklenir.
 
   BELGE DİSİPLİNİ
   Bir dosya = bir soruya cevap. Terimler İngilizce, anlatım Türkçe.
@@ -70,5 +96,12 @@ operations:
   apply:
     guidance:
       - Kod yazarken ilgili ADR'yi önce oku.
+      - Yeni modül veya context arası iletişim yazarken ADR-0002 (context listesi),
+        ADR-0004 (modül sınırı) ve ADR-0012 (gateway) okunur.
       - Her yeni dosyaya ROL ve KALIP başlığını ekle.
-      - Her yeni HTTP ucu openapi.yaml'a da yazılır (ADR-0035).
+      - Her yeni HTTP ucu openapi.yaml'a da yazılır (ADR-0035). Uyum testi
+        cmd/server/openapi_test.go bunu zorluyor; yazılmazsa test kırmızı yanar.
+      - Yeni korunan uç öneki eklenirse cmd/server/main.go içindeki guards
+        tablosuna satır ekle (ADR-0038); yoksa uç korumasız kalır.
+      - Use case yazarken command/ ve query/ ayrımına uy (ADR-0040) — veritabanına
+        yazan command, yalnız okuyan query. Jeton üretmek de durum değişikliğidir.
