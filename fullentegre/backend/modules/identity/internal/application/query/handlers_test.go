@@ -1,0 +1,274 @@
+// ROL:     INBOUND PORT
+//          Query handler'larının birim testleri. Sahte depolarla okuma
+//          davranışını ve izin kuralını doğrular (ADR-0029, 1. seviye).
+// KALIP:   -
+
+package query
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"fullentegre/modules/identity/internal/application"
+	"fullentegre/modules/identity/internal/domain"
+	"fullentegre/pkg/apperr"
+)
+
+// --- Sahte kullanıcı deposu ---
+//
+// command/ paketindeki eşiyle aynı; paketler ayrı olduğu için test yardımcısı
+// paylaşılamıyor (ADR-0040'ın bedeli).
+
+type mockUsers struct {
+	rows map[domain.UserID]*application.UserRow
+}
+
+func newMockUsers() *mockUsers {
+	return &mockUsers{rows: make(map[domain.UserID]*application.UserRow)}
+}
+
+func (m *mockUsers) FindByName(context.Context, string, string) (*application.UserRow, error) {
+	return nil, apperr.NotFound("user.not_found", "kullanıcı bulunamadı")
+}
+
+func (m *mockUsers) FindByID(_ context.Context, id domain.UserID) (*application.UserRow, error) {
+	r, ok := m.rows[id]
+	if !ok {
+		return nil, apperr.NotFound("user.not_found", "kullanıcı bulunamadı")
+	}
+	return r, nil
+}
+
+func (m *mockUsers) Create(_ context.Context, u *domain.User, cred application.Credential, perms []domain.Permission) error {
+	m.rows[u.ID()] = &application.UserRow{User: u, Credential: cred, Permissions: perms}
+	return nil
+}
+
+func (m *mockUsers) Update(context.Context, *domain.User) error { return nil }
+
+func (m *mockUsers) UpdatePermissions(context.Context, domain.UserID, []domain.Permission) error {
+	return nil
+}
+
+func (m *mockUsers) List(_ context.Context) ([]*domain.User, error) {
+	out := make([]*domain.User, 0, len(m.rows))
+	for _, r := range m.rows {
+		out = append(out, r.User)
+	}
+	return out, nil
+}
+
+// --- Sahte etkinlik kaydı ---
+//
+// List çağrısındaki limit ve offset'i saklıyor; handler'ın sayfalama
+// düzeltmesini ölçmek için.
+
+type mockActivity struct {
+	entries    []application.ActivityEntry
+	gotLimit   int
+	gotOffset  int
+	callsCount int
+}
+
+func (m *mockActivity) Log(context.Context, *domain.UserID, string, string) error { return nil }
+
+func (m *mockActivity) List(_ context.Context, limit, offset int) ([]application.ActivityEntry, error) {
+	m.gotLimit, m.gotOffset = limit, offset
+	m.callsCount++
+	return m.entries, nil
+}
+
+func seedUser(t *testing.T, users *mockUsers, id, firstName, lastName string, role domain.Role, perms []domain.Permission) {
+	t.Helper()
+
+	u, err := domain.NewUser(domain.UserID(id), firstName, lastName, role)
+	if err != nil {
+		t.Fatalf("kullanıcı kurulamadı: %v", err)
+	}
+	if err := users.Create(context.Background(), u, application.Credential{}, perms); err != nil {
+		t.Fatalf("kullanıcı yazılamadı: %v", err)
+	}
+}
+
+// --- ListUsers ---
+
+func TestListUsers(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleAdmin, nil)
+	seedUser(t, users, "u2", "Ayse", "Yilmaz", domain.RoleDepo, nil)
+
+	h := NewListUsersHandler(users)
+
+	list, err := h.Handle(context.Background(), &ListUsersRequest{})
+	if err != nil {
+		t.Fatalf("listelenemedi: %v", err)
+	}
+	if len(*list) != 2 {
+		t.Fatalf("2 kullanıcı beklendi, %d döndü", len(*list))
+	}
+	for _, u := range *list {
+		if u.ID == "" || u.FirstName == "" || u.Role == "" {
+			t.Errorf("eksik alanlı kullanıcı: %+v", u)
+		}
+	}
+}
+
+func TestListUsersEmpty(t *testing.T) {
+	h := NewListUsersHandler(newMockUsers())
+
+	list, err := h.Handle(context.Background(), &ListUsersRequest{})
+	if err != nil {
+		t.Fatalf("listelenemedi: %v", err)
+	}
+	if len(*list) != 0 {
+		t.Errorf("boş liste beklendi, %d döndü", len(*list))
+	}
+	// nil değil boş dilim dönmeli ki JSON'da null değil [] görünsün.
+	if *list == nil {
+		t.Error("nil dilim döndü; JSON'da null olur")
+	}
+}
+
+// --- ListActivity ---
+
+func TestListActivityDefaultPaging(t *testing.T) {
+	activity := &mockActivity{}
+	h := NewListActivityHandler(activity)
+
+	// İstemci limit göndermedi: varsayılan uygulanmalı.
+	if _, err := h.Handle(context.Background(), &ListActivityRequest{}); err != nil {
+		t.Fatalf("listelenemedi: %v", err)
+	}
+	if activity.gotLimit != defaultActivityLimit {
+		t.Errorf("varsayılan limit %d olmalı, %d geldi", defaultActivityLimit, activity.gotLimit)
+	}
+	if activity.gotOffset != 0 {
+		t.Errorf("varsayılan offset 0 olmalı, %d geldi", activity.gotOffset)
+	}
+}
+
+func TestListActivityLimitIsCapped(t *testing.T) {
+	activity := &mockActivity{}
+	h := NewListActivityHandler(activity)
+
+	if _, err := h.Handle(context.Background(), &ListActivityRequest{Limit: 100_000}); err != nil {
+		t.Fatalf("listelenemedi: %v", err)
+	}
+	if activity.gotLimit != maxActivityLimit {
+		t.Errorf("limit %d ile sınırlanmalı, %d geldi", maxActivityLimit, activity.gotLimit)
+	}
+}
+
+func TestListActivityNegativeValuesFixed(t *testing.T) {
+	activity := &mockActivity{}
+	h := NewListActivityHandler(activity)
+
+	if _, err := h.Handle(context.Background(), &ListActivityRequest{Limit: -5, Offset: -10}); err != nil {
+		t.Fatalf("listelenemedi: %v", err)
+	}
+	if activity.gotLimit != defaultActivityLimit || activity.gotOffset != 0 {
+		t.Errorf("negatif değerler düzeltilmedi: limit=%d offset=%d",
+			activity.gotLimit, activity.gotOffset)
+	}
+}
+
+func TestListActivityPassesValidPaging(t *testing.T) {
+	activity := &mockActivity{}
+	h := NewListActivityHandler(activity)
+
+	if _, err := h.Handle(context.Background(), &ListActivityRequest{Limit: 20, Offset: 40}); err != nil {
+		t.Fatalf("listelenemedi: %v", err)
+	}
+	if activity.gotLimit != 20 || activity.gotOffset != 40 {
+		t.Errorf("geçerli sayfalama değiştirildi: limit=%d offset=%d",
+			activity.gotLimit, activity.gotOffset)
+	}
+}
+
+func TestListActivityFormatsTime(t *testing.T) {
+	at := time.Date(2026, 12, 2, 10, 30, 0, 0, time.UTC)
+	actor := domain.UserID("u1")
+
+	activity := &mockActivity{entries: []application.ActivityEntry{
+		{ID: 1, At: at, ActorID: &actor, Action: "login.success", Detail: "giriş"},
+		{ID: 2, At: at, ActorID: nil, Action: "login.failed", Detail: "hata"},
+	}}
+	h := NewListActivityHandler(activity)
+
+	list, err := h.Handle(context.Background(), &ListActivityRequest{})
+	if err != nil {
+		t.Fatalf("listelenemedi: %v", err)
+	}
+	if len(*list) != 2 {
+		t.Fatalf("2 kayıt beklendi, %d döndü", len(*list))
+	}
+
+	first := (*list)[0]
+	if first.At != "2026-12-02T10:30:00Z" {
+		t.Errorf("zaman biçimi yanlış: %s", first.At)
+	}
+	if first.ActorID == nil || *first.ActorID != "u1" {
+		t.Errorf("aktör kimliği taşınmadı: %v", first.ActorID)
+	}
+	// Aktörsüz kayıtta alan nil kalmalı (sistem olayı).
+	if (*list)[1].ActorID != nil {
+		t.Error("aktörsüz kayıtta ActorID nil olmalı")
+	}
+}
+
+// --- CheckPermission ---
+
+// Admin hiç veritabanına gitmemeli (ADR-0038 admin muafiyeti).
+func TestCheckPermissionAdminSkipsRepo(t *testing.T) {
+	users := newMockUsers() // boş: admin için sorgu yapılmamalı
+	h := NewCheckPermissionHandler(users)
+
+	if _, err := h.Handle(context.Background(), &CheckPermissionRequest{
+		UserID: "yok-boyle-bir-kullanici",
+		Role:   domain.RoleAdmin,
+		Want:   domain.PanelAyarlar,
+	}); err != nil {
+		t.Errorf("admin her panele erişmeli: %v", err)
+	}
+}
+
+func TestCheckPermissionGranted(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleDepo,
+		[]domain.Permission{domain.PanelUrun, domain.PanelSiparisler})
+
+	h := NewCheckPermissionHandler(users)
+
+	if _, err := h.Handle(context.Background(), &CheckPermissionRequest{
+		UserID: "u1", Role: domain.RoleDepo, Want: domain.PanelUrun,
+	}); err != nil {
+		t.Errorf("izin verilmiş panele erişilememeli: %v", err)
+	}
+}
+
+func TestCheckPermissionDenied(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleDepo,
+		[]domain.Permission{domain.PanelUrun})
+
+	h := NewCheckPermissionHandler(users)
+
+	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
+		UserID: "u1", Role: domain.RoleDepo, Want: domain.PanelAyarlar,
+	})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("izinsiz panel KindForbidden döndürmeli: %v", err)
+	}
+}
+
+func TestCheckPermissionUserGone(t *testing.T) {
+	h := NewCheckPermissionHandler(newMockUsers())
+
+	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
+		UserID: "yok", Role: domain.RoleDepo, Want: domain.PanelUrun,
+	})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("silinmiş kullanıcı KindForbidden döndürmeli: %v", err)
+	}
+}
