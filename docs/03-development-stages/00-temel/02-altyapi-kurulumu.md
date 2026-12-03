@@ -66,7 +66,7 @@ bütün bunların Docker konteynırında çalışabilmesi.
   proje ağacı
 - [ADR-0005](../../02-architecture/adr/tr/0005-katmanlar.md) — katmanlar ve
   bağımlılık yönü
-- [ADR-0017](../../02-architecture/adr/tr/0017-sema-adimlari.md) — modül başına
+- [ADR-0017](../../02-architecture/adr/tr/0017-migration.md) — modül başına
   şema adımları
 - [ADR-0027](../../02-architecture/adr/tr/0027-yasam-dongusu.md) — açılış ve
   kapanış sırası
