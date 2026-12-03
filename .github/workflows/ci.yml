@@ -68,8 +68,12 @@ jobs:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: fullentegre/backend
 
+      # -p 1: paketler sırayla koşar. Beş paket testcontainers ile kendi
+      # PostgreSQL konteynerini kaldırıyor; paralel koşumda hepsi aynı anda
+      # ayağa kalkmaya çalışıp Docker'ı tıkıyor ve testler rastgele düşüyor
+      # (ADR-0029).
       - name: Testler
-        run: go test -race ./...
+        run: go test -race -p 1 -timeout 25m ./...
 
       - name: Bilinen güvenlik açığı taraması
         run: |

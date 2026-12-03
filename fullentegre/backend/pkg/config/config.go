@@ -30,10 +30,58 @@ import (
 // mapstructure:"-" ise "bu alanı yaml'dan okuma" demek — Secrets
 // yalnız ortam değişkeninden geliyor.
 type Config struct {
-	Server   Server   `mapstructure:"server"`
-	Database Database `mapstructure:"database"`
-	Log      Log      `mapstructure:"log"`
-	Secrets  Secrets  `mapstructure:"-"`
+	Server     Server     `mapstructure:"server"`
+	Database   Database   `mapstructure:"database"`
+	Log        Log        `mapstructure:"log"`
+	Token      Token      `mapstructure:"token"`
+	HTTPClient HTTPClient `mapstructure:"http_client"`
+	Sync       Sync       `mapstructure:"sync"`
+	Secrets    Secrets    `mapstructure:"-"`
+}
+
+// HTTPClient, dış servislere giden isteklerin dayanıklılık ayarları
+// (ADR-0021). Kodda pazaryeri adı geçmiyor: her kaynak Sources haritasında
+// kendi adıyla duruyor, böylece yeni bir pazaryeri eklendiğinde kod
+// değişmiyor.
+//
+//	Defaults  kaynağa özel ayar verilmediğinde uygulanan değerler
+//	Sources   kaynak adı -> o kaynağın ayarları ("trendyol", "hepsiburada", ...)
+type HTTPClient struct {
+	Defaults HTTPClientDefaults          `mapstructure:"defaults"`
+	Sources  map[string]HTTPClientSource `mapstructure:"sources"`
+}
+
+// HTTPClientDefaults, bütün kaynaklar için geçerli taban ayarlar.
+// Timeout: tek denemenin süre sınırı.
+// RetryMax: ilk denemeden SONRAKİ deneme sayısı.
+// RetryWaitMin / RetryWaitMax: geri çekilme aralığı.
+type HTTPClientDefaults struct {
+	Timeout      time.Duration `mapstructure:"timeout"`
+	RetryMax     int           `mapstructure:"retry_max"`
+	RetryWaitMin time.Duration `mapstructure:"retry_wait_min"`
+	RetryWaitMax time.Duration `mapstructure:"retry_wait_max"`
+}
+
+// HTTPClientSource, tek bir kaynağın kendi ayarları. Sıfır bırakılan alan
+// için varsayılan kullanılıyor.
+//
+// RequestsPerSecond ve Burst pazaryerinin kendi istek sınırından geliyor;
+// BreakerThreshold devrenin açılması için gereken üst üste hata sayısı.
+type HTTPClientSource struct {
+	RequestsPerSecond float64       `mapstructure:"requests_per_second"`
+	Burst             int           `mapstructure:"burst"`
+	BreakerThreshold  uint32        `mapstructure:"breaker_threshold"`
+	BreakerTimeout    time.Duration `mapstructure:"breaker_timeout"`
+	Timeout           time.Duration `mapstructure:"timeout"`
+}
+
+// Token, JWT jetonlarının ömür ayarları (ADR-0036 kural 2).
+// AccessTTL: access jetonu kaç süre geçerli (kısa — 15 dk).
+// RefreshTTL: refresh jetonu kaç süre geçerli (uzun — 7 gün).
+// İmza anahtarının kendisi gizli olduğu için burada değil, Secrets.JWTSecret'ta.
+type Token struct {
+	AccessTTL  time.Duration `mapstructure:"access_ttl"`
+	RefreshTTL time.Duration `mapstructure:"refresh_ttl"`
 }
 
 // Server, HTTP sunucusunun ayarları.
@@ -159,6 +207,10 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.port", 8080)
 	v.SetDefault("server.shutdown_timeout", 15*time.Second)
 
+	// Senkron aralıkları (ADR-0023): açık sipariş 10 sn, kapalı 60 sn.
+	v.SetDefault("sync.open_order_interval", 10*time.Second)
+	v.SetDefault("sync.closed_order_interval", 60*time.Second)
+
 	v.SetDefault("database.host", "localhost")
 	v.SetDefault("database.port", 5432)
 	v.SetDefault("database.name", "fullentegre")
@@ -167,6 +219,17 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("database.ssl_mode", "disable")
 
 	v.SetDefault("log.level", "info")
+
+	v.SetDefault("token.access_ttl", 15*time.Minute)
+	v.SetDefault("token.refresh_ttl", 168*time.Hour) // 7 gün
+
+	// Dış istek ayarları (ADR-0021). Kaynak başına ayar config.yaml'dan
+	// geliyor; burada yalnız taban değerler var çünkü kaynak listesi koda
+	// gömülmüyor.
+	v.SetDefault("http_client.defaults.timeout", 30*time.Second)
+	v.SetDefault("http_client.defaults.retry_max", 3)
+	v.SetDefault("http_client.defaults.retry_wait_min", 500*time.Millisecond)
+	v.SetDefault("http_client.defaults.retry_wait_max", 5*time.Second)
 }
 
 // loadSecrets, gizli bilgileri yalnız ortam değişkenlerinden okuyor.
@@ -204,6 +267,12 @@ func (c Config) validate() error {
 	if c.Secrets.DatabasePassword == "" {
 		missing = append(missing, "DB_PASSWORD (ortam değişkeni)")
 	}
+	if c.Secrets.JWTSecret == "" {
+		missing = append(missing, "JWT_SECRET (ortam değişkeni)")
+	}
+	if c.Secrets.EncryptionKey == "" {
+		missing = append(missing, "ENCRYPTION_KEY (ortam değişkeni)")
+	}
 
 	if len(missing) > 0 {
 		return fmt.Errorf("%w: şu zorunlu ayarlar boş: %s",
@@ -223,9 +292,53 @@ func (c Config) validate() error {
 		return fmt.Errorf("%w: server.shutdown_timeout sıfırdan büyük bir süre olmalı (örnek: 15s)",
 			ErrInvalid)
 	}
+	// Sıfır ya da negatif aralık zamanlayıcıyı anında sonsuz döngüye sokar.
+	if c.Sync.OpenOrderInterval <= 0 || c.Sync.ClosedOrderInterval <= 0 {
+		return fmt.Errorf("sync aralıkları sıfırdan büyük olmalı")
+	}
+	if c.Token.AccessTTL <= 0 || c.Token.RefreshTTL <= 0 {
+		return fmt.Errorf("%w: token.access_ttl ve token.refresh_ttl sıfırdan büyük olmalı", ErrInvalid)
+	}
+	if c.Token.RefreshTTL <= c.Token.AccessTTL {
+		return fmt.Errorf("%w: token.refresh_ttl, access_ttl'den büyük olmalı", ErrInvalid)
+	}
 	if !validLogLevel(c.Log.Level) {
 		return fmt.Errorf("%w: log.level şunlardan biri olmalı: debug, info, warn, error",
 			ErrInvalid)
+	}
+
+	// Dış istek ayarları. Anlamsız bir değer sessizce kabul edilirse sorun
+	// ancak üretimde, pazaryerine istek atılırken anlaşılır.
+	if c.HTTPClient.Defaults.Timeout <= 0 {
+		return fmt.Errorf("%w: http_client.defaults.timeout sıfırdan büyük bir süre olmalı (örnek: 30s)",
+			ErrInvalid)
+	}
+	if c.HTTPClient.Defaults.RetryMax < 0 {
+		return fmt.Errorf("%w: http_client.defaults.retry_max negatif olamaz", ErrInvalid)
+	}
+	if c.HTTPClient.Defaults.RetryWaitMin <= 0 || c.HTTPClient.Defaults.RetryWaitMax <= 0 {
+		return fmt.Errorf("%w: http_client.defaults.retry_wait_min ve retry_wait_max sıfırdan büyük olmalı",
+			ErrInvalid)
+	}
+	if c.HTTPClient.Defaults.RetryWaitMax < c.HTTPClient.Defaults.RetryWaitMin {
+		return fmt.Errorf("%w: http_client.defaults.retry_wait_max, retry_wait_min'den küçük olamaz",
+			ErrInvalid)
+	}
+	for ad, s := range c.HTTPClient.Sources {
+		if s.RequestsPerSecond < 0 {
+			return fmt.Errorf("%w: http_client.sources.%s.requests_per_second negatif olamaz",
+				ErrInvalid, ad)
+		}
+		if s.Burst < 0 {
+			return fmt.Errorf("%w: http_client.sources.%s.burst negatif olamaz", ErrInvalid, ad)
+		}
+		if s.Timeout < 0 {
+			return fmt.Errorf("%w: http_client.sources.%s.timeout negatif olamaz", ErrInvalid, ad)
+		}
+		if s.BreakerTimeout < 0 {
+			return fmt.Errorf("%w: http_client.sources.%s.breaker_timeout negatif olamaz",
+				ErrInvalid, ad)
+		}
 	}
 
 	return nil
@@ -253,4 +366,20 @@ func (c Config) DatabaseURL() string {
 		c.Database.Name,
 		c.Database.SSLMode,
 	)
+}
+
+// Sync, senkronizasyon aralıkları (ADR-0023).
+//
+// Panelde gösterilmiyor; kullanıcının ilgilenmesi gereken bir şey değil.
+// Tedarikçi aralığı aksine veritabanında ve panelden ayarlanıyor, çünkü
+// tedarikçi başına gerçekten değişiyor.
+type Sync struct {
+	// OpenOrderInterval, durumu daha değişebilecek siparişlerin çekilme
+	// aralığı. Kargocu paketi okuttuğunda panelin ne kadar sürede
+	// güncelleneceğini bu belirliyor.
+	OpenOrderInterval time.Duration `mapstructure:"open_order_interval"`
+
+	// ClosedOrderInterval, kapanmış siparişlerin mutabakat aralığı. Kapalı
+	// sipariş bir kez çekiliyor; bu tur yalnız kaçanı yakalamak için.
+	ClosedOrderInterval time.Duration `mapstructure:"closed_order_interval"`
 }

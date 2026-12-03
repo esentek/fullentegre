@@ -117,8 +117,11 @@ Invoke-Adim 'lint' {
 }
 
 Invoke-Adim 'test' {
-    Write-Baslik 'go test' 'go test ./...'
-    Invoke-Komut 'go' @('test', './...')
+    # -p 1: paketler sirayla kosar. Bes paket testcontainers ile kendi
+    # PostgreSQL konteynerini kaldiriyor; paralel kosumda hepsi ayni anda
+    # ayaga kalkmaya calisip Docker'i tikiyor ve testler rastgele dusuyor.
+    Write-Baslik 'go test' 'go test -p 1 -timeout 25m ./...'
+    Invoke-Komut 'go' @('test', '-p', '1', '-timeout', '25m', './...')
 }
 
 Invoke-Adim 'govulncheck' {

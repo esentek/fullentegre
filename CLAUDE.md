@@ -7,8 +7,13 @@ modüler monolit. Her kurulum tek bir firmaya aittir.
 
 Bütün mimari kararlar `docs/02-architecture/adr/tr/` altındadır ve **bağlayıcıdır**.
 Kod yazmadan önce ilgili ADR okunur. Bir ADR'ye aykırı kod yazılması gerekiyorsa
-kod değil, ADR tartışılır; karar değişirse yeni ADR yazılır ve eskisinin başına
-`Superseded by NNNN` eklenir. Eski ADR silinmez.
+kod değil, ADR tartışılır. Eski ADR hiçbir durumda silinmez ve yerinde
+düzeltilmez; değişiklik yeni bir ADR olarak yazılır:
+
+- Kararın **tamamı** düşüyorsa eski ADR'nin başına `Superseded by NNNN` eklenir.
+- Kararın **bir maddesi** düşüyorsa eski ADR'nin başına hangi maddenin hangi
+  ADR'ye taşındığı yazılır, gövdesine dokunulmaz; yeni ADR de neyi değiştirip
+  neyi yürürlükte bıraktığını açıkça yazar (örnek: ADR-0039, ADR-0040).
 
 İndeks: [docs/02-architecture/adr/tr/README.md](docs/02-architecture/adr/tr/README.md)
 
@@ -21,6 +26,33 @@ api  ->  application  ->  domain  <-  infrastructure
 - `domain/` hiçbir şey import etmez. Üçüncü parti kütüphane yasak.
 - `application/` pgx, fiber, zap, gobreaker, retryablehttp import etmez.
 - Bu kural `modules/arch_test.go` içindeki import testiyle zorlanır.
+
+## Modül yerleşimi
+
+Her bounded context aynı ağacı kullanır (ADR-0004, ADR-0040):
+
+```
+modules/<context>/
+  module.go                              modülün composition root'u — dışa açık tek dosya
+  migrations/
+  internal/
+    api/server.go                        rota tablosu + Handlers{Commands, Queries}
+    application/port.go                  outbound port arayüzleri
+    application/response.go              command ve query'nin paylaştığı yanıt tipleri
+    application/command/<uc>_handler.go  DURUM DEĞİŞTİRENLER — create, update, delete
+    application/query/<uc>_handler.go    YALNIZ OKUYANLAR — get, list
+    domain/
+    infrastructure/
+```
+
+- Adlandırma zorunlu: dosya `<use_case>_handler.go`, struct `<UseCase>Handler`,
+  yapıcı `New<UseCase>Handler`, istek tipi `<UseCase>Request`.
+- Ayrım ölçütü: handler veritabanına **yazıyorsa** `command/`, yalnız
+  **okuyorsa** `query/`.
+- `service.go` ve `api/handler.go` yazılmaz. Tekrar eden controller kodu yok;
+  her uç `pkg/httpserver.Serve[I,O]` ile bağlanır (ADR-0006, ADR-0025).
+- `main.go` modüle yalnız iki şey verir: veritabanı havuzu ve API router'ı.
+  Handler'ları `module.go` kurar — `main.go` `internal/`'ı import edemez.
 
 ## Dosya başlığı kuralı
 
@@ -62,19 +94,31 @@ eşlemesi yalnızca yorum satırlarında yaşar.
 
 ## Kütüphane kuralı
 
-Güvenlik ve şifreleme **yalnızca** Go standart kütüphanesiyle yapılır
-(`crypto/aes`, `crypto/cipher`, `crypto/hmac`, `crypto/pbkdf2`, `crypto/rand`,
-`crypto/subtle`). Bu konuda üçüncü parti kütüphane kullanılmaz.
+Kütüphane seçiminin ölçütü **alan değil güvenilirliktir** (ADR-0039): kaynağı
+belli, yaygın kullanılan ve bakımlı bir kütüphane güvenlikte de kullanılabilir;
+kaynağı belirsiz, az kullanılan, denenmemiş kütüphane her alanda reddedilir.
 
-Diğer alanlarda serbest: Fiber, zap, pgx, golang-migrate, prometheus,
+Standart kütüphane bir iş için en doğru araçsa orada kalır: şifreleme ve şifre
+özütü stdlib ile yapılır (`crypto/aes`, `crypto/cipher`, `crypto/pbkdf2`,
+`crypto/rand`, `crypto/subtle`). JWT için olgun bir kütüphane kullanılır
+(`github.com/golang-jwt/jwt/v5`, yalnız HS256).
+
+Serbest olanlar: Fiber, zap, pgx, golang-migrate, prometheus,
 go-playground/validator, go-retryablehttp, gobreaker, x/time/rate,
-testcontainers-go.
+testcontainers-go, golang-jwt.
 
 ## Güvenlik
 
 `docs/02-architecture/adr/tr/0036-guvenlik-tabani.md` 28 kuralı listeler. En sık
 ihlal edileni: **kayıt sahipliği**. Hiçbir sorgu yalnız `id` ile çalışmaz; her
 sorgu satıcı kimliğiyle birlikte çalışır.
+
+Yetki iki katmanlı ve ikisi de `cmd/server/main.go` içindeki `guards` tablosunda
+kurulur (ADR-0038): önce `AuthMiddleware` (geçerli jeton), sonra
+`RequireAnyPerm` (o panelin izni). **Yeni bir korunan uç öneki eklenince o
+tabloya da satır eklenir** — yoksa uç sessizce korumasız kalır. Sıra
+değiştirilemez: izin kontrolü kullanıcıyı jetondan okur, onu context'e koyan
+`AuthMiddleware`'dir.
 
 Hiçbir kimlik bilgisi (API anahtarı, şifre, token) koda, belgeye, log'a ya da
 commit'e yazılmaz.

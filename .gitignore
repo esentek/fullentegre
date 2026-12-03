@@ -49,3 +49,10 @@ CMakeFiles/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Derleme ve kurulum günlükleri — araçların ürettiği, kaydı tutulmayan dosyalar
+*_log.txt
+*_err.txt
+build_log.txt
+build_err.txt
+aqtinstall.log

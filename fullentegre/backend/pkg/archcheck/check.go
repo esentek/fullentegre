@@ -115,10 +115,13 @@ func layerOfImport(importPath string) Layer {
 //
 // Kurallar (ADR-0005, ADR-0006):
 //
-//	domain/       üçüncü parti import edemez
-//	domain/       application/ · api/ · infrastructure/ import edemez
-//	application/  belirli üçüncü parti kütüphaneleri import edemez
-//	application/  api/ · infrastructure/ import edemez
+//	domain/          üçüncü parti import edemez
+//	domain/          application/ · api/ · infrastructure/ import edemez
+//	application/     belirli üçüncü parti kütüphaneleri import edemez
+//	application/     api/ · infrastructure/ import edemez
+//	api/             infrastructure/ import edemez (veriye application/
+//	                 port'ları üzerinden ulaşır)
+//	infrastructure/  api/ import edemez (bağımlılık içe doğrudur)
 //
 // Katmanı tanınmayan dosya (pkg/ altındaki altyapı, cmd/ içindeki
 // composition root) denetlenmez; oralarda kısıt yok.
@@ -177,6 +180,24 @@ func checkOne(layer Layer, path, imp string) (Violation, bool) {
 				File:   path,
 				Import: imp,
 				Reason: "application/ api/ ya da infrastructure/ import edemez; arayüzü onlar karşılar (ADR-0006)",
+			}, true
+		}
+
+	case LayerAPI:
+		if target == LayerInfrastructure {
+			return Violation{
+				File:   path,
+				Import: imp,
+				Reason: "api/ infrastructure/ import edemez; veriye application/ port'ları üzerinden ulaşır (ADR-0006)",
+			}, true
+		}
+
+	case LayerInfrastructure:
+		if target == LayerAPI {
+			return Violation{
+				File:   path,
+				Import: imp,
+				Reason: "infrastructure/ api/ import edemez; bağımlılık içe doğrudur (ADR-0005)",
 			}, true
 		}
 	}

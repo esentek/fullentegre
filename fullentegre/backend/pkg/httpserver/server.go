@@ -178,6 +178,7 @@ func errorHandler(log *zap.Logger) fiber.ErrorHandler {
 		if kod >= 500 {
 			log.Error("istek başarısız",
 				zap.String("yol", c.Path()),
+				zap.String("yontem", c.Method()),
 				zap.Int("durum", kod),
 				zap.Error(err))
 		}

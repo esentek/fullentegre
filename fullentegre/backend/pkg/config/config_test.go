@@ -274,3 +274,105 @@ func TestDatabaseURL(t *testing.T) {
 		}
 	}
 }
+
+// --- Dış istek ayarları (ADR-0021) ---
+
+func TestHTTPClientVarsayilanlariUygulaniyor(t *testing.T) {
+	sirlariKur(t)
+	dir := yazConfig(t, gecerliConfig)
+
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("yüklenemedi: %v", err)
+	}
+
+	// config.yaml'da http_client bölümü yok; varsayılanlar gelmeli.
+	if cfg.HTTPClient.Defaults.Timeout != 30*time.Second {
+		t.Errorf("varsayılan timeout 30s olmalı, %v geldi", cfg.HTTPClient.Defaults.Timeout)
+	}
+	if cfg.HTTPClient.Defaults.RetryMax != 3 {
+		t.Errorf("varsayılan retry_max 3 olmalı, %d geldi", cfg.HTTPClient.Defaults.RetryMax)
+	}
+	if cfg.HTTPClient.Defaults.RetryWaitMin <= 0 || cfg.HTTPClient.Defaults.RetryWaitMax <= 0 {
+		t.Error("geri çekilme aralığı varsayılanları sıfır")
+	}
+}
+
+func TestHTTPClientKaynakAyarlariOkunuyor(t *testing.T) {
+	sirlariKur(t)
+	dir := yazConfig(t, gecerliConfig+`
+http_client:
+  defaults:
+    timeout: 10s
+    retry_max: 1
+  sources:
+    trendyol:
+      requests_per_second: 5
+      burst: 5
+      breaker_threshold: 7
+      breaker_timeout: 1m
+`)
+
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("yüklenemedi: %v", err)
+	}
+
+	if cfg.HTTPClient.Defaults.Timeout != 10*time.Second {
+		t.Errorf("timeout 10s olmalı, %v geldi", cfg.HTTPClient.Defaults.Timeout)
+	}
+
+	s, ok := cfg.HTTPClient.Sources["trendyol"]
+	if !ok {
+		t.Fatal("trendyol kaynağı okunamadı")
+	}
+	if s.RequestsPerSecond != 5 {
+		t.Errorf("requests_per_second 5 olmalı, %v geldi", s.RequestsPerSecond)
+	}
+	if s.BreakerThreshold != 7 {
+		t.Errorf("breaker_threshold 7 olmalı, %d geldi", s.BreakerThreshold)
+	}
+	if s.BreakerTimeout != time.Minute {
+		t.Errorf("breaker_timeout 1m olmalı, %v geldi", s.BreakerTimeout)
+	}
+}
+
+func TestHTTPClientGecersizAyarReddediliyor(t *testing.T) {
+	durumlar := map[string]string{
+		"sıfır timeout": `
+http_client:
+  defaults:
+    timeout: 0s
+`,
+		"negatif retry_max": `
+http_client:
+  defaults:
+    retry_max: -1
+`,
+		"ters geri çekilme aralığı": `
+http_client:
+  defaults:
+    retry_wait_min: 5s
+    retry_wait_max: 1s
+`,
+		"negatif istek sınırı": `
+http_client:
+  sources:
+    trendyol:
+      requests_per_second: -1
+`,
+	}
+
+	for ad, ek := range durumlar {
+		t.Run(ad, func(t *testing.T) {
+			sirlariKur(t)
+			dir := yazConfig(t, gecerliConfig+ek)
+
+			if _, err := Load(dir); err == nil {
+				t.Fatal("geçersiz ayar kabul edildi")
+			} else if !errors.Is(err, ErrInvalid) {
+				t.Errorf("ErrInvalid beklenir: %v", err)
+			}
+		})
+	}
+}

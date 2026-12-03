@@ -43,6 +43,14 @@ services:
       # "localhost" değeri bu satırla eziliyor.
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"
+      # İlk kurulum admin hesabı (üçü de doluysa seed çalışır)
+      ADMIN_FIRST_NAME: ${ADMIN_FIRST_NAME:-}
+      ADMIN_LAST_NAME: ${ADMIN_LAST_NAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # İlk kurulum firma kaydı (OWNER_TITLE doluysa seed çalışır)
+      OWNER_TITLE: ${OWNER_TITLE:-}
+      OWNER_TAX_OFFICE: ${OWNER_TAX_OFFICE:-}
+      OWNER_TAX_NUMBER: ${OWNER_TAX_NUMBER:-}
     ports:
       # Host tarafı .env içindeki SERVER_HOST_PORT ile değiştirilebilir.
       - "127.0.0.1:${SERVER_HOST_PORT:-8080}:8080"

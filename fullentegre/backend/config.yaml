@@ -23,3 +23,63 @@ database:
 log:
   # debug · info · warn · error
   level: info
+
+# Dış servislere giden isteklerin dayanıklılık ayarları (ADR-0021).
+#
+# Devre kesici ve hız sınırı "<kaynak>:<satıcı>" anahtarı başına tutulur: bir
+# pazaryerinin bir satıcıya uyguladığı kısıt diğer satıcıyı etkilemez.
+#
+# Kaynak adları yalnız burada yaşar; pkg/httpclient hiçbir pazaryeri adı
+# bilmez. Yeni bir pazaryeri eklendiğinde buraya bir bölüm eklenir.
+http_client:
+  defaults:
+    # Tek bir denemenin süre sınırı.
+    timeout: 30s
+    # İlk denemeden SONRAKİ deneme sayısı. Bağlantı hatası ve 5xx için
+    # denenir; 4xx için denenmez (karşı taraf cevap vermiş).
+    retry_max: 3
+    retry_wait_min: 500ms
+    retry_wait_max: 5s
+
+  sources:
+    # Trendyol: aynı uca 10 saniyede en fazla 50 istek (dokümanı).
+    # Saniyede 5 istek bu sınırın altında kalır.
+    trendyol:
+      requests_per_second: 5
+      burst: 5
+      breaker_threshold: 5
+      breaker_timeout: 30s
+
+    hepsiburada:
+      requests_per_second: 5
+      burst: 5
+      breaker_threshold: 5
+      breaker_timeout: 30s
+
+    n11:
+      requests_per_second: 5
+      burst: 5
+      breaker_threshold: 5
+      breaker_timeout: 30s
+
+    pazarama:
+      requests_per_second: 5
+      burst: 5
+      breaker_threshold: 5
+      breaker_timeout: 30s
+
+    kargonomi:
+      requests_per_second: 5
+      burst: 5
+      breaker_threshold: 5
+      breaker_timeout: 30s
+
+# Senkronizasyon aralıkları (ADR-0023).
+# Panelde gösterilmiyor; kullanıcının ilgilenmesi gereken bir ayar değil.
+sync:
+  # Durumu daha değişebilecek siparişler. Kargocu paketi okuttuğunda panelin
+  # ne kadar sürede güncelleneceğini bu belirliyor.
+  open_order_interval: 10s
+  # Kapanmış siparişlerin mutabakatı. Kapalı sipariş bir kez çekiliyor;
+  # bu tur yalnız kaçanı yakalamak için.
+  closed_order_interval: 60s

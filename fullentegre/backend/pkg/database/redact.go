@@ -46,8 +46,8 @@ func gizle(err error, connURL string) error {
 
 // sirlar: bağlantı adresinden maskelenmesi gereken parçaları çıkarıyor.
 // İki şey maskeleniyor:
-//   1. Bağlantı adresinin tamamı (postgres://kullanici:sifre@sunucu:5432/db)
-//   2. Şifrenin kendisi (sifre)
+//  1. Bağlantı adresinin tamamı (postgres://kullanici:sifre@sunucu:5432/db)
+//  2. Şifrenin kendisi (sifre)
 //
 // url.Parse bağlantı adresini parçalarına ayırıyor. User.Password() ile
 // şifre kısmını alıyoruz.
