@@ -79,7 +79,7 @@ Herkes aynı kapıdan, aynı kelimelerle girer.
 
 <img src="iliski-ohs.svg" alt="Kimlik upstream, on context'in hepsi downstream, ilişki Open Host Service ve Published Language" width="520">
 
-`Kimlik` dışında `Hesap bağlantıları` ve `Taraflar` da aynı konumda: üçü de tüketicisine göre
+`Kimlik` dışında `Hesap bağlantıları` ve `İş ortakları` da aynı konumda: üçü de tüketicisine göre
 şekil değiştirmiyor, tek bir arayüz yayınlıyor.
 
 ### Conformist
@@ -123,7 +123,7 @@ Haritanın asıl savunma hattı burası.
 <img src="harita-dis-temas.svg" alt="Beş dış sistem ve bunlara bakan beş context; her temasta bir anti-corruption layer" width="100%">
 
 Beş context dışarıya bakıyor ve her birinin kendi ACL'i var: `Listeleme`, `Sipariş`, `Kargo`,
-`Faturalandırma`, `Stoksuz tedarik`. İçeri bakan beşinde — `Katalog`, `Stok`, `Taraflar`,
+`Faturalandırma`, `Stoksuz tedarik`. İçeri bakan beşinde — `Katalog`, `Stok`, `İş ortakları`,
 `Hesap bağlantıları`, `Kimlik` — ACL yok, çünkü dış dünyayla hiç temas etmiyorlar.
 
 Kutucukların okun ortasında değil, context'in hemen dibinde durmasının sebebi bu: çeviri katmanı
@@ -143,7 +143,7 @@ kargo servisi.* İkisinin etiketi, takip kodu ve durum kelimeleri farklı; ikisi
 |---|---|---|---|
 | Kimlik | on context'in hepsi | `OHS / PL` | kim giriş yaptı, neye yetkisi var |
 | Hesap bağlantıları | Listeleme, Sipariş, Kargo | `OHS` | hangi satıcı, hangi kanal, hangi erişim |
-| Taraflar | Sipariş, Faturalandırma | `OHS` | müşteri, tedarikçi, cari tanımı |
+| İş ortakları | Sipariş, Faturalandırma | `OHS` | müşteri, tedarikçi, cari tanımı |
 | Katalog | Listeleme | `C/S` | ilanın dayandığı ürün kaydı |
 | Katalog | Stok | `C/S` | stok kaleminin bağlandığı kayıt |
 | Stok | Listeleme | `C/S` | kanala yazılacak adet |

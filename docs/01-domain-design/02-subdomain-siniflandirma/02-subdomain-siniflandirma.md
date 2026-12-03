@@ -50,7 +50,7 @@ FullEntegre'nin orada yaptığı şey onlarda yok mu?**
 | 4 | Stok | `Inventory` | **core** |
 | 5 | Üretim | `Manufacturing` | supporting |
 | 6 | Stoksuz tedarik | `Dropship Sourcing` | supporting |
-| 7 | Taraflar | `Party Management` | supporting |
+| 7 | İş ortakları | `Business Partner Management` | supporting |
 | 8 | Kargo | `Shipping` | generic |
 | 9 | Faturalandırma | `Invoicing` | generic |
 | 10 | Kimlik ve erişim | `Identity & Access` | generic |
@@ -69,7 +69,7 @@ flowchart TB
         direction LR
         S1[Üretim]
         S2[Stoksuz tedarik]
-        S3[Taraflar]
+        S3[İş ortakları]
     end
 
     subgraph GEN["Generic — hazır alınır"]
@@ -248,7 +248,7 @@ edici olan, dropshipping ürününün bütün pazaryerlerine çıkabilmesi, ve o
 eşleştirme — yani `Katalog yönetimi`nin core parçası. Bu alana düşen kısım, ortak akışa girmeden
 önceki ve çıktıktan sonraki iki uç.
 
-### 7 · Taraflar
+### 7 · İş ortakları
 
 **Hangi adaylardan geldi.** `Taraflar ve kimlik` adayından; adın ikinci yarısı düştü, kapsamı
 aynı kaldı.
@@ -257,9 +257,11 @@ aynı kaldı.
 hesap. Satıcı da, dropshipping yapan satıcı da, toptan alan da, son müşteri de, tedarikçi de,
 fasoncu da aynı türde. Rol diye bir kavram yok, oysa aynı kişi aynı anda birkaç rolü birden
 taşıyabiliyor; bir satıcı aynı zamanda toptan müşteri olabiliyor ve bu hiçbir yerde görünmüyor.
+Firma kendisi de bir taraftır — faturada düzenleyen taraf olarak ve API bağlantılarının asıl
+sahibi olarak kendi kaydına ihtiyaç duyuyor.
 
 Alanın kuralı iki cümle: **bir taraf tek kayıttır; rol ayrı bir kavramdır ve bir taraf aynı anda
-birkaç rol taşıyabilir.**
+birkaç rol taşıyabilir.** Firmanın rolü `sahip` (`Owner`); her kurulumda yalnız bir tane olur.
 
 İkinci iş, aynı tarafın farklı yerlerdeki kayıtlarını birbirine bağlamak. Site üyeliği ayrı,
 pazaryerinden düşen müşteri ayrı, cari hesap ayrı duruyor ve aralarında ortak bir anahtar yok.
@@ -342,7 +344,7 @@ bilgisi taşıyor — fiyatı kimin değiştirebileceği gibi — ama bu da alan
 | Üretim ve tedarik | 5 · Üretim — mal girişi 4'e taşındı |
 | Tedarikçi kataloğu | 6 · Stoksuz tedarik |
 | Dropshipping tedariki | 6 · Stoksuz tedarik |
-| Taraflar ve kimlik | 7 · Taraflar |
+| Taraflar ve kimlik | 7 · İş ortakları |
 | Gönderi | 8 · Kargo |
 | Belge ve para | 9 · Faturalandırma |
 | *(aday değildi)* | 1 · Pazaryeri ve site bağlantıları |

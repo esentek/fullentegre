@@ -52,9 +52,9 @@
   <path class="ln" d="M 520 122 L 520 180 L 660 180 L 660 274" marker-end="url(#a)"/>
   <!-- 14 Hesap bağlantıları -> Kargo (x=740 noktasında 15 numaralı okun üstünden atlıyor) -->
   <path class="ln" d="M 580 122 L 580 160 L 728 160 Q 740 146 752 160 L 920 160 L 920 224" marker-end="url(#a)"/>
-  <!-- 15 Taraflar -> Sipariş -->
+  <!-- 15 İş ortakları -> Sipariş -->
   <path class="ln" d="M 780 91 L 740 91 L 740 274" marker-end="url(#a)"/>
-  <!-- 16 Taraflar -> Faturalandırma -->
+  <!-- 16 İş ortakları -> Faturalandırma -->
   <path class="ln" d="M 980 100 L 1075 100 L 1075 451 L 1066 451" marker-end="url(#a)"/>
   <!-- Kimlik stub -->
   <path class="ln" d="M 160 122 L 160 152" marker-end="url(#a)"/>
@@ -104,7 +104,7 @@
      <text class="nm" x="520" y="88">Hesap bağlantıları</text><text class="rlc" x="520" y="107">core</text></g>
 
   <g><rect class="box" x="780" y="60" width="200" height="62" rx="8"/>
-     <text class="nm" x="880" y="88">Taraflar</text><text class="rl" x="880" y="107">supporting</text></g>
+     <text class="nm" x="880" y="88">İş ortakları</text><text class="rl" x="880" y="107">supporting</text></g>
 
   <g><rect class="box core" x="60" y="200" width="200" height="62" rx="8"/>
      <text class="nm" x="160" y="228">Katalog</text><text class="rlc" x="160" y="247">core</text></g>

@@ -3,7 +3,7 @@
 - **Durum:** Kabul edildi
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici
-- **İlgili:** [ADR-0004](0004-modul-siniri.md), [ADR-0006](0006-port-yerlesimi.md), [ADR-0007](0007-zengin-domain.md)
+- **İlgili:** [ADR-0004](0004-modul-siniri.md), [ADR-0006](0006-port-yerlesimi.md), [ADR-0007](0007-zengin-domain.md), [ADR-0040](0040-use-case-yerlesimi.md)
 
 ## Bağlam
 
@@ -44,11 +44,15 @@ başlığındaki `ROL` yorumunda yaşar (aşağıda).
 Her modül dört katman içerir:
 
 ```
-api/              HTTP uçları, DTO, yönlendirme
+api/              HTTP rota tablosu, DTO, yönlendirme
 application/      use case handler'ları, outbound port arayüzleri
 domain/           aggregate, value object, iş kuralı
 infrastructure/   PostgreSQL, pazaryeri istemcileri, dosya sistemi
 ```
+
+`application/` katmanının içinin nasıl bölündüğü (`command/` ve `query/` alt
+paketleri, dosya adlandırması, handler demetinin yeri)
+[ADR-0040](0040-use-case-yerlesimi.md) içinde.
 
 Bağımlılık **içe doğrudur**:
 

@@ -3,7 +3,13 @@
 - **Durum:** Kabul edildi
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici
-- **İlgili:** [ADR-0003](0003-go-ve-fiber.md), [ADR-0006](0006-port-yerlesimi.md), [ADR-0015](0015-manuel-dependency-injection.md)
+- **Değişen madde:** Handler demetinin şekli ve paketi →
+  [ADR-0040](0040-use-case-yerlesimi.md). Aşağıdaki `Application` struct'ı artık
+  `api/server.go` içinde `Handlers{Commands, Queries}` olarak duruyor ve
+  handler'lar `application/command/` ile `application/query/` paketlerine
+  ayrılmış durumda. **Bu ADR'nin kararı — mediator ve command bus kullanılmaz,
+  handler doğrudan çağrılır — yürürlüktedir.**
+- **İlgili:** [ADR-0003](0003-go-ve-fiber.md), [ADR-0006](0006-port-yerlesimi.md), [ADR-0015](0015-manuel-dependency-injection.md), [ADR-0040](0040-use-case-yerlesimi.md)
 
 ## Bağlam
 

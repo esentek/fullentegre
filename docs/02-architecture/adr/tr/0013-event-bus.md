@@ -29,7 +29,7 @@ flowchart LR
     B --> C[outbox işçisi]
     C --> D[event bus]
     D --> E[Stok handler]
-    D --> F[Taraflar handler]
+    D --> F[İş ortakları handler]
 ```
 
 Gerekçe şu. Aggregate'in kaydı ile olayın outbox'a yazılması **aynı

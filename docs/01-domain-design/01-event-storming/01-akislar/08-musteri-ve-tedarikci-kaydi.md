@@ -65,6 +65,20 @@ seviyesinin "paneline erişemediğimiz satıcılar" seviyesi buradan doğuyor.
 
 ---
 
+## D · Firmanın kendisi
+
+Firma yalnızca kayıt tutan taraf değil, kendisi de bir taraftır. Firmanın unvanı, vergi
+numarası, adresi ve iletişim bilgisi var — tıpkı müşteri ve tedarikçi gibi. Bu bilgiler iki
+yerde kullanılıyor:
+
+- Faturada düzenleyen taraf olarak (her faturanın bir satıcı bilgisi var)
+- Firmanın kendi pazaryeri API bağlantılarının sahibi olarak
+
+Firma bir `BusinessPartner` kaydıdır ve rolü `Owner` (sahip). Diğer taraflardan farkı: her kurulumda
+yalnızca bir sahip olabilir ve bu kayıt silinemez.
+
+---
+
 ## Hot spot'lar
 
 1. **Tarafların tek kaydı dışarıda.** Satıcı, toptan müşteri, son müşteri ve tedarikçi — hepsi
@@ -77,6 +91,10 @@ seviyesinin "paneline erişemediğimiz satıcılar" seviyesi buradan doğuyor.
 
 3. **Satıcının API bilgisi satıcıda duruyor.** Erişim satıcının panelinden geçiyor; firmada
    hangi satıcının hangi pazaryerinde hesabı olduğunu gösteren toplu bir kayıt yok.
+
+4. **Firma bir taraf olarak kayıtlı değil.** Firma da unvan, vergi numarası ve adres taşıyor
+   ama kendi tarafında bir taraf kaydı yok. Faturada düzenleyen bilgisi fatura entegrasyonundan
+   geliyor; firma bilgisi bir yerde tutulmuyor.
 
 ## Terimler
 

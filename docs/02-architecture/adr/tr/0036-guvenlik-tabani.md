@@ -4,7 +4,7 @@
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici ve Claude
 - **Karar türü:** iş gereksinimi (kural listesi teknik tercih)
-- **İlgili:** [ADR-0016](0016-veritabani.md), [ADR-0022](0022-kimlik-bilgisi.md), [ADR-0024](0024-hata-yonetimi.md), [ADR-0030](0030-derleme-ci.md), [ADR-0031](0031-yedekleme.md)
+- **İlgili:** [ADR-0016](0016-veritabani.md), [ADR-0022](0022-kimlik-bilgisi.md), [ADR-0024](0024-hata-yonetimi.md), [ADR-0030](0030-derleme-ci.md), [ADR-0031](0031-yedekleme.md), [ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md)
 
 ## Bağlam
 
@@ -117,8 +117,12 @@ Gerisi yazılı kural ve kod incelemesi.
 
 ### Kütüphane kuralı
 
-Güvenlik ve şifreleme **yalnız Go standart kütüphanesiyle** yapılır. Bu alanda
-üçüncü parti kütüphane kullanılmaz. Gerekçe ve paket listesi
+Kütüphane seçiminin ölçütü alan değil güvenilirliktir
+([ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md)): kaynağı belli, yaygın ve
+bakımlı bir kütüphane güvenlikte de kullanılabilir; kaynağı belirsiz, denenmemiş
+kütüphane her alanda reddedilir. Şifreleme ve şifre özütü için stdlib en doğru
+araç olduğundan orada kalır (`crypto/aes`, `crypto/pbkdf2`); JWT için olgun bir
+kütüphane kullanılır (`golang-jwt`). Paket listesi
 [ADR-0022](0022-kimlik-bilgisi.md) içinde.
 
 Diğer alanlarda hazır kütüphane serbest ([ADR-0003](0003-go-ve-fiber.md)).
@@ -170,8 +174,10 @@ denetim yapılırsa karşılaştırılacak bir temel var.
   incelemesi kendi kendine yapılıyor ve bu zayıf bir güvence.
 - 10. kural her repository metoduna satıcı kimliği parametresi ekliyor; imzalar
   uzuyor ve raporlama sorgularında fazladan koşul taşınıyor.
-- JWT ve şifrelemenin elle yazılması, hazır kütüphanenin test edilmiş uç
-  durumlarını üstlenmek demek.
+- JWT olgun bir kütüphaneye verildi ([ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md));
+  karşılığında bir güvenlik bağımlılığı geldi, güncellemesi `govulncheck` ile
+  takip ediliyor. Şifreleme ve şifre özütü hâlâ elle (stdlib), uç durumları
+  testle karşılanıyor.
 - Liste tamamlanmış değil. Yeni bir saldırı yüzeyi (mobil istemcinin dışa açık
   adres ihtiyacı, [ADR-0034](0034-flutter-mobil.md)) eklendiğinde bu ADR
   güncellenmek zorunda.

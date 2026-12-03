@@ -3,7 +3,7 @@
 - **Durum:** Kabul edildi
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici
-- **İlgili:** [ADR-0028](0028-yapilandirma.md), [ADR-0031](0031-yedekleme.md), [ADR-0036](0036-guvenlik-tabani.md)
+- **İlgili:** [ADR-0028](0028-yapilandirma.md), [ADR-0031](0031-yedekleme.md), [ADR-0036](0036-guvenlik-tabani.md), [ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md)
 
 ## Bağlam
 
@@ -41,14 +41,16 @@ kod     hiçbir anahtar yok. Tek satır bile.
 
 ### Şifreleme
 
-Tamamen Go standart kütüphanesiyle. Bu konuda üçüncü parti kütüphane
-kullanılmaz:
+Şifreleme ve şifre özütü Go standart kütüphanesiyle; JWT için olgun bir kütüphane
+([ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md)). Ölçüt alan değil
+güvenilirlik: stdlib bu işlerde en doğru araç, JWT'de ise test edilmiş bir
+kütüphane elle yazımdan güvenli.
 
 | İş | Paket |
 |---|---|
 | Şifreleme | `crypto/aes` + `crypto/cipher` + `crypto/rand` (AES-256-GCM) |
 | Şifre özeti | `crypto/pbkdf2` + `crypto/sha256` (Go 1.24'te standart kütüphaneye girdi) |
-| JWT imzalama ve doğrulama | `crypto/hmac` + `crypto/sha256` + `encoding/base64` (HS256, ~80 satır) |
+| JWT imzalama ve doğrulama | `github.com/golang-jwt/jwt/v5` (yalnız HS256) |
 | Sabit zamanlı karşılaştırma | `crypto/subtle` |
 | Kimlik üretimi | `crypto/rand` |
 
@@ -62,8 +64,9 @@ sifreli, err := crypto.Sifrele(anaAnahtar, "ABC123")
 acik, err := crypto.Coz(anaAnahtar, sifreli)
 ```
 
-JWT doğrulamada yalnız `HS256` kabul edilir; başlıkta başka bir algoritma
-yazıyorsa jeton reddedilir. Karşılaştırma `hmac.Equal` ile yapılır.
+JWT doğrulamada yalnız `HS256` kabul edilir; kütüphane başka algoritma kabul
+etmeyecek biçimde yapılandırılır, başlıkta başka bir algoritma yazan jeton
+reddedilir (algoritma karışması savunması).
 
 ## Neden diğerleri değil
 
@@ -96,11 +99,12 @@ açılışta kilidi açılmak zorunda.
 
 ### `golang.org/x/crypto/argon2` ile şifre özeti
 
-Argon2id, PBKDF2'den daha güçlü bir şifre özeti algoritması. Ama
-`golang.org/x/crypto` standart kütüphane değil, Go ekibinin genişletme deposu.
-Go 1.24 `crypto/pbkdf2`'yi standart kütüphaneye aldığı için güvenlik tarafında
-sıfır dış bağımlılık mümkün hale geldi; bu, Argon2'nin marjinal üstünlüğünden
-önemli görüldü.
+Argon2id, PBKDF2'den daha güçlü bir şifre özeti algoritması. Yeni kütüphane
+ölçütüyle ([ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md)) `golang.org/x/crypto`
+(Go ekibinin kendi deposu) artık kullanılabilir; yani seçenek açık. Yine de
+`crypto/pbkdf2` tercih edildi: zaten standart kütüphanede, çalışıyor ve
+Argon2'nin üstünlüğü bu kurulum için marjinal. Çalışan kodu marjinal bir kazanç
+için değiştirmemek, yeni ölçütün "stdlib en iyi araçsa kalır" sınırına uyuyor.
 
 ## Sonuçlar
 
@@ -108,7 +112,8 @@ sıfır dış bağımlılık mümkün hale geldi; bu, Argon2'nin marjinal üstü
 
 - Veritabanı yedeği bir USB'ye kopyalanıp kaybolsa içindeki şifreli metin
   hiçbir şey ifade etmiyor. Ana anahtar `.env`'de ve yedeğe girmiyor.
-- Güvenlik tarafında dış bağımlılık yok; tedarik zinciri riski bu alanda sıfır.
+- Şifreleme ve şifre özütü stdlib; bu iki işte dış bağımlılık yok. JWT olgun bir
+  kütüphaneye verildi ([ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md)).
 - İlke 7 sağlanıyor: kodda, belgede ve commit'te anahtar yok. Kayıtta şifreli
   metin var, anahtarın kendisi değil.
 
@@ -118,8 +123,9 @@ sıfır dış bağımlılık mümkün hale geldi; bu, Argon2'nin marjinal üstü
   zorunda. Anahtarın kendisinin yedeklenmesi kullanıcının sorumluluğunda ve bunu
   zorlayan bir mekanizma yok.
 - Her okuma bir çözme işlemi; ihmal edilebilir ama ücretsiz değil.
-- JWT'nin elle yazılması, hazır kütüphanenin test edilmiş uç durumlarını
-  üstlenmek demek. Yalnız `HS256` desteklenerek yüzey küçültülüyor.
+- JWT kütüphanesi bir güvenlik bağımlılığı; açık çıkınca güncellemesi takip
+  edilmeli (`govulncheck` CI'da zorluyor). Doğrulama yalnız `HS256`'ya
+  kısıtlanarak yüzey küçültülüyor.
 - Şifreli alan üzerinde `SELECT ... WHERE credentials LIKE ...` yapılamıyor;
   arama ihtiyacı doğarsa ayrı bir çözüm gerekiyor.
 

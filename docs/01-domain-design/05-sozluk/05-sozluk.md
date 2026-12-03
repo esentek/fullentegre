@@ -139,7 +139,13 @@ Context'e göre. Tanımlar akış dosyalarından geliyor; kod adları bu adımda
 | paket | `Package` | Siparişin aynı kutuya giren kalemleri |
 | termin süresi | `DispatchDeadline` | Kanalın siparişi kargoya vermek için tanıdığı süre; aşılırsa ceza kesilir |
 | mikro ihracat | `MicroExport` | Yurt dışına giden sipariş tipi; fatura kesilmeden etiket yazdırılamaz |
+| gönderim modeli | `FulfillmentModel` | Siparişin hangi iş modeliyle geldiği: yurt içi, mikro ihracat, pazaryeri aracılı. Pazaryerinden bağımsız; her kanal kendi bayrağını bu üç değere eşler |
+| pazaryeri aracılı | `BrokeredSale` | Faturanın müşteriye değil pazaryerinin kendi şirketine kesildiği satış. Trendyol'da `is4P` bayrağı bunu söylüyor |
+| ülke kodu | `CountryCode` | Siparişin gittiği ülkenin iki harfli kodu. Gönderim modelinden BAĞIMSIZ: mikro ihracat olmayan siparişin de ülke kodu farklı olabilir |
 | iade | `Return` | Müşterinin aldığı malı geri göndermesi ve bedelinin dönmesi |
+| kanal | `Channel` | Siparişin hangi kapıdan geldiği: pazaryeri, web sitesi, toptan, perakende. Sipariş context'inin içinde bir varyasyon; ayrı bir sınır değil |
+| lokal durum | `LocalStatus` | Siparişin BİZİM defterimizdeki durumu: yeni, gönderime hazır, kargoda, teslim, iptal, iade. Pazaryerinin kendi durumundan ayrıdır ve onunla yan yana yaşar |
+| kargo kodu | `CargoCode` | Pazaryerinin pakete verdiği kod. Taşıyıcının ürettiği `takip kodu` ile aynı şey değildir; pazaryerine göre sipariş düşer düşmez ya da paket hazırlandıktan sonra oluşur |
 
 ### Kargo
 
@@ -151,17 +157,19 @@ Context'e göre. Tanımlar akış dosyalarından geliyor; kod adları bu adımda
 | kargo servisi | `ShippingProvider` | Birden çok kargo firmasını barındıran, fiyat toplayıp etiket üreten aracı |
 | etiket | `ShippingLabel` | Pakete yapıştırılan, taşıyıcının okuduğu belge |
 
-### Taraflar
+### İş ortakları
 
 | Terim | Kodda | Tanım |
 |---|---|---|
-| taraf | `Party` | Firmanın iş yaptığı her kişi ya da kurum |
-| rol | `PartyRole` | Bir tarafın firmaya göre konumu; bir taraf aynı anda birkaç rol taşıyabilir |
-| müşteri | `Customer` | Firmadan mal alan taraf rolü |
-| tedarikçi | `Supplier` | Firmaya mal veren taraf rolü |
-| satıcı | `Seller` | Firmanın ürününü kendi kanal hesabında listeleyen taraf rolü; aynı zamanda müşteridir |
-| toptan müşteri | `WholesaleCustomer` | Son müşteri dışında firmadan tedarik eden taraf rolü |
-| cari hesap | `CurrentAccount` | Bir tarafın borç ve alacağının tutulduğu kayıt |
+| iş ortağı | `BusinessPartner` | İş ilişkisi olan her kişi ya da kurum; firma kendisi de bir iş ortağıdır |
+| rol | `BusinessPartnerRole` | Bir iş ortağının konumu; bir iş ortağı aynı anda birkaç rol taşıyabilir |
+| sahip | `Owner` | Kurulumu yapan firmanın kendisi; faturada düzenleyen iş ortağı, API bağlantılarının asıl sahibi |
+| müşteri | `Customer` | Firmadan mal alan iş ortağı rolü |
+| tedarikçi | `Supplier` | Firmaya mal veren iş ortağı rolü |
+| satıcı | `Seller` | Firmanın ürününü kendi kanal hesabında listeleyen iş ortağı rolü; aynı zamanda müşteridir |
+| kanal satıcı adı | `ChannelSellerName` | Bir iş ortağının kanallardaki mağazalarının sistemde toplandığı tek ad. Aynı iş ortağının mağaza adı her kanalda farklı olabildiği (ad alınmışsa değiştirilmek zorunda kalındığı) için gerekiyor; sipariş paneli gruplamayı unvana değil bu ada göre yapar |
+| toptan müşteri | `WholesaleCustomer` | Son müşteri dışında firmadan tedarik eden iş ortağı rolü |
+| cari hesap | `CurrentAccount` | Bir iş ortağının borç ve alacağının tutulduğu kayıt |
 
 ### Hesap bağlantıları
 
@@ -237,5 +245,5 @@ Domain tasarımı burada bitiyor. Elde altı belge var: işin ne olduğu, olay d
 bounded context'ler, aralarındaki harita ve bu sözlük.
 
 Sırada kodun kendisi var. Sözlüğün kod adları doğrudan oraya geçiyor: `Product`, `Listing`,
-`StockItem`, `Order`, `Shipment`, `Party`. Bir sınıf adı bu sözlükte yoksa ya sözlük eksiktir ya
+`StockItem`, `Order`, `Shipment`, `BusinessPartner`. Bir sınıf adı bu sözlükte yoksa ya sözlük eksiktir ya
 o sınıf gereksizdir.

@@ -25,7 +25,7 @@ altında yaşar; bir karar önce burada değişir, sonra oraya taşınır
 | [0008](0008-invariant-korumasi.md) | Invariant koruması | Alanlar kapalı, yapıcı doğrular, DB'den kurma ayrı |
 | [0009](0009-aggregate.md) | Aggregate | Kimliği kod üretir, bir tx'te tek aggregate, yalnız root |
 | [0010](0010-domain-olayi.md) | Domain olayı | Aggregate biriktirir, `PopEvents` alır ve boşaltır |
-| [0011](0011-mediator-yok.md) | Mediator yok | `Application` struct + doğrudan çağrı; Go'da metot tip parametresi alamaz |
+| [0011](0011-mediator-yok.md) | Mediator yok | Doğrudan çağrı; Go'da metot tip parametresi alamaz (demet şekli → [0040](0040-use-case-yerlesimi.md)) |
 | [0012](0012-gateway.md) | Gateway | Senkron, birebir, her modül kendi transaction'ı |
 | [0013](0013-event-bus.md) | Event bus | Her zaman asenkron, yalnız outbox besler, düz döngü |
 | [0014](0014-outbox.md) | Outbox | Aggregate + olay aynı transaction'da |
@@ -52,6 +52,9 @@ altında yaşar; bir karar önce burada değişir, sonra oraya taşınır
 | [0035](0035-api-sozlesmesi.md) | API sözleşmesi | `/api/v1` öneki, `openapi.yaml` + CI uyum testi |
 | [0036](0036-guvenlik-tabani.md) | Güvenlik tabanı | Altı katman, 28 kural; en kritiği kayıt sahipliği |
 | [0037](0037-kod-ve-belge-dili.md) | Kod ve belge dili | Tanımlayıcılar İngilizce, yorumlar ve ADR'ler Türkçe |
+| [0038](0038-yetkilendirme-modeli.md) | Yetkilendirme modeli | Rol/izin ayrı, panel seviyesi, sabit rol, admin muaf |
+| [0039](0039-kutuphane-guvenilirlik-olcutu.md) | Kütüphane güvenilirlik ölçütü | Ölçüt alan değil güvenilirlik; JWT golang-jwt, AES/pbkdf2 stdlib |
+| [0040](0040-use-case-yerlesimi.md) | Use case yerleşimi | `command/` + `query/`, `<use_case>_handler.go`, demet `api/server.go`'da |
 
 ## ADR olmayan, ama bağlayıcı kurallar
 

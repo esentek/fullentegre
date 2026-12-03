@@ -8,7 +8,7 @@
 ## Bağlam
 
 Uygulama on bounded context içeriyor: Hesap bağlantıları, Katalog, Listeleme,
-Sipariş, Stok, Kargo, Stoksuz tedarik, Taraflar, Faturalandırma, Kimlik.
+Sipariş, Stok, Kargo, Stoksuz tedarik, İş ortakları, Faturalandırma, Kimlik.
 
 Çalışma ortamı şöyle:
 

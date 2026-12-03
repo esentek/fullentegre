@@ -51,7 +51,7 @@ karşılığı sabitleniyor:
 | Stok | `Inventory` | `inventory` |
 | Kargo | `Shipping` | `shipping` |
 | Stoksuz tedarik | `Dropshipping` | `dropshipping` |
-| Taraflar | `Business Partners` | `partners` |
+| İş ortakları | `Business Partners` | `partners` |
 | Faturalandırma | `Invoicing` | `invoicing` |
 | Kimlik | `Identity & Access` | `identity` |
 

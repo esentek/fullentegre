@@ -122,7 +122,7 @@ Zaman çizgisinde **305 olay** var ve hepsi şu 23 grubun altında duruyor:
 | 20 | Sipariş çizgisinin ortak kapanışı | 1 |
 | | **Kesişmeler** | **27** |
 | 21 | Stok | 11 |
-| 22 | Taraflar | 9 |
+| 22 | İş ortakları | 9 |
 | 23 | Çizgi dışında kalan: sarf ve hediye | 7 |
 
 ---
@@ -250,7 +250,7 @@ entegrasyonunun, kargo tarafı tamamen kargo servisinin. Sonuçta on sınır kal
 | 5 | Stok | `Inventory` | biz |
 | 6 | Kargo | `Shipping` | kargo servisi ve kargo firması |
 | 7 | Stoksuz tedarik | `Dropshipping` | tedarikçi |
-| 8 | Taraflar | `Business Partners` | biz ve fatura entegrasyonu |
+| 8 | İş ortakları | `Business Partners` | biz ve fatura entegrasyonu; firma kendisi de bir iş ortağıdır (`Owner` rolü) |
 | 9 | Faturalandırma | `Invoicing` | fatura entegrasyonu |
 | 10 | Kimlik | `Identity & Access` | biz |
 
@@ -267,7 +267,7 @@ flowchart LR
     S4["Stok"]
     S5["Üretim"]
     S6["Stoksuz tedarik"]
-    S7["Taraflar"]
+    S7["İş ortakları"]
     S8["Kargo"]
     S9["Faturalandırma"]
     S10["Kimlik ve erişim"]
@@ -279,7 +279,7 @@ flowchart LR
     C4(("Listeleme"))
     C5(("Stok"))
     C6(("Stoksuz<br/>tedarik"))
-    C7(("Taraflar"))
+    C7(("İş ortakları"))
     C8(("Kargo"))
     C9(("Faturalandırma"))
     C10(("Kimlik"))
