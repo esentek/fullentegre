@@ -1,0 +1,340 @@
+// ROL:     DOMAIN
+//          PlatformConnection aggregate birim testleri (ADR-0029, 1. seviye).
+// KALIP:   -
+
+package domain_test
+
+import (
+	"testing"
+
+	"fullentegre/modules/account/internal/domain"
+	"fullentegre/pkg/apperr"
+)
+
+func TestNewConnectionGecerli(t *testing.T) {
+	c, err := domain.NewConnection("c1", "p1", domain.PlatformTrendyol, []byte("encrypted"))
+	if err != nil {
+		t.Fatalf("geçerli bağlantı oluşturulamadı: %v", err)
+	}
+	if c.ID() != "c1" {
+		t.Error("id yanlış")
+	}
+	if c.Platform() != domain.PlatformTrendyol {
+		t.Error("platform yanlış")
+	}
+	if c.Status() != domain.StatusUntested {
+		t.Error("yeni bağlantı untested başlamalı")
+	}
+}
+
+func TestNewConnectionBosAlanlar(t *testing.T) {
+	durumlar := []struct {
+		ad                string
+		id                domain.ConnectionID
+		businessPartnerID string
+		platform          domain.Platform
+		creds             []byte
+	}{
+		{"boş id", "", "p1", domain.PlatformTrendyol, []byte("x")},
+		{"boş iş ortağı", "c1", "", domain.PlatformTrendyol, []byte("x")},
+		{"boş creds", "c1", "p1", domain.PlatformTrendyol, nil},
+	}
+	for _, d := range durumlar {
+		t.Run(d.ad, func(t *testing.T) {
+			_, err := domain.NewConnection(d.id, d.businessPartnerID, d.platform, d.creds)
+			if !apperr.IsInvalid(err) {
+				t.Errorf("KindInvalid beklendi: %v", err)
+			}
+		})
+	}
+}
+
+func TestNewConnectionGecersizPlatform(t *testing.T) {
+	_, err := domain.NewConnection("c1", "p1", domain.Platform("bilinmeyen"), []byte("x"))
+	if !apperr.IsInvalid(err) {
+		t.Errorf("geçersiz platform için KindInvalid beklendi: %v", err)
+	}
+}
+
+func TestNewConnectionComingSoon(t *testing.T) {
+	_, err := domain.NewConnection("c1", "p1", domain.PlatformAmazon, []byte("x"))
+	if !apperr.IsInvalid(err) {
+		t.Errorf("coming soon platform için KindInvalid beklendi: %v", err)
+	}
+}
+
+func TestUpdateCredentials(t *testing.T) {
+	c, _ := domain.NewConnection("c1", "p1", domain.PlatformN11, []byte("old"))
+	c.MarkOK()
+	if c.Status() != domain.StatusOK {
+		t.Error("MarkOK çalışmadı")
+	}
+
+	if err := c.UpdateCredentials([]byte("new")); err != nil {
+		t.Fatalf("güncelleme başarısız: %v", err)
+	}
+	if c.Status() != domain.StatusUntested {
+		t.Error("güncelleme sonrası status untested olmalı")
+	}
+	if string(c.Credentials()) != "new" {
+		t.Error("credentials güncellenmedi")
+	}
+}
+
+func TestUpdateCredentialsBosReddi(t *testing.T) {
+	c, _ := domain.NewConnection("c1", "p1", domain.PlatformN11, []byte("old"))
+	err := c.UpdateCredentials(nil)
+	if !apperr.IsInvalid(err) {
+		t.Errorf("boş credentials için KindInvalid beklendi: %v", err)
+	}
+}
+
+func TestPlatformFields(t *testing.T) {
+	// Trendyol: satıcı kimliği, anahtar, gizli anahtar, entegratör adı.
+	// Entegratör adı istemci kimliği başlığı için gerekiyor (dokümanı).
+	fields := domain.PlatformTrendyol.Fields()
+	if len(fields) != 4 {
+		t.Errorf("Trendyol 4 alan beklenirken %d döndü", len(fields))
+	}
+
+	fields2 := domain.PlatformN11.Fields()
+	if len(fields2) != 2 {
+		t.Errorf("N11 2 alan beklenirken %d döndü", len(fields2))
+	}
+
+	// Kargonomi tek bir erişim jetonu istiyor; iki parçalı anahtar yok.
+	kargonomi := domain.PlatformKargonomi.Fields()
+	if len(kargonomi) != 1 {
+		t.Fatalf("Kargonomi 1 alan beklenirken %d döndü", len(kargonomi))
+	}
+	if kargonomi[0].Key != "token" {
+		t.Errorf("Kargonomi alanı \"token\" olmalı, %q geldi", kargonomi[0].Key)
+	}
+}
+
+// Fields bir kopya döndürmeli: çağıran diziyi bozarsa içteki tanım
+// etkilenmemeli.
+func TestPlatformFieldsKopyaDonuyor(t *testing.T) {
+	a := domain.PlatformN11.Fields()
+	a[0].Label = "bozuldu"
+
+	b := domain.PlatformN11.Fields()
+	if b[0].Label == "bozuldu" {
+		t.Error("Fields içteki tanımı döndürüyor; kopya olmalı")
+	}
+}
+
+func TestPlatformGizliVeZorunluAlanlar(t *testing.T) {
+	for _, f := range domain.PlatformTrendyol.Fields() {
+		switch f.Key {
+		case "api_key", "api_secret":
+			if !f.Secret {
+				t.Errorf("%s gizli olmalı", f.Key)
+			}
+			if !f.Required {
+				t.Errorf("%s zorunlu olmalı", f.Key)
+			}
+		case "supplier_id":
+			if f.Secret {
+				t.Error("satıcı kimliği gizli olmamalı")
+			}
+			if !f.Required {
+				t.Error("satıcı kimliği zorunlu olmalı")
+			}
+		case "integrator_name":
+			// Boş bırakılabilir: boşsa kendi entegrasyonumuz sayılıyor.
+			if f.Required {
+				t.Error("entegratör adı zorunlu olmamalı")
+			}
+		}
+	}
+
+	zorunlu := domain.PlatformTrendyol.RequiredFields()
+	if len(zorunlu) != 3 {
+		t.Errorf("Trendyol'da 3 zorunlu alan beklenir, %d döndü: %v", len(zorunlu), zorunlu)
+	}
+}
+
+func TestPlatformAvailability(t *testing.T) {
+	durumlar := map[domain.Platform]domain.Availability{
+		domain.PlatformTrendyol:    domain.AvailabilityReady,
+		domain.PlatformHepsiburada: domain.AvailabilityReady,
+		domain.PlatformN11:         domain.AvailabilityReady,
+		domain.PlatformPazarama:    domain.AvailabilityReady,
+		domain.PlatformKargonomi:   domain.AvailabilityReady,
+		domain.PlatformAmazon:      domain.AvailabilityComingSoon,
+		domain.PlatformIdefix:      domain.AvailabilityComingSoon,
+		domain.PlatformPttAVM:      domain.AvailabilityComingSoon,
+		// IdeaSoft'un API'si var ama yetkilendirme akışı bizde yazılmadı.
+		domain.PlatformIdeaSoft: domain.AvailabilityDeferred,
+	}
+
+	for p, beklenen := range durumlar {
+		if got := p.Availability(); got != beklenen {
+			t.Errorf("%s: %s beklenir, %s geldi", p, beklenen, got)
+		}
+		if canConnect := p.CanConnect(); canConnect != (beklenen == domain.AvailabilityReady) {
+			t.Errorf("%s: CanConnect %v beklenir", p, beklenen == domain.AvailabilityReady)
+		}
+	}
+}
+
+// IsComingSoon yalnız API desteği olmayanları kapsar. IdeaSoft bu kapsamda
+// DEĞİL — onun API'si var, eksik olan bizim tarafımız.
+func TestPlatformIsComingSoon(t *testing.T) {
+	if !domain.PlatformAmazon.IsComingSoon() {
+		t.Error("Amazon coming soon olmalı")
+	}
+	if domain.PlatformTrendyol.IsComingSoon() {
+		t.Error("Trendyol coming soon olmamalı")
+	}
+	if domain.PlatformIdeaSoft.IsComingSoon() {
+		t.Error("IdeaSoft coming soon değil, ertelenmiş olmalı")
+	}
+}
+
+func TestPlatformYonlendirmeMetni(t *testing.T) {
+	// Bağlantı kurulabilen her platformun yönlendirmesi olmalı; kullanıcı
+	// anahtarı nereden alacağını aramak zorunda kalmamalı.
+	for _, p := range domain.AllPlatforms() {
+		if !p.CanConnect() {
+			continue
+		}
+		if p.CredentialGuide() == "" {
+			t.Errorf("%s için yönlendirme metni yok", p)
+		}
+	}
+}
+
+func TestBaglantiKesme(t *testing.T) {
+	c, err := domain.NewConnection("c1", "p1", domain.PlatformTrendyol, []byte("sifreli"))
+	if err != nil {
+		t.Fatalf("bağlantı kurulamadı: %v", err)
+	}
+
+	c.MarkOK()
+	if !c.IsConnected() {
+		t.Fatal("doğrulanmış bağlantı bağlı sayılmalı")
+	}
+
+	c.Disconnect()
+	if c.Status() != domain.StatusDisconnected {
+		t.Errorf("durum disconnected olmalı, %s geldi", c.Status())
+	}
+	if c.IsConnected() {
+		t.Error("kesilmiş bağlantı bağlı sayılmamalı")
+	}
+	// Kimlik bilgisi silinmemeli: tek adımda yeniden bağlanılabilsin.
+	if len(c.Credentials()) == 0 {
+		t.Error("bağlantı kesilince kimlik bilgisi silinmemeli")
+	}
+}
+
+func TestDurumGecisleri(t *testing.T) {
+	c, err := domain.NewConnection("c1", "p1", domain.PlatformN11, []byte("sifreli"))
+	if err != nil {
+		t.Fatalf("bağlantı kurulamadı: %v", err)
+	}
+
+	// Yeni bağlantı denenmemiş başlar.
+	if c.Status() != domain.StatusUntested {
+		t.Errorf("yeni bağlantı untested olmalı, %s geldi", c.Status())
+	}
+
+	c.MarkFailed()
+	if c.Status() != domain.StatusFailed || c.IsConnected() {
+		t.Error("başarısız bağlantı failed ve bağlı değil olmalı")
+	}
+
+	c.MarkOK()
+	if c.Status() != domain.StatusOK || !c.IsConnected() {
+		t.Error("doğrulanmış bağlantı ok ve bağlı olmalı")
+	}
+
+	// Kimlik bilgisi değişince doğrulama geçersiz olur.
+	if err := c.UpdateCredentials([]byte("yeni")); err != nil {
+		t.Fatalf("güncellenemedi: %v", err)
+	}
+	if c.Status() != domain.StatusUntested {
+		t.Errorf("güncelleme sonrası untested olmalı, %s geldi", c.Status())
+	}
+}
+
+func TestValidStatus(t *testing.T) {
+	for _, s := range []domain.ConnectionStatus{
+		domain.StatusUntested, domain.StatusOK,
+		domain.StatusFailed, domain.StatusDisconnected,
+	} {
+		if !domain.ValidStatus(s) {
+			t.Errorf("%s geçerli olmalı", s)
+		}
+	}
+	if domain.ValidStatus("uydurma") {
+		t.Error("tanımsız durum geçerli sayılmamalı")
+	}
+}
+
+// Bağlantı kurulamayan platformlar iki ayrı kodla reddedilmeli; kullanıcıya
+// söylenecek şey farklı.
+func TestBaglanamayanPlatformlar(t *testing.T) {
+	_, err := domain.NewConnection("c1", "p1", domain.PlatformAmazon, []byte("x"))
+	if !apperr.IsInvalid(err) {
+		t.Fatalf("Amazon reddedilmeli: %v", err)
+	}
+
+	_, err = domain.NewConnection("c2", "p1", domain.PlatformIdeaSoft, []byte("x"))
+	if !apperr.IsInvalid(err) {
+		t.Fatalf("IdeaSoft reddedilmeli: %v", err)
+	}
+}
+
+// --- Trendyol entegratör adı biçimi ---
+
+// Trendyol entegratör adının alfanumerik ve en fazla 30 karakter olmasını
+// şart koşuyor. Kural burada uygulanmazsa pazaryeri 403 döner ve kullanıcı
+// "bilgileriniz yanlış" sanır — oysa yanlış olan tek bir alanın biçimi.
+func TestTrendyolEntegratorAdiBicimi(t *testing.T) {
+	gecerli := []string{
+		"",               // boş serbest: SelfIntegration gönderilir
+		"YazanTeknoloji", // tipik kullanım
+		"Abc123",         // harf + rakam
+		"A",              // tek karakter
+	}
+	for _, ad := range gecerli {
+		creds := map[string]string{
+			"supplier_id": "1", "api_key": "k", "api_secret": "s",
+			"integrator_name": ad,
+		}
+		if err := domain.PlatformTrendyol.ValidateCredentials(creds); err != nil {
+			t.Errorf("%q kabul edilmeliydi: %v", ad, err)
+		}
+	}
+
+	gecersiz := map[string]string{
+		"bosluk":              "Yazan Teknoloji",
+		"turkce karakter":     "YazanTeknolojiŞ",
+		"tire":                "Yazan-Teknoloji",
+		"nokta":               "Yazan.Teknoloji",
+		"30 karakterden uzun": "AbcdefghijAbcdefghijAbcdefghijA",
+	}
+	for ad, deger := range gecersiz {
+		creds := map[string]string{
+			"supplier_id": "1", "api_key": "k", "api_secret": "s",
+			"integrator_name": deger,
+		}
+		if err := domain.PlatformTrendyol.ValidateCredentials(creds); !apperr.IsInvalid(err) {
+			t.Errorf("%s (%q) reddedilmeliydi: %v", ad, deger, err)
+		}
+	}
+}
+
+// Biçim kuralı olmayan platformlar her değeri kabul etmeli.
+func TestKuralsizPlatformDogrulamasi(t *testing.T) {
+	for _, p := range []domain.Platform{
+		domain.PlatformN11, domain.PlatformPazarama, domain.PlatformKargonomi,
+	} {
+		if err := p.ValidateCredentials(map[string]string{"x": "her sey"}); err != nil {
+			t.Errorf("%s için biçim kuralı yok, kabul edilmeliydi: %v", p, err)
+		}
+	}
+}
