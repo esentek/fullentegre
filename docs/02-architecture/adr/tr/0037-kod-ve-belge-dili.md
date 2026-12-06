@@ -4,7 +4,13 @@
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici
 - **Karar türü:** iş gereksinimi
-- **İlgili:** [ADR-0005](0005-katmanlar.md), [ADR-0007](0007-zengin-domain.md)
+- **Değişen madde:** Context adı tablosu ve şema örnekleri →
+  [ADR-0041](0041-katalog-kalem-modeli.md). `Stok` / `Inventory` / `inventory`
+  satırı düşüyor; `catalog.products` yerine `catalog.items` var. Aşağıdaki
+  tabloda ve örneklerde eski adlar duruyor; gövde düzeltilmiyor. **Bu ADR'nin
+  kararı — tanımlayıcılar İngilizce, yorumlar ve belgeler Türkçe, iş terimi
+  önce sözlüğe yazılır — yürürlüktedir.**
+- **İlgili:** [ADR-0005](0005-katmanlar.md), [ADR-0007](0007-zengin-domain.md), [ADR-0041](0041-katalog-kalem-modeli.md)
 
 ## Bağlam
 

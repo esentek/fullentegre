@@ -3,7 +3,13 @@
 - **Durum:** Kabul edildi
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici
-- **İlgili:** [ADR-0002](0002-moduler-monolit.md), [ADR-0005](0005-katmanlar.md), [ADR-0016](0016-veritabani.md)
+- **Değişen madde:** Klasör sayısı ve listesi →
+  [ADR-0041](0041-katalog-kalem-modeli.md). `modules/inventory/` **açılmıyor** (Stok,
+  Katalog'un içinde), on klasör değil dokuz. Aşağıdaki ağaçta ve örneklerde eski
+  ad duruyor; gövde düzeltilmiyor. **Bu ADR'nin kararı — modül sınırı `internal/`
+  ile çizilir, `modules/arch_test.go` import testiyle zorlanır, ayrı `go.mod`
+  yok — yürürlüktedir.**
+- **İlgili:** [ADR-0002](0002-moduler-monolit.md), [ADR-0005](0005-katmanlar.md), [ADR-0016](0016-veritabani.md), [ADR-0041](0041-katalog-kalem-modeli.md)
 
 ## Bağlam
 

@@ -16,7 +16,7 @@ altında yaşar; bir karar önce burada değişir, sonra oraya taşınır
 | # | Karar | Özet |
 |---|---|---|
 | [0001](0001-adr-sablonu.md) | ADR şablonu | Nygard biçimi, kronolojik numara, karar silinmez |
-| [0002](0002-moduler-monolit.md) | Modüler monolit | Tek binary, on context, mikroservis yok |
+| [0002](0002-moduler-monolit.md) | Modüler monolit | Tek binary, dokuz context ([0041](0041-katalog-kalem-modeli.md)), mikroservis yok |
 | [0003](0003-go-ve-fiber.md) | Go ve Fiber | Dil ve web çerçevesi |
 | [0004](0004-modul-siniri.md) | Modül sınırı | Proje ağacı, `internal/` + import testi, ayrı `go.mod` yok |
 | [0005](0005-katmanlar.md) | Katmanlar | api / application / domain / infrastructure, bağımlılık içe |
@@ -55,6 +55,7 @@ altında yaşar; bir karar önce burada değişir, sonra oraya taşınır
 | [0038](0038-yetkilendirme-modeli.md) | Yetkilendirme modeli | Rol/izin ayrı, panel seviyesi, sabit rol, admin muaf |
 | [0039](0039-kutuphane-guvenilirlik-olcutu.md) | Kütüphane güvenilirlik ölçütü | Ölçüt alan değil güvenilirlik; JWT golang-jwt, AES/pbkdf2 stdlib |
 | [0040](0040-use-case-yerlesimi.md) | Use case yerleşimi | `command/` + `query/`, `<use_case>_handler.go`, demet `api/server.go`'da |
+| [0041](0041-katalog-kalem-modeli.md) | Katalog kalem modeli | Dokuz context, Stok Katalog'un içinde; kalem · tür · birim · özellik · bileşen satırı · hareket |
 
 ## ADR olmayan, ama bağlayıcı kurallar
 
@@ -91,7 +92,7 @@ karşılık geldiğinde listeye giriyor; karşılığı olmayan reddediliyor.
 | Durum | Kalıplar |
 |---|---|
 | Uygulanacak | Adapter · Decorator · Facade · Observer · Strategy · Command |
-| Güçlü aday | Composite (reçete / BOM ağacı) |
+| Güçlü aday | Composite (reçete / bileşen çizgesi — [0041](0041-katalog-kalem-modeli.md)) |
 | Reddedilen | Mediator ([ADR-0011](0011-mediator-yok.md)) · Singleton · Template Method (kalıtım gerektiriyor, Go'da yok) · Abstract Factory · Builder · Bridge · Proxy · Flyweight · Prototype · Iterator · Visitor · Memento · State · Interpreter · Chain of Responsibility |
 
 Repository bir GoF kalıbı **değil** — Fowler ve Evans'a ait.

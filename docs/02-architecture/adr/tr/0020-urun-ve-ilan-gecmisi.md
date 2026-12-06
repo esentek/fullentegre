@@ -3,7 +3,13 @@
 - **Durum:** Kabul edildi
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici
-- **İlgili:** [ADR-0010](0010-domain-olayi.md), [ADR-0016](0016-veritabani.md), [ADR-0023](0023-senkronizasyon.md)
+- **Değişen madde:** Tablo ve tip adı →
+  [ADR-0041](0041-katalog-kalem-modeli.md). `catalog.product_history` yerine
+  `catalog.item_history`, `Product` yerine `Item`. Aşağıdaki gövdede eski adlar
+  duruyor; düzeltilmiyor. **Bu ADR'nin kararı — geçmiş denetim izi değil domain
+  verisi, iki ayrı tabloya bölünür, iki fiyat alanı tutulur, sapma tespit edilir
+  ve eski değere dönülebilir — yürürlüktedir.**
+- **İlgili:** [ADR-0010](0010-domain-olayi.md), [ADR-0016](0016-veritabani.md), [ADR-0023](0023-senkronizasyon.md), [ADR-0041](0041-katalog-kalem-modeli.md)
 
 ## Bağlam
 

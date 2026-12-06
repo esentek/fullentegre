@@ -3,7 +3,12 @@
 - **Durum:** Kabul edildi
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici
-- **İlgili:** [ADR-0004](0004-modul-siniri.md), [ADR-0012](0012-gateway.md), [ADR-0016](0016-veritabani.md)
+- **Değişen madde:** Context sayısı on değil **dokuz** →
+  [ADR-0041](0041-katalog-kalem-modeli.md). `Stok` ayrı bir context değil,
+  `Katalog`un içinde. Aşağıdaki listede adı geçmeye devam ediyor; gövde
+  düzeltilmiyor. **Bu ADR'nin kararı — tek binary, modüler monolit, mikroservis
+  yok — yürürlüktedir.**
+- **İlgili:** [ADR-0004](0004-modul-siniri.md), [ADR-0012](0012-gateway.md), [ADR-0016](0016-veritabani.md), [ADR-0041](0041-katalog-kalem-modeli.md)
 
 ## Bağlam
 

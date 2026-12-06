@@ -36,17 +36,16 @@ olabiliyor; bugün bu sıfatlar hiçbir kayıtta ayrışmıyor.
 
 ---
 
-## 2 · On bounded context
+## 2 · Dokuz bounded context
 
 Her context bir modül klasörü ve bir veritabanı şeması.
 
 | Türkçe | Context adı | Paket · şema | Neyi tutuyor |
 |---|---|---|---|
 | Hesap bağlantıları | `Sales Platform Accounts` | `accounts` | Hangi satıcının hangi pazaryeri hesabına bağlı olduğu, bağlantının kimlik bilgisi ve durumu |
-| Katalog | `Catalog` | `catalog` | Ürünün kanaldan bağımsız tarifi — bizim yazdığımız içerik |
+| Katalog | `Catalog` | `catalog` | Dükkana giren her şey: kalem, türü, birimi, özellikleri, neyden oluştuğu, eldeki miktarı ve üretim hareketleri |
 | Listeleme | `Listing` | `listing` | Aynı ürünün bir satış kanalındaki ilanı ve statüsü — statünün sahibi pazaryeri |
 | Sipariş | `Order Management` | `order` | Kanalda doğan siparişin görülmesi, hazırlanması ve kapanması |
-| Stok | `Inventory` | `inventory` | O üründen kaç tane satılabilir; üretim hareketleri de burada |
 | Kargo | `Shipping` | `shipping` | Gönderi, etiket, taşıma süreci |
 | Stoksuz tedarik | `Dropshipping` | `dropshipping` | Tedarikçinin bildirdiği ürün ve dışarıda hazırlanan sipariş |
 | Taraflar | `Business Partners` | `partners` | Firmanın iş yaptığı kişi ve kurumlar, taşıdıkları roller, cari hesapları |

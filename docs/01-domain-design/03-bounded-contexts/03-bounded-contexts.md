@@ -1,6 +1,6 @@
 # 03 · Sınırlandırılmış bağlamlar
 
-> Son güncelleme: 24 Kasım 2026
+> Son güncelleme: 6 Aralık 2026
 
 Bu belge FullEntegre'nin bounded context'lerini belirler. Sınırlar, `01-event-storming/` altındaki
 dokuz akış dosyası ile zaman çizgisinden türetildi; ayrımların altında hangi olay grubuna, hangi
@@ -155,9 +155,9 @@ kategorisi ve özellikleri panellere giriliyor, sonra pazaryerine gönderiliyor.
 `Ürün pazaryerinde yaşıyor` (31 olay) — ürün artık pazaryerinin elinde: onaylanıyor, revize
 isteniyor, satışa kapanıyor, pasife düşüyor, arşivleniyor.
 
-Birincisi fiziksel varlık, yani `Stok`. Kalan ikisi ise ürünün kanallarda var olup yaşaması —
-ikisi tek şeyin iki evresi, ayrı context değil. Bu ikisinin karşısına ürünün kanaldan bağımsız
-tarifi çıkıyor.
+Birincisi fiziksel varlık: dükkana giren şeyin kendisi. Kalan ikisi ise ürünün kanallarda var
+olup yaşaması — ikisi tek şeyin iki evresi, ayrı context değil. Bu ikisinin karşısına ürünün
+kanaldan bağımsız tarifi çıkıyor; tarif ile fiziksel varlık aynı sınırda duruyor ([3.3](#33--üretim-ve-stok-nasıl-katalogun-içine-girdi)).
 
 > [!NOTE]
 > İlk denememde `Ürün satış kanallarında listeleniyor` ile `Ürün pazaryerinde yaşıyor`
@@ -196,10 +196,12 @@ Hiçbir kriter bölmeyi gerektirmiyor, beşincisi birleştirmeyi gerektiriyor. S
 **Sipariş**. Kanal farkı sınır değil, aynı sınırın içindeki varyasyon.
 
 
-### 3.3 · Üretim ile Stok nasıl birleşti
+### 3.3 · Üretim ve Stok nasıl Katalog'un içine girdi
 
-Subdomain listesinde `Üretim` ayrı bir alandı. Context tarafında ayrı kalmadı, `Stok`un içine
-girdi.
+Subdomain listesinde `Üretim` ve `Stok` ayrı alanlardı. Context tarafında ikisi de ayrı
+kalmadı; birleşme iki adımda oldu.
+
+**Birinci adım: Üretim, Stok'un içine girdi.**
 
 İlgili gruplar `Ürün var oluyor` (33 olay) ve `Stok` (11 olay). Birincisinde ürün üç yoldan
 biriyle ortaya çıkıyor: hazır alınıyor, bileşenlerden birleştiriliyor ya da yarı mamulden
@@ -218,24 +220,47 @@ götürdüğünü gösterir.
 
 | Kriter | Cevap |
 |---|---|
-| Dil | `stok` üç dalda da, `Stok` grubunda da aynı şey: o üründen kaç tane satılabilir |
+| Dil | `stok` üç dalda da, `Stok` grubunda da aynı şey: o şeyden kaç tane var |
 | Sorumluluk | 44 olayın neredeyse tamamı bizim; dışarı yalnızca fason ve mal alımında çıkıyor |
 | Verinin sahibi | raf, adet, reçete, fire — hepsi bizim kaydımızda |
 | İş kuralı | reçeteden adet çıkarmak da, fire düşmek de bizim kuralımız |
 | Birlikte değişme | **evet** — üretimin her adımı bir stok hareketi; 33 olayın 15'i bunu anlatıyor |
 
-Dört kriter bölmeyi gerektirmiyor, beşincisi birleştirmeyi gerektiriyor. Sonuç: tek context —
-**Stok**.
+**İkinci adım: Stok, Katalog'un içine girdi.**
 
-İşin kendisinde de karşılığı var: firma doğrudan üretim yapan bir firma değil. Üretim, stoğun
-bir kolu olarak yürüyor. Bu yüzden `Üretim` subdomain olarak listede duruyor ama kendi sınırı
-yok — context haritasında bu açıkça gösterilecek.
+Geriye `Katalog` ile `Stok` arasındaki sınır kalıyordu ve o sınır şuraya düşüyordu: bir şeyin
+bütün tarifi — adı, kodu, birimi, reçetesi — `Katalog`'da, ama o şeyden kaç tane olduğu
+`Stok`'ta. Tek kaydın iki sahibi oluyor.
+
+| Kriter | Cevap |
+|---|---|
+| Dil | aynı — sayılan şey, tarif edilen şeyin ta kendisi |
+| Sorumluluk | ikisi de bizim; dışarı yalnız mal alımında ve fasonda çıkıyor |
+| Verinin sahibi | ikisi de bizim kaydımızda |
+| İş kuralı | ikisinde de kuralı biz koyuyoruz |
+| Birlikte değişme | **evet** — kalem açılınca stoğu doğuyor, reçete değişince tüketimi değişiyor |
+
+Yine dört kriter bölmeyi gerektirmiyor, beşincisi birleştirmeyi gerektiriyor. Sonuç: tek
+context — **Katalog**. Dükkana giren her şey orada tek tipte bir **kalem** kaydıdır; "ham madde
+mi mamul mü" ayrımı modelde yok, çünkü ayrım sektöre göre değişiyor ve zamanla dönüyor. Bir
+şeyin satılık olması kaleminden değil, bir kanalda ilan açılmasından doğuyor — ilan
+`Listeleme`'nin işi.
+
+Modelin tamamı
+[ADR-0041](../../02-architecture/adr/tr/0041-katalog-kalem-modeli.md) içinde: kalem, tür, birim,
+özellik, bileşen satırı, hareket.
+
+`Üretim` ve `Stok` problem uzayında gerçekten ayrı alanlar — firma bileşen birleştiriyor, fasona
+iş veriyor, fire yaşıyor. Ama çözüm uzayında aynı modelin içinde yaşıyorlar. `Üretim`in ileride
+kendi sınırını isteyeceği eşik de aynı ADR'de yazılı: **yazılımın hatırlaması gereken bir ara
+durum doğduğu gün.** Fason bugün dünyada bir süreç, kayıtta bir an; "şu anda işçide kaç bobin
+var?" sorusu cevaplanmak zorunda kaldığı gün o an bir duruma dönüşüyor.
 
 ### Geri kalanlar
 
 Aynı soruyu 23 grubun tamamına sorduk. Çoğunda cevap kısa çıktı, çünkü sahiplik devri ya apaçık
 ya da hiç yoktu: tedarikçinin XML'i tamamen tedarikçinin, fatura tamamen fatura
-entegrasyonunun, kargo tarafı tamamen kargo servisinin. Sonuçta on sınır kaldı.
+entegrasyonunun, kargo tarafı tamamen kargo servisinin. Sonuçta dokuz sınır kaldı.
 
 ---
 
@@ -247,12 +272,14 @@ entegrasyonunun, kargo tarafı tamamen kargo servisinin. Sonuçta on sınır kal
 | 2 | Katalog | `Catalog` | biz |
 | 3 | Listeleme | `Listing` | pazaryeri; sitede biz |
 | 4 | Sipariş | `Order Management` | biz; siparişi kanal doğuruyor |
-| 5 | Stok | `Inventory` | biz |
-| 6 | Kargo | `Shipping` | kargo servisi ve kargo firması |
-| 7 | Stoksuz tedarik | `Dropshipping` | tedarikçi |
-| 8 | İş ortakları | `Business Partners` | biz ve fatura entegrasyonu; firma kendisi de bir iş ortağıdır (`Owner` rolü) |
-| 9 | Faturalandırma | `Invoicing` | fatura entegrasyonu |
-| 10 | Kimlik | `Identity & Access` | biz |
+| 5 | Kargo | `Shipping` | kargo servisi ve kargo firması |
+| 6 | Stoksuz tedarik | `Dropshipping` | tedarikçi |
+| 7 | İş ortakları | `Business Partners` | biz ve fatura entegrasyonu; firma kendisi de bir iş ortağıdır (`Owner` rolü) |
+| 8 | Faturalandırma | `Invoicing` | fatura entegrasyonu |
+| 9 | Kimlik | `Identity & Access` | biz |
+
+`Katalog` üç subdomain'i birden taşıyor: `Katalog yönetimi`, `Stok` ve `Üretim`
+([ADR-0041](../../02-architecture/adr/tr/0041-katalog-kalem-modeli.md)).
 
 ---
 
@@ -277,41 +304,42 @@ flowchart LR
     C2(("Sipariş"))
     C3(("Katalog"))
     C4(("Listeleme"))
-    C5(("Stok"))
-    C6(("Stoksuz<br/>tedarik"))
-    C7(("İş ortakları"))
-    C8(("Kargo"))
-    C9(("Faturalandırma"))
-    C10(("Kimlik"))
+    C5(("Stoksuz<br/>tedarik"))
+    C6(("İş ortakları"))
+    C7(("Kargo"))
+    C8(("Faturalandırma"))
+    C9(("Kimlik"))
   end
   S1 --> C1
   S2 --> C2
   S3 --> C3
   S3 --> C4
-  S4 --> C5
-  S5 --> C5
-  S6 --> C6
-  S7 --> C7
-  S8 --> C8
-  S9 --> C9
-  S10 --> C10
+  S4 --> C3
+  S5 --> C3
+  S6 --> C5
+  S7 --> C6
+  S8 --> C7
+  S9 --> C8
+  S10 --> C9
 ```
 
-Sekiz subdomain context'ine birebir oturdu. Biri ikiye bölündü, ikisi tek context'te birleşti.
+Yedi subdomain context'ine birebir oturdu. `Katalog yönetimi` ikiye bölündü; bölünen
+parçalardan biri `Stok` ve `Üretim` ile aynı context'te birleşti.
 
 | Sapma | Yön | Gerekçe |
 |---|---|---|
 | Katalog yönetimi → Katalog + Listeleme | bölme | Beş kriterin beşi aynı yeri gösterdi |
-| Stok + Üretim → Stok | birleşme | Birlikte değişme kriteri; üretimin her adımı bir stok hareketi |
+| Katalog yönetimi + Stok + Üretim → Katalog | birleşme | Birlikte değişme kriteri iki adımda: üretimin her adımı bir stok hareketi, stok da kalemin kendi bilgisi |
 
 Klasik anlatımlarda her subdomain'in bir bounded context'e eşlendiği görülür; biz de masaya
 öyle başladık. Ama kriterleri kendi olaylarımıza sorunca iki yerde bu eşleşme bozuldu:
-`Katalog yönetimi` tek bir modelde duramayacak kadar ayrıştığı için ikiye bölündü, `Üretim` ise
-kendi başına bir sınır taşıyamayacak kadar stoğa bağlı olduğu için `Stok`un içinde kaldı.
+`Katalog yönetimi` tek bir modelde duramayacak kadar ayrıştığı için ikiye bölündü; `Üretim` ve
+`Stok` ise kendi başına bir sınır taşıyamayacak kadar kalemin kendisine bağlı oldukları için
+`Katalog`un içinde kaldı.
 
-İkincisi şunu da gösteriyor: `Üretim` problem uzayında gerçekten ayrı bir alan — firma bileşen
-birleştiriyor, fasona iş veriyor, fire yaşıyor. Ama çözüm uzayında aynı modelin içinde
-yaşıyor. Bir alanın ayrı olması, ayrı bir sınır gerektirdiği anlamına gelmiyor.
+Bir alanın problem uzayında ayrı olması, çözüm uzayında ayrı bir sınır gerektirdiği anlamına
+gelmiyor. Gerekçesi [3.3](#33--üretim-ve-stok-nasıl-katalogun-içine-girdi)'te, modelin tamamı
+[ADR-0041](../../02-architecture/adr/tr/0041-katalog-kalem-modeli.md)'de.
 
 ## 6 · Ertelenen üç tartışma
 
@@ -350,6 +378,6 @@ hangisine ne veriyor, bu ilişki hangi tipte (`Customer–Supplier`, `Conformist
 Layer`), ve pazaryeri, kargo servisi, fatura entegrasyonu gibi dış sistemler haritanın neresinde
 duruyor.
 
-Bir ayrım şimdiden belli: bu on context'in hepsi bizim; pazaryeri, kargo ve fatura tarafı
+Bir ayrım şimdiden belli: bu dokuz context'in hepsi bizim; pazaryeri, kargo ve fatura tarafı
 sınırın dışında kalan, modelini bizim belirlemediğimiz sistemler. Haritanın asıl işi o temas
 yüzeyini çizmek.

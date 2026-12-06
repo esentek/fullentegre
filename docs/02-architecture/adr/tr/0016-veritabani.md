@@ -4,7 +4,13 @@
 - **Tarih:** 2026-11-29
 - **Karar sahibi:** Yazılım geliştirici ve Claude
 - **Karar türü:** teknik tercih
-- **İlgili:** [ADR-0002](0002-moduler-monolit.md), [ADR-0004](0004-modul-siniri.md), [ADR-0017](0017-migration.md)
+- **Değişen madde:** Şema listesi → [ADR-0041](0041-katalog-kalem-modeli.md).
+  `inventory` şeması **açılmıyor** (Stok, Katalog'un içinde) ve
+  `catalog.products` yerine `catalog.items` var. Aşağıdaki örnek listede eski
+  adlar duruyor; gövde düzeltilmiyor. **Bu ADR'nin kararı — PostgreSQL + pgx,
+  modül başına ayrı şema, başka şemaya `SELECT` yok, ORM yok —
+  yürürlüktedir.**
+- **İlgili:** [ADR-0002](0002-moduler-monolit.md), [ADR-0004](0004-modul-siniri.md), [ADR-0017](0017-migration.md), [ADR-0041](0041-katalog-kalem-modeli.md)
 
 ## Bağlam
 

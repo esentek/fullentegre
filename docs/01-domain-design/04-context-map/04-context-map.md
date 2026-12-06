@@ -1,9 +1,9 @@
 # 04 · Context map
 
-> Son güncelleme: 24 Kasım 2026
+> Son güncelleme: 6 Aralık 2026
 
 Bir önceki belge, [sınırlandırılmış bağlamlar](../03-bounded-contexts/03-bounded-contexts.md),
-on sınırın nereden geçtiğini söylüyordu. Ama sınırları bilmek yetmiyor: on context birbirinden
+dokuz sınırın nereden geçtiğini söylüyordu. Ama sınırları bilmek yetmiyor: dokuz context birbirinden
 habersiz çalışmıyor, aralarında sürekli veri geçiyor. Bu belge o geçişleri çiziyor.
 
 Sorulan soru şu: **hangi context hangisine ne veriyor, ve bu ilişki bozulduğunda kim kime uymak
@@ -41,9 +41,9 @@ Okun çıktığı uç upstream, girdiği uç downstream; `U` ve `D` harfleri bun
 tekrar söylüyor. Ok üzerindeki kutucuk ilişkinin tipini veriyor, tipler bir sonraki bölümde tek
 tek açıklanıyor.
 
-<img src="harita.svg" alt="On bounded context ve aralarındaki on altı bağ; her bağda upstream ve downstream uçları ile ilişkinin tipi" width="100%">
+<img src="harita.svg" alt="Dokuz bounded context ve aralarındaki on dört bağ; her bağda upstream ve downstream uçları ile ilişkinin tipi" width="100%">
 
-Haritanın sol üstünde `Kimlik` duruyor ve tek bir ok çıkıyor, çünkü on context'in hepsine aynı
+Haritanın sol üstünde `Kimlik` duruyor ve tek bir ok çıkıyor, çünkü dokuz context'in hepsine aynı
 şeyi veriyor; her birine ayrı ok çizmek haritayı okunmaz hâle getirirdi.
 
 ---
@@ -66,7 +66,7 @@ Katalogdaki ad ya da görsel değişirse ilan da değişmek zorunda, ama `Katalo
 yönlü bir "ben isterim, sen verirsin" ilişkisi değil; iki taraf birlikte planlanır ve birlikte
 değişir.
 
-<img src="iliski-p.svg" alt="Sipariş ile Stok arasında iki yönlü Partnership ilişkisi" width="520">
+<img src="iliski-p.svg" alt="Sipariş ile Katalog arasında iki yönlü Partnership ilişkisi" width="520">
 
 Sipariş stoğu düşürüyor, stok yetmediğinde sipariş iptal oluyor; ikisi aynı anda doğru olmak
 zorunda, yoksa elde olmayan mal satılmış oluyor.
@@ -77,7 +77,7 @@ Bir context çok sayıda tüketiciye hizmet veriyorsa, her biriyle ayrı anlaşm
 bir **açık servis** yayınlar; o servisin konuştuğu ortak dile **published language** denir.
 Herkes aynı kapıdan, aynı kelimelerle girer.
 
-<img src="iliski-ohs.svg" alt="Kimlik upstream, on context'in hepsi downstream, ilişki Open Host Service ve Published Language" width="520">
+<img src="iliski-ohs.svg" alt="Kimlik upstream, dokuz context'in hepsi downstream, ilişki Open Host Service ve Published Language" width="520">
 
 `Kimlik` dışında `Hesap bağlantıları` ve `İş ortakları` da aynı konumda: üçü de tüketicisine göre
 şekil değiştirmiyor, tek bir arayüz yayınlıyor.
@@ -106,7 +106,7 @@ pazaryerinin kelimesi aynı anda modelimizin içinde yaşamaya başlar.
 ### Kullanmadığımız iki tip
 
 **Shared Kernel**, iki context'in ortak bir model parçasını paylaşmasıdır; her değişiklik iki
-tarafı da bağladığı için sınırı zayıflatır. Bizde yok ve bilerek yok — `Sipariş` ile `Stok`
+tarafı da bağladığı için sınırı zayıflatır. Bizde yok ve bilerek yok — `Sipariş` ile `Katalog`
 ortak bir tablo paylaşmak yerine birbirine mesaj geçiyor.
 
 **Separate Ways**, iki context'in hiç konuşmamasıdır. Haritada tamamen kopuk bir çift yok; en
@@ -116,14 +116,14 @@ kenarda duran `Kimlik` bile hepsine değiyor.
 
 ## 5 · Dış sistemlerle temas
 
-On context'in hepsi bizim. Pazaryeri, web sitesi, kargo servisi, fatura entegrasyonu ve
+Dokuz context'in hepsi bizim. Pazaryeri, web sitesi, kargo servisi, fatura entegrasyonu ve
 tedarikçi bizim değil: modellerini biz kurmuyoruz, değişiklik haberini bize sormadan veriyorlar.
 Haritanın asıl savunma hattı burası.
 
 <img src="harita-dis-temas.svg" alt="Beş dış sistem ve bunlara bakan beş context; her temasta bir anti-corruption layer" width="100%">
 
 Beş context dışarıya bakıyor ve her birinin kendi ACL'i var: `Listeleme`, `Sipariş`, `Kargo`,
-`Faturalandırma`, `Stoksuz tedarik`. İçeri bakan beşinde — `Katalog`, `Stok`, `İş ortakları`,
+`Faturalandırma`, `Stoksuz tedarik`. İçeri bakan dördünde — `Katalog`, `İş ortakları`,
 `Hesap bağlantıları`, `Kimlik` — ACL yok, çünkü dış dünyayla hiç temas etmiyorlar.
 
 Kutucukların okun ortasında değil, context'in hemen dibinde durmasının sebebi bu: çeviri katmanı
@@ -141,19 +141,17 @@ kargo servisi.* İkisinin etiketi, takip kodu ve durum kelimeleri farklı; ikisi
 
 | Upstream | Downstream | Tip | Ne akıyor |
 |---|---|---|---|
-| Kimlik | on context'in hepsi | `OHS / PL` | kim giriş yaptı, neye yetkisi var |
+| Kimlik | dokuz context'in hepsi | `OHS / PL` | kim giriş yaptı, neye yetkisi var |
 | Hesap bağlantıları | Listeleme, Sipariş, Kargo | `OHS` | hangi satıcı, hangi kanal, hangi erişim |
 | İş ortakları | Sipariş, Faturalandırma | `OHS` | müşteri, tedarikçi, cari tanımı |
-| Katalog | Listeleme | `C/S` | ilanın dayandığı ürün kaydı |
-| Katalog | Stok | `C/S` | stok kaleminin bağlandığı kayıt |
-| Stok | Listeleme | `C/S` | kanala yazılacak adet |
-| Listeleme | Sipariş | `C/S` | gelen siparişteki kalem hangi ürün |
-| Sipariş | Stok | `P` | satış düşürür, iptal geri ekler; stok yoksa sipariş iptal olur |
+| Katalog | Listeleme | `C/S` | ilanın dayandığı kalem kaydı ve kanala yazılacak adet |
+| Listeleme | Sipariş | `C/S` | gelen siparişteki satır hangi ilana ait |
+| Sipariş | Katalog | `P` | satış stoğu düşürür, iptal geri ekler; stok yoksa sipariş iptal olur |
 | Sipariş | Kargo | `C/S` | gönderilecek paket |
 | Sipariş | Faturalandırma | `C/S` | faturalanacak satırlar |
 | Sipariş | Stoksuz tedarik | `C/S` | tedarikçiye iletilecek sipariş |
 | Kargo | Stoksuz tedarik | `C/S` | tedarikçiye verilecek kargo kodu |
-| Stoksuz tedarik | Katalog | `C/S` | XML'den gelen ürünün katalog kaydı |
+| Stoksuz tedarik | Katalog | `C/S` | XML'den gelen ürünün kalem kaydı |
 | Stoksuz tedarik | Listeleme | `C/S` | tedarikçiden gelen fiyat ve adet |
 
 Kısaltmalar: `C/S` Customer–Supplier · `P` Partnership · `OHS` Open Host Service ·

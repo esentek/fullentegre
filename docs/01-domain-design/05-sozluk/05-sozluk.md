@@ -1,6 +1,6 @@
 # 05 · Ortak dil sözlüğü
 
-> Son güncelleme: 25 Kasım 2026
+> Son güncelleme: 6 Aralık 2026
 
 Bir önceki belge, [context map](../04-context-map/04-context-map.md), sınırların arasından neyin
 geçtiğini çizmişti. Geçen şey veri değil, kelime: `Sipariş` `Kargo`'ya bir paket veriyor, `Katalog`
@@ -35,20 +35,36 @@ bir üst tanım aranmaz, çünkü böyle bir tanım iki tarafı da yanlış anla
 
 ## 3 · Aynı kelime, ayrı anlamlar
 
-Dört kelime birden fazla şeyi anlatıyor. Bunlar sözlüğün asıl işi.
+Beş kelime birden fazla şeyi anlatıyor. Bunlar sözlüğün asıl işi.
 
 ### ürün
 
-Üç ayrı şey. Üçü ayrı madde, aralarında tek bir ortak tanım yok.
+İki ayrı şey. İkisi ayrı madde, aralarında tek bir ortak tanım yok.
 
 | Context | Ne demek | Kodda |
 |---|---|---|
-| `Katalog` | Ne sattığımızın tarifi: ad, açıklama, görsel, barkod, varyant | `Product` |
-| `Listeleme` | O tarifin tek bir kanaldaki hâli: fiyat, adet, kanal kimliği, yayın durumu | `Listing` |
-| `Stok` | Rafta duran fiziksel kalem; kaç adet olduğu sorulabilen şey | `StockItem` |
+| `Katalog` | Dükkana giren şeyin kendisi: ad, stok kodu, birim, özellik, bileşen satırı, eldeki miktar | `Item` |
+| `Listeleme` | O kalemin tek bir kanaldaki hâli: fiyat, adet, kanal kimliği, yayın durumu | `Listing` |
 
-Sınırı geçerken: bir `Product` dört kanala çıkarsa dört `Listing` doğar, ama `StockItem` tektir.
+Sınırı geçerken: bir `Item` dört kanala çıkarsa dört `Listing` doğar, ama kalem tektir.
 "Bu ürün satışta mı?" sorusunun kanal söylenmeden cevaplanamamasının sebebi bu.
+
+`Product` ve `StockItem` kod adları düştü; ikisinin yerini `Item` aldı
+([ADR-0041](../../02-architecture/adr/tr/0041-katalog-kalem-modeli.md)). Konuşma dilinde `ürün`,
+ilanı açılmış bir kalem demek — ayrı bir kayıt değil. İlanı olmayan kalem de dükkanda duran bir
+şeydir: numune, kesme bıçağı, bobin.
+
+### kalem
+
+İki context'te iki ayrı şey. Birbirine çevrilmez.
+
+| Context | Ne demek | Kodda |
+|---|---|---|
+| `Katalog` | Dükkana giren her şey; tek kayıt tipi | `Item` |
+| `Sipariş` | Siparişteki tek bir satır: hangi ilan, kaç adet | `OrderLine` |
+
+İkisi aynı şeye bakmıyor: Katalog'daki kalem dükkanda duran bir şey, siparişteki kalem bir
+taahhüdün satırı. Konuşurken hangisi olduğu söylenmezse `sipariş kalemi` yazılır.
 
 ### listeleme ve ilan
 
@@ -93,14 +109,44 @@ Context'e göre. Tanımlar akış dosyalarından geliyor; kod adları bu adımda
 
 ### Katalog
 
+`Stok` ve `Üretim` ayrı context olmadığı için terimleri de burada
+([ADR-0041](../../02-architecture/adr/tr/0041-katalog-kalem-modeli.md)).
+
 | Terim | Kodda | Tanım |
 |---|---|---|
-| ürün | `Product` | Ne sattığımızın tarifi; kanaldan bağımsız |
-| varyant | `Variant` | Aynı ürünün renk, beden gibi ayrışan hâli; kendi barkodu olur |
-| barkod | `Barcode` | Ürünün değiştirilemeyen tanımlayıcısı |
-| satıcı stok kodu | `SellerSku` | Satıcının kendi verdiği kod; bazı kanallarda değiştirilebiliyor |
+| kalem | `Item` | Dükkana giren her şey: satılan mal, üretime giren malzeme, sarf, makine parçası. Tek kayıt tipi; "ham madde / mamul" ayrımı yok |
+| kalem türü | `ItemType` | Kalem tükendiğinde maliyetin nereye bindiği |
+| üretim bileşeni | `ProductionComponent` | Ürünün içine giren kalem türü |
+| sarf bileşeni | `FulfillmentConsumable` | Siparişi hazırlarken tükenen, ürünün içinde olmayan kalem türü |
+| işletme bileşeni | `OperatingSupply` | Üretimi mümkün kılan, hiçbir ürünün içine girmeyen kalem türü |
+| birim | `UnitOfMeasure` | Stoğun tutulduğu ölçü. Kalem başına tek tanedir ve her çıkışta tam ölçülebilen birimdir |
+| stok kodu | `StockCode` | Kalemin bizdeki tekil kodu; zorunlu |
+| özellik | `Attribute` | Hiçbir şey tüketmeyen bilgi; anahtar : değer çifti, değeri boş olabilir |
+| bileşen satırı | `ComponentLine` | Bir kalemin hangi kalemden, ne kadar, hangi birimde tükettiği |
+| reçete | `BillOfMaterials` | Bir kalemin bileşen satırlarının tamamı. Özyinelemeli; aynı bileşen birçok kaleme girebilir |
+| hareket | `StockMovement` | Eldeki miktarı değiştiren her olay: giriş, çıkış, fire, sayım farkı. Sebebini taşır |
+| üretim kaydı | `ProductionRecord` | Bileşen satırlarının işletildiği olay; o günkü reçetenin kopyasını saklar |
+| fason | `Subcontracting` | Bir kalemin dışarıda işlenmesi: katlama, boyama, kesim, dikim |
+| fire | `Scrap` | İşleme sırasında kaybolan, hiçbir kaleme dönüşemeyen kısım |
+| sayım | `StockCount` | Eldeki miktarın elle sayılıp kayıtla karşılaştırılması |
+| kritik stok | `LowStockThreshold` | Altına düşüldüğünde uyarı doğuran miktar |
+| varyant | `Variant` | Aynı kalemin renk, beden gibi ayrışan hâli; kendi barkodu olur. Kalem modeliyle ilişkisi ADR-0041'de koda bırakıldı |
+| barkod | `Barcode` | Kalemin değiştirilemeyen tanımlayıcısı |
+| satıcı stok kodu | `SellerSku` | Kanala gönderilen kod; `stok kodu`ndan türer, bazı kanallarda değiştirilebiliyor |
 | kategori eşleştirme | `CategoryMapping` | Bizim kategorimizin bir kanaldaki karşılığının bulunması |
-| reçete | `BillOfMaterials` | Bir ürünün hangi bileşenlerden kaç adet gerektirdiği |
+
+Eski `Katalog` ve `Stok` listelerinden sekiz terim düştü. Nereye gittikleri:
+
+| Düşen terim | Nereye gitti |
+|---|---|
+| ürün `Product` | `kalem` `Item` |
+| stok kalemi `StockItem` | `kalem` `Item` — aynı şeyin iki adıydı |
+| bileşen `Component` | `bileşen satırı` — kalemin kendisi değil, iki kalem arasındaki bağ |
+| yarı mamul `SemiFinishedGood` | kendi bileşen satırları olan ve başka bir kaleme giren `kalem`; ayrı tip değil |
+| al-sat ürün `ResaleProduct` | bileşen satırı olmayan `kalem` |
+| sarf malzemesi `Consumable` | `sarf bileşeni` türü |
+| ürün ambalajı `ProductPackaging` | `üretim bileşeni` türü — satılan şeyin parçası |
+| sevkiyat ambalajı `ShippingPackaging` | `sarf bileşeni` türü — tek kaleme bağlanamaz |
 
 ### Listeleme
 
@@ -112,23 +158,6 @@ Context'e göre. Tanımlar akış dosyalarından geliyor; kod adları bu adımda
 | onay süreci | `ApprovalProcess` | İlanın kanal tarafından incelendiği aşama |
 | revize | `RevisionRequired` | İlanın düzeltilip yeniden gönderilmesini gerektiren onaylanmama hâli |
 | satışa kapatma | `Delisting` | İlanın satıştan çıkarılması; bir kısmı geri alınabiliyor |
-
-### Stok
-
-| Terim | Kodda | Tanım |
-|---|---|---|
-| stok kalemi | `StockItem` | Adedi sorulabilen her fiziksel şey |
-| stok hareketi | `StockMovement` | Adedi değiştiren her olay: giriş, çıkış, kayıp, sayım farkı |
-| bileşen | `Component` | Bir ürünün içine olduğu gibi giren kalem; kendi stoğu ayrı durur |
-| yarı mamul | `SemiFinishedGood` | İşlendiğinde ürüne dönüşecek malzeme |
-| fason | `Subcontracting` | Yarı mamulün dışarıda işlenmesi: katlama, boyama, kesim, dikim |
-| fire | `Scrap` | Kesim ve işleme sırasında kaybolan, ürüne dönüşemeyen kısım |
-| al-sat ürün | `ResaleProduct` | Hazır alınıp olduğu gibi satılan ürün; reçetesi yok |
-| ürün ambalajı | `ProductPackaging` | Satılan şeyin parçası olan ambalaj |
-| sevkiyat ambalajı | `ShippingPackaging` | Gönderi için tüketilen, tek ürüne bağlanamayan ambalaj |
-| sarf malzemesi | `Consumable` | Operasyonda tüketilen, ürüne atfedilemeyen kalem |
-| kritik stok | `LowStockThreshold` | Altına düşüldüğünde uyarı doğuran adet |
-| sayım | `StockCount` | Raftaki adedin elle sayılıp kayıtla karşılaştırılması |
 
 ### Sipariş
 
@@ -244,6 +273,6 @@ gerekiyor.
 Domain tasarımı burada bitiyor. Elde altı belge var: işin ne olduğu, olay dökümü, subdomain'ler,
 bounded context'ler, aralarındaki harita ve bu sözlük.
 
-Sırada kodun kendisi var. Sözlüğün kod adları doğrudan oraya geçiyor: `Product`, `Listing`,
-`StockItem`, `Order`, `Shipment`, `BusinessPartner`. Bir sınıf adı bu sözlükte yoksa ya sözlük eksiktir ya
+Sırada kodun kendisi var. Sözlüğün kod adları doğrudan oraya geçiyor: `Item`, `Listing`,
+`Order`, `Shipment`, `BusinessPartner`. Bir sınıf adı bu sözlükte yoksa ya sözlük eksiktir ya
 o sınıf gereksizdir.
