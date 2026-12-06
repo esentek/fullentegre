@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -1104,4 +1105,67 @@ func hbTanimsizPaketUcu(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// --- Aynı ham durum iki uçta ZIT anlamda ---
+//
+// /packages ucu `"status":"Open"` döndürüyor (canlıda ölçüldü) ama o "Open"
+// belgeye göre GÖNDERİME HAZIR demek; /orders ucundaki "Open" ise
+// PAKETLENMEMİŞ demek. Anlamı çağrılan uç belirliyor.
+//
+// Bu test yanıttaki adın OLDUĞU GİBİ YAZILMADIĞINI koruyor. Bir kez tam
+// tersi yapıldı: "API Open diyor, biz Packaged yazıyoruz, hata" diye
+// düzeltildi ve panel bozuldu — gönderime hazır paket "Paketlenecek"
+// göründü, pazaryerinin verdiği bilgi kayboldu.
+func TestHepsiburadaPaketDurumuUctanGeliyor(t *testing.T) {
+	govde := `[{"id":"ID-1","packageNumber":"PK-1","status":"Open",
+		"orderDate":"2026-12-03T11:15:00","dueDate":"2026-12-04T18:30:00",
+		"barcode":"BRK-1","cargoCompany":"hepsiJET","customerName":"Ali",
+		"shippingCity":"İstanbul",
+		"items":[{"lineItemId":"L-1","orderNumber":"SIP-1",
+		  "productName":"Ürün","merchantSku":"S1","hbSku":"H1",
+		  "quantity":1,"price":{"amount":100,"currency":"TRY"}}]}]`
+
+	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/packages/merchantid/magaza-1" &&
+			r.URL.Query().Get("offset") == "0" {
+			_, _ = w.Write([]byte(govde))
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/packages") {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	})
+
+	hb := NewHepsiburada(c)
+	hb.SetBaseURL(s.URL)
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	if err != nil {
+		t.Fatalf("çekme hatası: %v", err)
+	}
+
+	var p *domain.Package
+	for _, o := range res.Orders {
+		for _, pk := range o.Packages() {
+			if pk.MarketplacePackageID() == "PK-1" {
+				p = pk
+			}
+		}
+	}
+	if p == nil {
+		t.Fatal("PK-1 paketi çekilmedi")
+	}
+
+	if got := p.ChannelStatus(); got != hbPackaged {
+		t.Errorf("ucun ima ettiği ad (%q) yazılmalı, %q oldu; yanıttaki "+
+			"\"Open\" bu uçta gönderime hazır demek, paketlenecek değil",
+			hbPackaged, got)
+	}
+	// Lokal durum: "Gönderime Hazır" KAYDIMIZ yalnız kullanıcı "Paketi
+	// Hazırla" dediğinde doğuyor, pazaryeri paketlemiş olsa bile.
+	if got := p.LocalStatus(); got != domain.StatusNew {
+		t.Errorf("lokal durum %q olmalı, %q oldu", domain.StatusNew, got)
+	}
 }

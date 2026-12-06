@@ -559,6 +559,6 @@ func (m *mockRepo) FillPackageLines(context.Context, string,
 
 // MarkMissing, sorgu tarafının kullanmadığı yol.
 func (m *mockRepo) MarkMissing(context.Context, string, domain.Marketplace,
-	[]string, time.Time) (int, error) {
+	[]string, time.Time, time.Time) (int, error) {
 	return 0, nil
 }

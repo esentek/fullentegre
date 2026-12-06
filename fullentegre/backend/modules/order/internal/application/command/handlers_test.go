@@ -36,8 +36,10 @@ type mockRepo struct {
 	// markMissingCalls, kayıp tespitinin kaç kez çağrıldığı.
 	markMissingCalls int
 	// lastSeen, kayıp tespitine geçen "turda görülen" listesi.
-	lastSeen     []string
-	countFilters []application.PackageFilter
+	lastSeen []string
+	// lastCoveredSince, kayıp tespitine geçen tarih tabanı.
+	lastCoveredSince time.Time
+	countFilters     []application.PackageFilter
 }
 
 func newMockRepo() *mockRepo {
@@ -127,6 +129,11 @@ type mockFetcher struct {
 	// siparişleri ve tamamlanan ilerlemeyi hatayla beraber döndürüyor.
 	// err alanından farklı — o, sonucu da boşaltıyor.
 	partialErr error
+
+	// kapsananBildirmiyor, adapter'ın CoveredSince DÖNDÜRMEDİĞİ hâli.
+	// Öntanımlı davranış bildirmek; bildirmemek ayrıca seçiliyor çünkü
+	// gerçek adapter'ların yapması gereken şey bildirmek.
+	kapsananBildirmiyor bool
 }
 
 func (f *mockFetcher) Capabilities() application.Capabilities { return f.caps }
@@ -136,9 +143,14 @@ func (f *mockFetcher) Fetch(_ context.Context, _ string, _ map[string]string, w 
 	if f.err != nil {
 		return application.FetchResult{}, f.err
 	}
-	return application.FetchResult{
+	out := application.FetchResult{
 		Orders: f.orders, Reports: f.reports, HasMore: f.more, Cursor: f.cursor,
-	}, f.partialErr
+	}
+	if !f.kapsananBildirmiyor {
+		// Gerçek adapter'ın yaptığı: sorduğu en eski tarihi bildirmek.
+		out.CoveredSince = time.Now().UTC().Add(-180 * 24 * time.Hour)
+	}
+	return out, f.partialErr
 }
 
 // mockPreparer, bildirim yapan sahte pazaryeri.
@@ -735,13 +747,15 @@ func (m *mockClaimFetcher) FetchClaims(context.Context, string, map[string]strin
 }
 
 // MarkMissing, kayıp paket tespiti. Testler çağrının yapılıp
-// yapılmadığını ve hangi listeyle yapıldığını ölçüyor.
+// yapılmadığını, hangi listeyle ve hangi tarih tabanıyla yapıldığını
+// ölçüyor.
 func (m *mockRepo) MarkMissing(_ context.Context, sellerID string,
-	_ domain.Marketplace, seen []string, _ time.Time) (int, error) {
+	_ domain.Marketplace, seen []string, kapsananEnEski, _ time.Time) (int, error) {
 	if sellerID == "" {
 		return 0, apperr.Invalid("order.seller_required", "satıcı kimliği boş olamaz")
 	}
 	m.markMissingCalls++
 	m.lastSeen = seen
+	m.lastCoveredSince = kapsananEnEski
 	return 0, nil
 }

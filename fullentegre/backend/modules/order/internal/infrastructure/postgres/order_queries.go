@@ -495,10 +495,19 @@ func (r *OrderRepo) LoadCursor(ctx context.Context, sellerID string, mp domain.M
 // bütün siparişleri kayıp gösterir.
 func (r *OrderRepo) MarkMissing(
 	ctx context.Context, sellerID string, mp domain.Marketplace,
-	seen []string, now time.Time,
+	seen []string, kapsananEnEski, now time.Time,
 ) (int, error) {
 	if err := requireSeller(sellerID); err != nil {
 		return 0, err
+	}
+
+	// Kapsanan aralık bildirilmemişse hiçbir şey yapılmıyor. Sıfır tarih
+	// "sınır yok" demek olur ve o sınır tam da yanlış iptali engelleyen
+	// şey. Çağıranın atlamaması gereken koşul burada ikinci kez
+	// kontrol ediliyor çünkü bedeli canlı bir siparişin ölmesi.
+	if kapsananEnEski.IsZero() {
+		return 0, fmt.Errorf(
+			"kayıp tespiti kapsanan aralık olmadan çalıştırılamaz")
 	}
 
 	tx, err := r.pool.Begin(ctx)
@@ -529,6 +538,21 @@ func (r *OrderRepo) MarkMissing(
 	//
 	// Paket numarası olmayan satır aday OLMUYOR: eşleştirilecek kimliği
 	// yok, her turda "görülmedi" sayılır ve haksız yere iptal olurdu.
+	//
+	// ordered_at >= kapsananEnEski: turun sormadığı tarihteki paket aday
+	// olamaz. Bir kez olmadı ve canlı sipariş iptal edildi — Hepsiburada
+	// açık listesi sessizce 24 saatle sınırlıyken 25 saatlik paket
+	// "görülmedi" sayıldı.
+	//
+	// created_at DEĞİL ordered_at: pencere pazaryerinin takviminde
+	// ölçülüyor, bizim kaydımızın tarihinde değil.
+	//
+	// coalesce($5, '{}'): seen NIL geçilirse pgx onu NULL yazıyor,
+	// "x = ANY(NULL)" NULL dönüyor, "NOT NULL" da NULL — hiçbir satır
+	// eşleşmiyor ve tespit SESSİZCE kapanıyor. Bugünkü çağıran hep boş
+	// dilim veriyor (gorulenPaketler make ile kuruyor), yani üretimde
+	// oluşmuyor; ama sessizce kapanan bir güvenlik mekanizması kabul
+	// edilemez. Boş dilim ile nil artık aynı şeyi yapıyor.
 	if _, err := tx.Exec(ctx, `
 		UPDATE orders.packages p
 		   SET missing_since = $4, updated_at = now()
@@ -540,14 +564,21 @@ func (r *OrderRepo) MarkMissing(
 		   AND p.missing_since IS NULL
 		   AND p.marketplace_package_id IS NOT NULL
 		   AND p.marketplace_package_id <> ''
-		   AND NOT (p.marketplace_package_id = ANY($5))`,
-		sellerID, string(mp), acik, now.UTC(), seen); err != nil {
+		   AND o.ordered_at >= $6
+		   AND NOT (p.marketplace_package_id = ANY(coalesce($5::text[], '{}'::text[])))`,
+		sellerID, string(mp), acik, now.UTC(), seen,
+		kapsananEnEski.UTC()); err != nil {
 		return 0, fmt.Errorf("kayıp adayı işaretlenemedi: %w", err)
 	}
 
 	// 3 · Bekleme süresi dolanlar iptale geçiyor.
 	//
 	// Sınır domain'den geliyor; depo yalnız taşıyor.
+	//
+	// ordered_at koşulu BURADA DA var: pencere daralmışsa önceki turda
+	// konmuş bir adaylık, o tarihi artık sormayan bir turla iptale
+	// çevrilmemeli. İki adımdan yalnız birini sınırlamak kapıyı açık
+	// bırakırdı.
 	sinir := now.UTC().Add(-domain.KayipBeklemeSuresi)
 	tag, err := tx.Exec(ctx, `
 		UPDATE orders.packages p
@@ -560,8 +591,10 @@ func (r *OrderRepo) MarkMissing(
 		   AND o.marketplace = $2
 		   AND p.local_status = ANY($3)
 		   AND p.missing_since IS NOT NULL
-		   AND p.missing_since <= $5`,
-		sellerID, string(mp), acik, string(domain.StatusCancelled), sinir)
+		   AND p.missing_since <= $5
+		   AND o.ordered_at >= $6`,
+		sellerID, string(mp), acik, string(domain.StatusCancelled), sinir,
+		kapsananEnEski.UTC())
 	if err != nil {
 		return 0, fmt.Errorf("kayıp paket kapatılamadı: %w", err)
 	}

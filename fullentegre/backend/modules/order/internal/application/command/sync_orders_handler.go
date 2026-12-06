@@ -49,6 +49,15 @@ type SyncOrdersResult struct {
 	// Skipped, turun hiç istek atmadan döndüğü. Kapalı sipariş turu açık
 	// siparişimiz yokken böyle dönüyor.
 	Skipped bool
+
+	// MissingSkipped, kayıp paket tespitinin ÇALIŞTIRILAMADIĞI.
+	//
+	// Tespit açıkken (FullOpenListing) ama adapter kapsadığı aralığı
+	// bildirmemişken oluyor. Atlamak doğru karar — sınırsız tespit canlı
+	// siparişi iptal eder — ama sessiz kalmamalı: adapter'da düzeltilmesi
+	// gereken bir eksik var demektir. Çağıran bunu log'a yazıyor;
+	// application/ katmanı log kütüphanesi import edemez (ADR-0006).
+	MissingSkipped bool
 }
 
 // ilkBaglantiPenceresi, pazaryeri geçmiş sınırını beyan etmediğinde
@@ -209,9 +218,20 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 	// demek. Üç gündür değişmemiş açık bir paket pencereye girmiyor ama
 	// pazaryerinde duruyor — onu iptal etmek kullanıcının hazırladığı
 	// paketi yok etmek olurdu. Kararı yetenek beyanı veriyor.
+	//
+	// VE YALNIZ TURUN SORDUĞU ARALIKTA. Beyan tek başına yetmiyor: bir
+	// kez yanlış beyan edildi ve canlı bir sipariş iptal edildi. İkinci
+	// koşul ölçülmüş bir değere dayanıyor — adapter'ın gerçekten
+	// sorduğu en eski tarihe. CoveredSince sıfırsa tespit hiç
+	// çalıştırılmıyor ve atlandığı yazılıyor; sessiz atlama, hatanın
+	// bir daha fark edilmemesi demek olurdu.
+	missingSkipped := false
 	if fetchErr == nil && !req.ClosedOnly && caps.FullOpenListing {
-		if _, err := h.repo.MarkMissing(ctx, req.SellerID, req.Marketplace,
-			gorulenPaketler(res.Orders, res.Reports), time.Now().UTC()); err != nil {
+		if res.CoveredSince.IsZero() {
+			missingSkipped = true
+		} else if _, err := h.repo.MarkMissing(ctx, req.SellerID, req.Marketplace,
+			gorulenPaketler(res.Orders, res.Reports),
+			res.CoveredSince, time.Now().UTC()); err != nil {
 			return nil, err
 		}
 	}
@@ -272,6 +292,7 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 
 	out := &SyncOrdersResult{
 		Fetched: yazilan, Failed: basarisiz, HasMore: res.HasMore,
+		MissingSkipped: missingSkipped,
 	}
 	if fetchErr != nil {
 		// Yazılanlar ve ilerleme saklandı; hata şimdi bildiriliyor. Kalan

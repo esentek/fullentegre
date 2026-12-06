@@ -724,3 +724,144 @@ func TestPazaryeriSayaciBekleyenleriSayiyor(t *testing.T) {
 		SellerID: satici1, Marketplace: domain.Trendyol,
 	}))
 }
+
+// --- Kayıp tespiti: TURUN SORDUĞU ARALIK ---
+//
+// Canlıda bir sipariş bu yüzden öldü. Hepsiburada'nın açık paket ucu
+// timespan verilmeyince son 24 saati döndürüyordu; 25 saatlik açık bir
+// paket listeden düştü ve tespit onu iptal etti. Pazaryerinde paket
+// hâlâ açıktı ve o gün 15:30'da kargoya verilmesi gerekiyordu.
+//
+// Tespitin tarih tabanı o yüzden var: turun sormadığı tarihteki paket,
+// listede olmadığı için kayıp sayılamaz.
+
+// siparisTarihli, sipariş tarihi verilebilen tek paketli sipariş kurar.
+func siparisTarihli(t *testing.T, oID, pID int, satici string, mp domain.Marketplace,
+	no string, durum domain.LocalStatus, tarih time.Time) *domain.Order {
+	t.Helper()
+
+	o, err := domain.NewOrder(domain.OrderID(id(oID)), satici,
+		domain.ChannelMarketplace, mp, no,
+		domain.Customer{FullName: "Ali Veli", City: "İstanbul"}, tarih)
+	if err != nil {
+		t.Fatalf("sipariş kurulamadı: %v", err)
+	}
+	p, err := domain.NewPackage(domain.PackageID(id(pID)), o.ID(), durum,
+		[]domain.OrderLine{kalem(t, "Ürün A", 1, 15000)})
+	if err != nil {
+		t.Fatalf("paket kurulamadı: %v", err)
+	}
+	if err := o.AddPackage(p); err != nil {
+		t.Fatalf("paket eklenemedi: %v", err)
+	}
+	return o
+}
+
+func TestKayipTespitiTurunSormadigiTariheUzanmiyor(t *testing.T) {
+	pool := testPool(t)
+	repo := postgres.NewOrderRepo(pool)
+	ctx := context.Background()
+
+	simdi := time.Now().UTC()
+	// Tur son 24 saati sordu. 25 saatlik paket aralığın DIŞINDA.
+	kapsanan := simdi.Add(-24 * time.Hour)
+
+	icinde := siparisTarihli(t, 1, 10, satici1, domain.Hepsiburada, "SIP-ICINDE",
+		domain.StatusNew, simdi.Add(-2*time.Hour))
+	icinde.Packages()[0].AssignCargo("PKT-ICINDE", "", "hepsiJET", "")
+
+	disinda := siparisTarihli(t, 2, 20, satici1, domain.Hepsiburada, "SIP-DISINDA",
+		domain.StatusNew, simdi.Add(-25*time.Hour))
+	disinda.Packages()[0].AssignCargo("PKT-DISINDA", "", "hepsiJET", "")
+
+	for _, o := range []*domain.Order{icinde, disinda} {
+		if err := repo.Upsert(ctx, o); err != nil {
+			t.Fatalf("yazılamadı: %v", err)
+		}
+	}
+
+	// İkisi de turda GÖRÜLMEDİ (seen boş).
+	if _, err := repo.MarkMissing(ctx, satici1, domain.Hepsiburada,
+		nil, kapsanan, simdi); err != nil {
+		t.Fatalf("tespit hatası: %v", err)
+	}
+
+	if !adayMi(t, pool, id(10)) {
+		t.Error("aralığın İÇİNDEKİ paket kayıp adayı olmalı")
+	}
+	if adayMi(t, pool, id(20)) {
+		t.Error("aralığın DIŞINDAKİ paket kayıp adayı OLMAMALI; " +
+			"tur o tarihi hiç sormadı, listede olmaması bir şey kanıtlamıyor")
+	}
+}
+
+// Bekleme süresi dolsa bile aralığın dışındaki paket iptal EDİLMİYOR.
+// İki adımdan yalnız birini sınırlamak kapıyı açık bırakırdı.
+func TestAralikDisindakiPaketIptalEdilmiyor(t *testing.T) {
+	pool := testPool(t)
+	repo := postgres.NewOrderRepo(pool)
+	ctx := context.Background()
+
+	simdi := time.Now().UTC()
+
+	o := siparisTarihli(t, 1, 10, satici1, domain.Hepsiburada, "SIP-1",
+		domain.StatusNew, simdi.Add(-25*time.Hour))
+	o.Packages()[0].AssignCargo("PKT-1", "", "hepsiJET", "")
+	if err := repo.Upsert(ctx, o); err != nil {
+		t.Fatalf("yazılamadı: %v", err)
+	}
+
+	// 1 · Geniş aralıkla aday işaretleniyor.
+	if _, err := repo.MarkMissing(ctx, satici1, domain.Hepsiburada,
+		nil, simdi.Add(-48*time.Hour), simdi); err != nil {
+		t.Fatalf("tespit hatası: %v", err)
+	}
+	if !adayMi(t, pool, id(10)) {
+		t.Fatal("geniş aralıkta aday işaretlenmeliydi")
+	}
+
+	// 2 · Aralık daralıyor ve bekleme süresi dolmuş sayılıyor.
+	sonra := simdi.Add(domain.KayipBeklemeSuresi + time.Minute)
+	kapatilan, err := repo.MarkMissing(ctx, satici1, domain.Hepsiburada,
+		nil, sonra.Add(-24*time.Hour), sonra)
+	if err != nil {
+		t.Fatalf("tespit hatası: %v", err)
+	}
+	if kapatilan != 0 {
+		t.Errorf("daralan aralıkta iptal olmamalı, %d paket kapatıldı", kapatilan)
+	}
+	if got := okuPaket(t, repo, id(10)).LocalStatus(); got != domain.StatusNew {
+		t.Errorf("paket açık kalmalı, %q oldu", got)
+	}
+}
+
+// Kapsanan aralık SIFIR geçilirse metot çalışmıyor: sıfır "sınır yok"
+// demek olur ve tam o sınır yanlış iptali engelliyor.
+func TestKayipTespitiAralikSifirsaHataDonuyor(t *testing.T) {
+	pool := testPool(t)
+	repo := postgres.NewOrderRepo(pool)
+
+	_, err := repo.MarkMissing(context.Background(), satici1, domain.Hepsiburada,
+		nil, time.Time{}, time.Now().UTC())
+	if err == nil {
+		t.Error("sıfır aralıkla çağrı hata döndürmeli")
+	}
+}
+
+// adayMi, paketin kayıp adayı olup olmadığını VERİTABANINDAN okur.
+//
+// Niçin doğrudan sorgu: missing_since domain'de yok. Kayıp adaylığı
+// tespitin kendi defteri, iş kuralı değil — paketin durumunu
+// değiştirmiyor, yalnız "ne zamandır görünmüyor" sayacını tutuyor.
+func adayMi(t *testing.T, pool *pgxpool.Pool, pkgID string) bool {
+	t.Helper()
+
+	var aday bool
+	err := pool.QueryRow(context.Background(),
+		`SELECT missing_since IS NOT NULL FROM orders.packages WHERE id = $1`,
+		pkgID).Scan(&aday)
+	if err != nil {
+		t.Fatalf("kayıp adaylığı okunamadı: %v", err)
+	}
+	return aday
+}

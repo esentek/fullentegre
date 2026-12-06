@@ -112,15 +112,22 @@ type OrderRepository interface {
 	// seen: o turda pazaryerinden dönen paket numaraları. Turda görülen
 	// paketin adaylığı silinir.
 	//
+	// kapsananEnEski: turun GERÇEKTEN sorduğu en eski sipariş tarihi,
+	// yani FetchResult.CoveredSince. Bundan önce sipariş edilmiş paket
+	// kayıp sayılmaz; tur onu hiç sormadığı için listede olmaması bir
+	// şey kanıtlamıyor. Sınır imzada çünkü bu bir güvenlik koşulu:
+	// çağıran atlayabiliyorsa bir gün atlanır.
+	//
 	// ÇAĞIRAN SORUMLULUĞU: tur hatayla bittiyse bu metot ÇAĞRILMAZ.
 	// Eksik liste ile çağrılırsa bütün siparişler kayıp sayılır. Kural
 	// burada değil çağıranda, çünkü turun eksik bitip bitmediğini yalnız
-	// o biliyor.
+	// o biliyor. Aynı sebeple kapsananEnEski SIFIR ise de çağrılmaz —
+	// sıfır "sınır yok" demek olur ve koşul işlevsiz kalır.
 	//
 	// Dönen sayı: iptale geçirilen paket adedi. sellerID zorunlu
 	// (ADR-0036).
 	MarkMissing(ctx context.Context, sellerID string, mp domain.Marketplace,
-		seen []string, now time.Time) (int, error)
+		seen []string, kapsananEnEski, now time.Time) (int, error)
 
 	// LineLessOrderNos, kalemi olmayan paketlerin SİPARİŞ NUMARALARINI
 	// verir.
@@ -295,18 +302,26 @@ type Capabilities struct {
 	// dayanıyor: "listede yoksa pazaryerinde de yok." Varsayım yalnız
 	// liste EKSİKSİZ ise doğru.
 	//
-	//	limit + offset ile bastan sona gezilen uc  -> liste eksiksiz
-	//	tarih penceresiyle sorulan uc              -> DEGIL
-	//
-	// Pencereli sorguda yokluk "pazaryerinde yok" değil, "son pencerede
+	// Pencereli sorguda yokluk "pazaryerinde yok" değil, "o pencerede
 	// DEĞİŞMEDİ" demek. Üç gündür değişmemiş açık bir paket pencereye
 	// girmiyor ama pazaryerinde duruyor; onu kayıp sayıp iptal etmek
 	// kullanıcının hazırladığı paketi yok etmek olurdu.
 	//
-	// Bugün yalnız Hepsiburada true: açık uçları limit+offset ile baştan
-	// sona geziliyor. Ve zaten iptali ayrı bir uçta sunmayan tek
-	// pazaryeri o; diğer üçünde iptal normal turda statü olarak geliyor
-	// ve kayıp tespitine hiç gerek yok.
+	// BU BAYRAK TEK BAŞINA YETMİYOR. Bir kez yanlış beyan edildi ve canlı
+	// bir sipariş iptal edildi: Hepsiburada'nın açık paket ucu timespan
+	// verilmeyince sessizce son 24 saati döndürüyordu, bayrak yine true
+	// duruyordu. "limit+offset ile baştan sona geziyorum, demek ki liste
+	// eksiksiz" çıkarımı yanlış — sayfalama pencereyi kaldırmıyor, yalnız
+	// o pencerenin İÇİNDE geziyor.
+	//
+	// Bu yüzden tespitin ikinci bir sınırı var ve bayraktan bağımsız
+	// çalışıyor: FetchResult.CoveredSince. Bayrak "liste eksiksiz" der,
+	// CoveredSince "hangi tarihe kadar eksiksiz" der. İkincisi ölçülmüş
+	// bir değer, birincisi bir iddia.
+	//
+	// Bugün yalnız Hepsiburada true, çünkü iptali ayrı bir uçta sunmayan
+	// tek pazaryeri o; diğer üçünde iptal normal turda statü olarak
+	// geliyor ve kayıp tespitine hiç gerek yok.
 	FullOpenListing bool
 
 	// MaxHistory, pazaryerinin geriye dönük sorgulanmasına izin verdiği en
@@ -421,6 +436,24 @@ type FetchResult struct {
 	// İki sebebi var: N11 statü başına tur atıyor, ve uzun pencere
 	// dilimlere bölündüğünde bir turda hepsi bitmiyor.
 	HasMore bool
+
+	// CoveredSince, turun GERÇEKTEN sorduğu en eski sipariş tarihi.
+	//
+	// SyncWindow.Since ile aynı şey DEĞİL: Since "sorulması gereken",
+	// bu "sorulan". Pazaryeri parametreyi kırpıyorsa ikisi ayrışır ve
+	// karar vermesi gereken buradaki değerdir.
+	//
+	// Kayıp tespitinin tabanı bu (MarkMissing). Bundan eski bir açık
+	// paket listede görünmediği için kayıp sayılamaz.
+	//
+	// SIFIR ise "eksiksiz bir aralık sormadım" demek: tur yarım bitmiş
+	// ya da adapter pencere bildirmiyor. Kayıp tespiti o zaman hiç
+	// çalıştırılmaz.
+	//
+	// NİÇİN Cursor'ın içinde değil: imleç turlar arasında saklanıyor, bu
+	// değer tek turluk. İkisi aynı yapıda dururken biri diğerinin
+	// ömrünü alır.
+	CoveredSince time.Time
 }
 
 // CapabilityRegistry, bir pazaryerinin DAVRANIŞ BEYANINI veren kaynak.

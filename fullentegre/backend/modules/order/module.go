@@ -240,6 +240,7 @@ func (m *Module) syncOnce(ctx context.Context, t SyncTarget, closedOnly bool) (S
 	return SyncOutcome{
 		Fetched: res.Fetched, Failed: res.Failed,
 		HasMore: res.HasMore, Skipped: res.Skipped,
+		MissingSkipped: res.MissingSkipped,
 	}, nil
 }
 
@@ -251,4 +252,7 @@ type SyncOutcome struct {
 	// Skipped, turun hiç istek atmadan döndüğü. Kapalı sipariş turu açık
 	// siparişimiz yokken böyle dönüyor.
 	Skipped bool
+	// MissingSkipped, kayıp paket tespitinin çalıştırılamadığı. Adapter
+	// kapsadığı aralığı bildirmemiş demektir; çağıran log'a yazıyor.
+	MissingSkipped bool
 }

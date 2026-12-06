@@ -102,9 +102,57 @@ func (h *Hepsiburada) Capabilities() application.Capabilities {
 }
 
 // hbStatus, Hepsiburada'nın durum adını bizimkine çevirir.
-// hbPackaged, /packages ucundan gelen paketin ham durumu. Uç bir durum alanı
-// taşımıyor; döndürdüğü her paket tanım gereği paketlenmiş durumda.
+// hbPackaged, /packages ucundan gelen paketin durum adı.
+//
+// Eskiden burada "uç bir durum alanı taşımıyor" yazıyordu. YANLIŞTI: uç
+// `"status":"Open"` döndürüyor (canlıda ölçüldü). Ama sonuç değişmiyor,
+// çünkü o "Open" bizim "Open"ımız değil:
+//
+//	Open (orders)              -> siparis yeni, PAKETLENMEMIS
+//	Open / Packaged (packages) -> paketlenmis, GONDERIME HAZIR
+//
+// Belge bunu açıkça yazıyor (paketleme.md 5. bölüm): "Paketlerin Open
+// statüsü vardır; Open statüsündeki paket gönderime hazır anlamına gelir."
+//
+// Bu yüzden ham ad yanıttan değil TABLODAN geliyor. Yanıttaki "Open"
+// olduğu gibi yazılsa panel onu "Paketlenecek" diye gösterir ve
+// pazaryerinin söylediği bilgi kaybolur. Ayrıntı hbPackage.Status'ta.
 const hbPackaged = "Packaged"
+
+// hbAsgariPencere, açık uçlara gönderilen en küçük timespan.
+//
+// Niçin var: SyncWindow.Since sıfır ya da "şimdi"ye çok yakın olabilir (ilk
+// bağlantı, bozuk imleç). O durumda timespan=0 ya da 1 gidip liste neredeyse
+// boş döner ve kayıp tespiti yine yanlış çalışır. 24 saat ucun kendi
+// varsayılanı; altına inmek daraltma olur.
+const hbAsgariPencere = 24 * time.Hour
+
+// hbTimespan, açık uçlara gönderilecek timespan değerini SAAT olarak verir.
+//
+// HANGİ ARALIK sorusu application'ın: w.Since en eski açık siparişten türüyor
+// (ADR-0023). O ARALIĞI NASIL İSTERİM sorusu adapter'ın: "timespan" ve saat
+// birimi Hepsiburada'ya özgü, bu yüzden burada kalıyor (ADR-0006).
+//
+// Yukarı yuvarlanıyor: aşağı yuvarlamak pencerenin başındaki siparişi
+// dışarıda bırakırdı. Fazla istemenin bedeli yok, tekrar çekmek çoğaltmıyor
+// (ADR-0019).
+func hbTimespan(w application.SyncWindow, now time.Time) int {
+	pencere := hbMaxHistory
+	if !w.Since.IsZero() && w.Since.Before(now) {
+		pencere = now.Sub(w.Since)
+	}
+	if pencere < hbAsgariPencere {
+		pencere = hbAsgariPencere
+	}
+	if pencere > hbMaxHistory {
+		pencere = hbMaxHistory
+	}
+	saat := int(pencere / time.Hour)
+	if pencere%time.Hour != 0 {
+		saat++
+	}
+	return saat
+}
 
 // hbUnpacked, Hepsiburada paketlemeyi GERİ ALDIĞINI bu adla söylüyor. Tek
 // "paketleme bozuldu" sinyali bu; "Open" yalnız "henüz paketlenmedi"dir.
@@ -214,6 +262,30 @@ type hbPackage struct {
 	Barcode       string `json:"barcode"` // kargo barkod numarası
 	CargoCompany  string `json:"cargoCompany"`
 	CustomerName  string `json:"customerName"`
+
+	// Status, yanıtta DURAN ama BİLEREK KULLANILMAYAN alan.
+	//
+	// Canlıda ölçüldü: /packages ucu `"status":"Open"` döndürüyor. Buna
+	// rağmen channel_status'a uc.ham ("Packaged") yazılıyor, çünkü ham
+	// değer tek başına yanlış okunuyor:
+	//
+	//	Open (orders)             -> siparis yeni, PAKETLENMEMIS
+	//	Open / Packaged (packages) -> paketlenmis, GONDERIME HAZIR
+	//
+	// Kaynak: docs/04-api/.../hepsiburada/siparis_entegrasyonu/
+	// uygulama_notlari.md "Statü değerleri" tablosu ve paketleme.md
+	// 5. bölüm ("Paketlerin Open statüsü vardır; Open statüsündeki paket
+	// gönderime hazır anlamına gelir").
+	//
+	// Yani kelimenin anlamını ÇAĞRILAN UÇ belirliyor. Yanıttaki adı
+	// olduğu gibi yazmak paneli bozuyor: "Gönderime Hazır" olan paket
+	// "Paketlenecek" görünüyor ve pazaryerinin söylediği bilgi kayboluyor.
+	//
+	// Alan burada DURUYOR çünkü varlığı ölçülmüş bir olgu; eskiden
+	// "bu uç durum alanı taşımıyor" yazıyordu ve yanlıştı. İleride
+	// Unpacked gibi ucun adından çıkarılamayan bir değer gelirse
+	// kullanılacak yer burası.
+	Status string `json:"status"`
 
 	ShippingCity          string `json:"shippingCity"`
 	ShippingTown          string `json:"shippingTown"`
@@ -351,6 +423,10 @@ type hbPaketUcu struct {
 	// ucun kendisi.
 	yol string
 	// ham, panelde gösterilecek durum adı (StatusLabels'taki anahtar).
+	//
+	// Yanıttaki "status" alanına BAKILMIYOR, bilerek: aynı ham değer iki
+	// uçta zıt anlama geliyor, anlamı belirleyen çağrılan uç. Ayrıntı
+	// hbPackaged ve hbPackage.Status yorumlarında.
 	ham string
 	// hedef, bu ucun ima ettiği lokal durum. GEÇERSİZ bırakılırsa lokal
 	// duruma dokunulmuyor, yalnız ham ad yazılıyor.
@@ -472,6 +548,9 @@ func (h *Hepsiburada) Fetch(
 	// Hata hâlinde: eldekiler dönüyor ama imleç İLERLEMİYOR (LastSynced
 	// sıfır = "var olanı koru"). Eksik tur imleci ilerletirse atlanan
 	// değişiklik bir daha hiç sorulmaz.
+	//
+	// CoveredSince de SIFIR kalıyor: yarım tur hiçbir aralığı eksiksiz
+	// sormuş sayılmaz, bu yüzden kayıp tespiti hiç çalışmamalı.
 	yarim := func(err error) (application.FetchResult, error) {
 		return application.FetchResult{
 			Orders: hbOrders(seen), Reports: reports, HasMore: true,
@@ -479,11 +558,11 @@ func (h *Hepsiburada) Fetch(
 	}
 
 	for _, uc := range hbPaketUclari {
-		if err := h.fetchPackages(ctx, sellerID, creds, storeID, uc, seen); err != nil {
+		if err := h.fetchPackages(ctx, sellerID, creds, storeID, uc, w, seen); err != nil {
 			return yarim(err)
 		}
 	}
-	if err := h.fetchOpen(ctx, sellerID, creds, storeID, seen); err != nil {
+	if err := h.fetchOpen(ctx, sellerID, creds, storeID, w, seen); err != nil {
 		return yarim(err)
 	}
 
@@ -497,17 +576,32 @@ func (h *Hepsiburada) Fetch(
 	}
 
 	// Tur tamamlandı: imleç pencerenin sonuna taşınıyor.
+	//
+	// CoveredSince, w.Since'den DEĞİL gönderilen timespan'den geri
+	// hesaplanıyor. İkisi ayrışabilir (asgari ve azami sınırlar) ve kayıp
+	// tespitinin dayanması gereken şey gerçekten sorulan aralık.
+	simdi := time.Now().UTC()
 	return application.FetchResult{
-		Orders:  hbOrders(seen),
-		Reports: reports,
-		Cursor:  application.SyncCursor{LastSynced: w.Until, State: w.State},
+		Orders:       hbOrders(seen),
+		Reports:      reports,
+		Cursor:       application.SyncCursor{LastSynced: w.Until, State: w.State},
+		CoveredSince: simdi.Add(-time.Duration(hbTimespan(w, simdi)) * time.Hour),
 	}, nil
 }
 
 // fetchStatuses, bir durum ucunu baştan sona sayfalayıp bildirim üretir.
 //
-// /packages ile aynı sayfalama kuralı: limit+offset, timespan yok. Fark
-// yalnız yanıtın şeklinde ve ürettiği şeyde.
+// TIMESPAN GÖNDERİLMİYOR, ölçülerek karar verildi. Açık uçtan farklı olarak
+// kapalı uçlar parametresiz de tam listeyi veriyor:
+//
+//	uc             ts yok   ts=168   ts=4320
+//	/shipped            5        5         5
+//	/delivered        258      258       258
+//	/undelivered        0        0         0
+//
+// Üç değerde de aynı sayı dönüyor, yani bu uçlarda varsayılan pencere yok.
+// Yine de eklenmesi gerekirse yeri burası; kural değişirse aynı ölçüm
+// tekrarlanır.
 func (h *Hepsiburada) fetchStatuses(
 	ctx context.Context, sellerID string, creds map[string]string,
 	storeID string, uc hbPaketUcu,
@@ -600,7 +694,7 @@ func hbOrders(seen map[string]*domain.Order) []*domain.Order {
 // henüz paket yok, bizdeki kayıt numarasız duruyor.
 func (h *Hepsiburada) fetchOpen(
 	ctx context.Context, sellerID string, creds map[string]string,
-	storeID string, out map[string]*domain.Order,
+	storeID string, w application.SyncWindow, out map[string]*domain.Order,
 ) error {
 	// Belge: /orders ucunda limit AZAMİ 50; offset ile birlikte zorunlu.
 	// Eskiden 10 isteniyordu — sonuç aynı ama beş kat fazla istek.
@@ -614,9 +708,15 @@ func (h *Hepsiburada) fetchOpen(
 				maxPages)
 		}
 
+		// timespan BURADA DA gönderiliyor. Bu uçta bugün kayıt olmadığı
+		// için parametrenin sonucu değiştirip değiştirmediği ÖLÇÜLEMEDİ;
+		// uç parametreyi reddetmiyor (HTTP 200). Aynı sunucudaki kardeş
+		// uç sessizce daraltıyorsa bunun da daralttığını varsaymak,
+		// varsaymamaktan güvenli: yanlış taraf bir sipariş kaybı.
 		q := url.Values{
-			"limit":  {strconv.Itoa(pageSize)},
-			"offset": {strconv.Itoa(offset)},
+			"limit":    {strconv.Itoa(pageSize)},
+			"offset":   {strconv.Itoa(offset)},
+			"timespan": {strconv.Itoa(hbTimespan(w, time.Now().UTC()))},
 		}
 		u := fmt.Sprintf("%s/orders/merchantid/%s?%s", h.baseURL, storeID, q.Encode())
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -649,18 +749,34 @@ func (h *Hepsiburada) fetchOpen(
 
 // fetchPackages, bir paket ucunu BAŞTAN SONA sayfalayarak gezer.
 //
-// SAYFALAMA TUZAĞI VE ÇÖZÜMÜ: belge "limit + offset YA DA beginDate +
-// endDate" diyor — ikisi alternatif. Eski kod üçüncü bir parametreyi,
-// timespan=168'i de ekliyordu ve o parametre sonucu SON 7 GÜNE kısıyordu;
-// daha eski paketler sessizce kayboluyordu.
+// SAYFALAMA PENCEREYİ GENİŞLETMİYOR — canlıda ölçüldü:
 //
-// timespan verilmiyor artık. Yalnız limit+offset ile sayfalanınca tarih
-// sınırı kalmıyor ve ucun bütün paketleri geziliyor. beginDate/endDate yolu
-// seçilmedi: o ikili 24 saatten uzun aralığı sessizce kırpıyor (endDate'i
-// yok sayıp beginDate'e 24 saat ekliyor), yani aynı tuzağın başka biçimi.
+//	timespan yok    ->  4 kayit   (ucun varsayilani 24 saat gibi davraniyor)
+//	timespan=12     ->  1
+//	timespan=24     ->  4
+//	timespan=48     ->  5   <-- 25 saatlik acik paket burada ortaya cikti
+//	timespan=168    ->  5
+//	timespan=4320   ->  5
+//	timespan=99999  ->  5   HTTP 200, tavan hatasi yok
+//
+// Belge "limit + offset YA DA beginDate + endDate" diyor ve üçüncü seçeneğin,
+// yani hiçbir tarih parametresi vermemenin, ne anlama geldiğini YAZMIYOR.
+// Yazmadığı şey şu: parametresizlik "sınır yok" değil, "son 24 saat".
+//
+// Bu yüzden bir kez sipariş kaybedildi. timespan eski kodda vardı, change
+// 07'de "sonucu son 7 güne kısıyor" gerekçesiyle kaldırıldı. Gerekçe tersti:
+// parametre pencereyi daraltmıyor, GENİŞLETİYOR. limit+offset tarih
+// penceresini kaldırmıyor, yalnız o pencerenin içinde geziyor. 24 saati geçen
+// açık paket listeden düştü, kayıp tespiti onu iptal etti, pazaryerinde paket
+// hâlâ açıktı.
+//
+// beginDate/endDate yolu yine seçilmedi: o ikili 24 saatten uzun aralığı
+// sessizce kırpıyor (endDate'i yok sayıp beginDate'e 24 saat ekliyor).
+// timespan tek istekte geniş pencere veren tek parametre.
 func (h *Hepsiburada) fetchPackages(
 	ctx context.Context, sellerID string, creds map[string]string,
-	storeID string, uc hbPaketUcu, out map[string]*domain.Order,
+	storeID string, uc hbPaketUcu, w application.SyncWindow,
+	out map[string]*domain.Order,
 ) error {
 	const pageSize = 10 // HB sınırı: limit azami 10
 	const maxPages = 1000
@@ -676,8 +792,9 @@ func (h *Hepsiburada) fetchPackages(
 		}
 
 		q := url.Values{
-			"limit":  {strconv.Itoa(pageSize)},
-			"offset": {strconv.Itoa(offset)},
+			"limit":    {strconv.Itoa(pageSize)},
+			"offset":   {strconv.Itoa(offset)},
+			"timespan": {strconv.Itoa(hbTimespan(w, time.Now().UTC()))},
 		}
 		u := fmt.Sprintf("%s/packages/merchantid/%s%s?%s",
 			h.baseURL, storeID, uc.yol, q.Encode())

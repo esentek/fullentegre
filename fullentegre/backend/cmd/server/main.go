@@ -306,6 +306,17 @@ func run() error {
 						zap.String("pazaryeri", string(t.Marketplace)),
 						zap.Strings("siparis_no", res.Failed))
 				}
+
+				// Kayıp tespiti atlandıysa sessiz geçilmiyor: adapter
+				// kapsadığı aralığı bildirmiyor demektir ve düzeltilmesi
+				// gereken bir eksiktir. Atlamanın kendisi doğru karar —
+				// sınırsız tespit canlı siparişi iptal eder.
+				if res.MissingSkipped {
+					log.Warn("kayıp paket tespiti atlandı: tur kapsadığı aralığı bildirmedi",
+						zap.String("tur", ad),
+						zap.String("satici", t.SellerID),
+						zap.String("pazaryeri", string(t.Marketplace)))
+				}
 				if res.Fetched > 0 || res.HasMore {
 					log.Debug("sipariş turu",
 						zap.String("tur", ad),

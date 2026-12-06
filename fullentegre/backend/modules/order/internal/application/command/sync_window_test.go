@@ -691,3 +691,69 @@ func TestTamListedeKayipTespitiCalisiyor(t *testing.T) {
 			repo.markMissingCalls)
 	}
 }
+
+// KAPSANAN ARALIK BİLDİRİLMEZSE TESPİT ÇALIŞMAZ.
+//
+// FullOpenListing beyanı tek başına yetmiyor. Bir kez yanlış beyan edildi:
+// Hepsiburada'nın açık paket ucu timespan verilmeyince son 24 saati
+// döndürüyordu, beyan yine true duruyordu ve 25 saatlik açık bir paket
+// iptal edildi. İkinci koşul ölçülmüş bir değere dayanıyor.
+func TestKapsananAralikYoksaKayipTespitiAtlaniyor(t *testing.T) {
+	repo := newMockRepo()
+	fetcher := &mockFetcher{
+		caps: application.Capabilities{
+			Marketplace:     domain.Hepsiburada,
+			FullOpenListing: true,
+		},
+		kapsananBildirmiyor: true,
+	}
+	h := NewSyncOrdersHandler(repo,
+		map[domain.Marketplace]application.OrderFetcher{domain.Hepsiburada: fetcher},
+		nil, nil, mockSellers{})
+
+	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
+		SellerID: "satici-1", Marketplace: domain.Hepsiburada,
+	})
+	if err != nil {
+		t.Fatalf("tur hatası: %v", err)
+	}
+	if repo.markMissingCalls != 0 {
+		t.Errorf("kapsanan aralık bildirilmemişken tespit çalışmamalı, %d çağrı yapıldı; "+
+			"sınırsız tespit canlı siparişi iptal eder", repo.markMissingCalls)
+	}
+	if !res.MissingSkipped {
+		t.Error("atlama SESSİZ kalmamalı: MissingSkipped true olmalı, " +
+			"yoksa adapter'daki eksik hiç fark edilmez")
+	}
+}
+
+// Kapsanan aralık bildirilmişse tespite TABAN olarak geçiyor.
+func TestKapsananAralikTespiteGeciyor(t *testing.T) {
+	repo := newMockRepo()
+	fetcher := &mockFetcher{caps: application.Capabilities{
+		Marketplace:     domain.Hepsiburada,
+		FullOpenListing: true,
+	}}
+	h := NewSyncOrdersHandler(repo,
+		map[domain.Marketplace]application.OrderFetcher{domain.Hepsiburada: fetcher},
+		nil, nil, mockSellers{})
+
+	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
+		SellerID: "satici-1", Marketplace: domain.Hepsiburada,
+	})
+	if err != nil {
+		t.Fatalf("tur hatası: %v", err)
+	}
+	if repo.markMissingCalls != 1 {
+		t.Fatalf("tespit bir kez çalışmalı, %d çağrı yapıldı", repo.markMissingCalls)
+	}
+	if repo.lastCoveredSince.IsZero() {
+		t.Error("tespite geçen tarih tabanı sıfır olmamalı")
+	}
+	if !repo.lastCoveredSince.Before(time.Now().UTC()) {
+		t.Errorf("tarih tabanı geçmişte olmalı: %v", repo.lastCoveredSince)
+	}
+	if res.MissingSkipped {
+		t.Error("tespit çalıştıysa MissingSkipped false olmalı")
+	}
+}

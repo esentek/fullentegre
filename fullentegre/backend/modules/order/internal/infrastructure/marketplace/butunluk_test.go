@@ -421,21 +421,39 @@ func TestHepsiburadaOkunamayanYanitHataDonuyor(t *testing.T) {
 	}
 }
 
-// /packages ucuna timespan VERİLMEMELİ: o parametre sonucu son 7 güne
-// kısıyordu ve eski paketler sessizce kayboluyordu.
-func TestHepsiburadaTimespanVerilmiyor(t *testing.T) {
+// AÇIK uçlara timespan VERİLMELİ.
+//
+// Bu testin eskisi tam tersini savunuyordu: "timespan sonucu 7 güne kısıyor,
+// verilmemeli." Canlı ölçüm tersini gösterdi — parametresiz çağrı son 24
+// saati döndürüyor, parametre pencereyi GENİŞLETİYOR:
+//
+//	timespan yok  -> 4 kayit     timespan=48    -> 5
+//	timespan=24   -> 4           timespan=4320  -> 5
+//
+// Eski varsayım yüzünden 25 saatlik açık bir paket listeden düştü ve kayıp
+// tespiti onu iptal etti; pazaryerinde paket hâlâ açıktı.
+func TestHepsiburadaAcikUclaraTimespanGidiyor(t *testing.T) {
 	var mu sync.Mutex
-	var sorgular []url.Values
+	acik := map[string]url.Values{}
+	kapali := map[string]url.Values{}
 
 	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/packages/") {
-			mu.Lock()
-			sorgular = append(sorgular, r.URL.Query())
-			mu.Unlock()
-			_, _ = w.Write([]byte(`[]`))
+		mu.Lock()
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/orders/"):
+			acik["/orders"] = r.URL.Query()
+		case r.URL.Path == "/packages/merchantid/magaza-1":
+			acik["/packages"] = r.URL.Query()
+		default:
+			kapali[r.URL.Path] = r.URL.Query()
+		}
+		mu.Unlock()
+
+		if strings.HasPrefix(r.URL.Path, "/orders/") {
+			_, _ = w.Write([]byte(`{"items":[]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"items":[]}`))
+		_, _ = w.Write([]byte(`[]`))
 	})
 
 	hb := NewHepsiburada(c)
@@ -446,17 +464,114 @@ func TestHepsiburadaTimespanVerilmiyor(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sorgular) == 0 {
-		t.Fatal("paket ucu hiç çağrılmadı")
+
+	if len(acik) != 2 {
+		t.Fatalf("iki açık uç beklenir (/packages, /orders), %d çağrıldı: %v",
+			len(acik), acik)
 	}
-	for i, q := range sorgular {
-		if q.Get("timespan") != "" {
-			t.Errorf("%d. istekte timespan var (%q); sonucu 7 güne kısıyor",
-				i+1, q.Get("timespan"))
+	for ad, q := range acik {
+		ts := q.Get("timespan")
+		if ts == "" {
+			t.Errorf("%s ucunda timespan yok; parametresiz çağrı son 24 saati döndürür", ad)
+			continue
+		}
+		saat, err := strconv.Atoi(ts)
+		if err != nil || saat < 24 {
+			t.Errorf("%s ucunda timespan=%q geçersiz; asgari 24 olmalı", ad, ts)
 		}
 		if q.Get("limit") == "" || q.Get("offset") == "" {
-			t.Errorf("%d. istekte limit+offset ikilisi eksik: %v", i+1, q)
+			t.Errorf("%s ucunda limit+offset ikilisi eksik: %v", ad, q)
 		}
+	}
+
+	// Kapalı uçlarda timespan YOK: üç değerde de aynı sayı döndüğü
+	// ölçüldü, yani varsayılan pencere uygulamıyorlar.
+	for yol, q := range kapali {
+		if q.Get("timespan") != "" {
+			t.Errorf("%s kapalı ucunda timespan var (%q); gereksiz",
+				yol, q.Get("timespan"))
+		}
+	}
+}
+
+// timespan değeri pencereden türüyor ve iki sınırın arasında kalıyor.
+func TestHbTimespanSinirlariniAsmiyor(t *testing.T) {
+	simdi := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	asgari := int(hbAsgariPencere / time.Hour)
+	azami := int(hbMaxHistory / time.Hour)
+
+	testler := []struct {
+		ad       string
+		since    time.Time
+		beklenen int
+	}{
+		{"pencere yok", time.Time{}, azami},
+		{"bir saat once", simdi.Add(-1 * time.Hour), asgari},
+		{"tam asgari", simdi.Add(-hbAsgariPencere), asgari},
+		{"uc gun", simdi.Add(-3 * 24 * time.Hour), 72},
+		{"iki hafta", simdi.Add(-14 * 24 * time.Hour), 336},
+		{"azamiden eski", simdi.Add(-2 * hbMaxHistory), azami},
+		{"gelecek tarih", simdi.Add(24 * time.Hour), azami},
+	}
+
+	for _, tt := range testler {
+		t.Run(tt.ad, func(t *testing.T) {
+			got := hbTimespan(application.SyncWindow{Since: tt.since, Until: simdi}, simdi)
+			if got != tt.beklenen {
+				t.Errorf("timespan %d olmalı, %d oldu", tt.beklenen, got)
+			}
+			if got < asgari || got > azami {
+				t.Errorf("timespan=%d sınırların (%d-%d) dışında", got, asgari, azami)
+			}
+		})
+	}
+}
+
+// Buçuklu pencere YUKARI yuvarlanıyor: aşağı yuvarlamak pencerenin
+// başındaki siparişi dışarıda bırakırdı.
+func TestHbTimespanYukariYuvarliyor(t *testing.T) {
+	simdi := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	w := application.SyncWindow{Since: simdi.Add(-(72*time.Hour + time.Minute)), Until: simdi}
+
+	if got := hbTimespan(w, simdi); got != 73 {
+		t.Errorf("72 saat 1 dakika için 73 beklenir, %d oldu", got)
+	}
+}
+
+// Tur, kapsadığı en eski tarihi bildiriyor. Kayıp tespitinin tabanı bu;
+// sıfır kalırsa tespit hiç çalışmıyor.
+func TestHepsiburadaKapsananTarihBildiriliyor(t *testing.T) {
+	baseURL, c, _ := hbSunucu(t, map[string][]string{})
+
+	hb := NewHepsiburada(c)
+	hb.SetBaseURL(baseURL)
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	if err != nil {
+		t.Fatalf("çekme hatası: %v", err)
+	}
+	if res.CoveredSince.IsZero() {
+		t.Fatal("tamamlanan tur CoveredSince bildirmeli; sıfır kalırsa kayıp tespiti atlanır")
+	}
+	if !res.CoveredSince.Before(time.Now().UTC()) {
+		t.Errorf("CoveredSince geçmişte olmalı: %v", res.CoveredSince)
+	}
+}
+
+// Yarım tur kapsanan tarih BİLDİRMİYOR: hiçbir aralık eksiksiz
+// sorulmamıştır, kayıp tespiti çalışmamalı.
+func TestHepsiburadaYarimTurKapsananTarihBildirmiyor(t *testing.T) {
+	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+
+	hb := NewHepsiburada(c)
+	hb.SetBaseURL(s.URL)
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	if err == nil {
+		t.Fatal("sunucu hata döndürdü, çekme de hata döndürmeli")
+	}
+	if !res.CoveredSince.IsZero() {
+		t.Errorf("yarım turda CoveredSince sıfır kalmalı, %v oldu", res.CoveredSince)
 	}
 }
 
