@@ -1,0 +1,37 @@
+-- ROL:     DRIVEN ADAPTER
+--          İlan satırı PAZARYERİNİN KENDİ başlığını saklıyor
+--          (ADR-0054 §1, ADR-0055 §1).
+-- KALIP:   -
+
+-- NEDEN BU KOLON: `listing.channel_publications` ilanın pazaryerindeki
+-- kimliğini, ham statüsünü ve ret metnini taşıyordu ama BAŞLIĞINI
+-- taşımıyordu. Ekrandaki "İLAN BAŞLIĞI" kolonu bu yüzden her satırda
+-- boş kalıyordu.
+--
+-- BAŞLIK BİZİM GÖNDERDİĞİMİZ DEĞİL, PAZARYERİNİN KENDİ BAŞLIĞI.
+--
+-- İkisi ayrışabiliyor ve ayrışması normal: satıcı pazaryeri panelinden
+-- başlığı elle değiştirmiş olabilir, ya da pazaryeri kendi karakter
+-- kuralıyla kırpmış olabilir (Trendyol belgesindeki örnek cevapta
+-- "Açık Gri T-" diye kesilmiş bir başlık duruyor). Kullanıcı bizdeki
+-- tarifle oradaki ilanı KARŞILAŞTIRABİLSİN diye orada ne varsa o
+-- saklanıyor; çevrilmiyor, düzeltilmiyor, tamamlanmıyor
+-- (ADR-0054 §1: pazaryerinin ham verisi çevrilmez).
+--
+-- KATALOG'UN BAŞLIĞI KOPYALANMIYOR. Ürün tarifi Katalog'da duruyor ve
+-- Listeleme onu gateway'den okuyor (ADR-0055 §2). Bu kolon o tarifin
+-- kopyası değil; pazaryerinden OKUNAN veri.
+--
+-- MUTABAKAT DÖNGÜSÜ DOLDURUYOR: ilan zaten soruluyor ve başlık o
+-- cevapta geliyor. Ayrı bir çağrı, ayrı bir hız sınırı tüketimi yok.
+--
+-- ADIM TEKRAR KOŞABİLİR: `IF EXISTS` + `ADD COLUMN IF NOT EXISTS`.
+-- Göç defteri bir kez koşuyor ama testler aynı adımı iki kez
+-- çalıştırıyor ve ikincisinde düşmemeli.
+--
+-- NOT NULL DEFAULT '': "başlığı hiç okunmamış ilan" ile "başlığı boş
+-- olan ilan" ayrımına ihtiyaç yok — ikisinde de ekran bizim başlığımızı
+-- gösteriyor. NULL olsaydı her okuma yerinde boş işaretçi kontrolü
+-- gerekirdi.
+ALTER TABLE IF EXISTS listing.channel_publications
+    ADD COLUMN IF NOT EXISTS listing_title VARCHAR NOT NULL DEFAULT '';

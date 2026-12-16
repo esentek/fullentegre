@@ -61,7 +61,7 @@ func (t *Trendyol) Capabilities() application.Capabilities {
 		},
 		// Belge: "This operation can only be done once in 5 minutes
 		// for a package."
-		CarrierChangeCooldown: tyKargoSogumasi,
+		CarrierChangeCooldown: tyCarrierCooldown,
 
 		// Ham durumun Türkçe karşılığı; masaüstü bunu gösteriyor.
 		StatusLabels: map[string]string{
@@ -224,9 +224,9 @@ type tyLine struct {
 
 // Trendyol çekme sınırları.
 const (
-	// tyDilim, tek istekte sorulabilen en uzun tarih aralığı. Belge kuralı:
+	// tySliceSize, tek istekte sorulabilen en uzun tarih aralığı. Belge kuralı:
 	// startDate–endDate arası 2 haftayı geçemiyor.
-	tyDilim = 14 * 24 * time.Hour
+	tySliceSize = 14 * 24 * time.Hour
 
 	// tyMaxHistory, pencerenin inebileceği en eski nokta. Dilimleme
 	// olduğu için tek isteğin 2 haftalık sınırından bağımsız.
@@ -258,21 +258,21 @@ func (t *Trendyol) Fetch(
 	}
 
 	seen := map[string]*domain.Order{}
-	var tamamlanan time.Time
+	var completed time.Time
 
 	// Yarıda kalan turun sonucu: eldekiler + tamamlanan dilimin sonu.
-	yarim := func(sira int, toplam int, err error) (application.FetchResult, error) {
+	partial := func(index int, total int, err error) (application.FetchResult, error) {
 		return application.FetchResult{
 			Orders:  tyOrders(seen),
-			Cursor:  application.SyncCursor{LastSynced: tamamlanan, State: w.State},
+			Cursor:  application.SyncCursor{LastSynced: completed, State: w.State},
 			HasMore: true,
-		}, fmt.Errorf("trendyol: %d/%d. dilim: %w", sira, toplam, err)
+		}, fmt.Errorf("trendyol: %d/%d. dilim: %w", index, total, err)
 	}
 
-	dilimler := dilimle(w, tyDilim)
-	for i, d := range dilimler {
-		bas := strconv.FormatInt(toEpochMillisLocal(d.Since), 10)
-		son := strconv.FormatInt(toEpochMillisLocal(d.Until), 10)
+	parts := splitWindow(w, tySliceSize)
+	for i, d := range parts {
+		start := strconv.FormatInt(toEpochMillisLocal(d.Since), 10)
+		end := strconv.FormatInt(toEpochMillisLocal(d.Until), 10)
 
 		// TEK ÇAĞRI, STATÜ FİLTRESİ YOK.
 		//
@@ -295,18 +295,18 @@ func (t *Trendyol) Fetch(
 		// Ödemesi onaylanmamış siparişler (Awaiting, Verified) bu yüzden
 		// SORGUDAN değil KODDAN eleniyor — merge'deki nota bakılır.
 		if err := t.fetchStream(ctx, sellerID, creds, supplierID, url.Values{
-			"lastModifiedStartDate": {bas},
-			"lastModifiedEndDate":   {son},
+			"lastModifiedStartDate": {start},
+			"lastModifiedEndDate":   {end},
 		}, seen); err != nil {
-			return yarim(i+1, len(dilimler), err)
+			return partial(i+1, len(parts), err)
 		}
 
-		tamamlanan = d.Until
+		completed = d.Until
 	}
 
 	return application.FetchResult{
 		Orders: tyOrders(seen),
-		Cursor: application.SyncCursor{LastSynced: tamamlanan, State: w.State},
+		Cursor: application.SyncCursor{LastSynced: completed, State: w.State},
 	}, nil
 }
 
@@ -341,16 +341,16 @@ func (t *Trendyol) fetchStream(
 
 	q.Set("size", strconv.Itoa(pageSize))
 
-	imlec := ""
-	for sayfa := 0; ; sayfa++ {
-		if sayfa >= maxPages {
+	cursor := ""
+	for page := 0; ; page++ {
+		if page >= maxPages {
 			return fmt.Errorf("trendyol akış: sayfa tavanı (%d) aşıldı; "+
 				"akış beklenenden çok kayıt döndürüyor", maxPages)
 		}
 
 		// İlk istekte nextCursor GÖNDERİLMİYOR (belge kuralı).
-		if imlec != "" {
-			q.Set("nextCursor", imlec)
+		if cursor != "" {
+			q.Set("nextCursor", cursor)
 		}
 
 		u := fmt.Sprintf("%s/integration/order/sellers/%s/orders/stream?%s",
@@ -383,7 +383,7 @@ func (t *Trendyol) fetchStream(
 			return fmt.Errorf("trendyol akış: hasMore true ama nextCursor boş; " +
 				"akış ilerletilemiyor")
 		}
-		imlec = resp.NextCursor
+		cursor = resp.NextCursor
 	}
 }
 
@@ -480,7 +480,7 @@ func (t *Trendyol) merge(out map[string]*domain.Order, sellerID string, p tyPack
 	for _, l := range p.Lines {
 		line, err := domain.NewOrderLine(
 			itoa(l.ID), l.ProductName, l.Barcode, l.MerchantSKU,
-			l.Quantity, toKurus(l.Price), l.CurrencyCode, l.ProductImage)
+			l.Quantity, toMinorUnits(l.Price), l.CurrencyCode, l.ProductImage)
 		if err != nil {
 			continue
 		}
@@ -532,13 +532,13 @@ var _ application.OrderFetcher = (*Trendyol)(nil)
 
 // Trendyol iade çekme sınırları.
 const (
-	// tyClaimSayfaBoyu, sayfa başına istenen kayıt.
-	tyClaimSayfaBoyu = 200
+	// tyClaimPageSize, sayfa başına istenen kayıt.
+	tyClaimPageSize = 200
 
-	// tyClaimSayfaTavan, sonsuz döngü koruması.
-	tyClaimSayfaTavan = 500
+	// tyClaimMaxPages, sonsuz döngü koruması.
+	tyClaimMaxPages = 500
 
-	// tyClaimCevapSuresi, iade talebine cevap verilmezse Trendyol'un
+	// tyClaimResponseWindow, iade talebine cevap verilmezse Trendyol'un
 	// talebi kendiliğinden kabul ettiği süre.
 	//
 	// Belge: "48 saat boyunca aksiyon alınmayan iadeler otomatik kabul
@@ -547,12 +547,12 @@ const (
 	// Uç bu süreyi bir alan olarak VERMİYOR; talebin tarihinden
 	// hesaplanıyor. Sayacın hangi andan başladığı (talep açılışı mı,
 	// pakete ulaşma mı) belgede yazmıyor; canlı doğrulamada ölçülecek.
-	tyClaimCevapSuresi = 48 * time.Hour
+	tyClaimResponseWindow = 48 * time.Hour
 
-	// tyClaimDilimPayi, iade penceresinin iki ucundan da genişletildiği
+	// tyClaimTimezoneMargin, iade penceresinin iki ucundan da genişletildiği
 	// pay. Sorgu parametrelerinin saat dilimi belgede yazmadığı için
 	// GMT ile GMT+3 arasındaki farkı örtüyor.
-	tyClaimDilimPayi = 3 * time.Hour
+	tyClaimTimezoneMargin = 3 * time.Hour
 )
 
 // tyClaimResponse, iade çekme ucunun yanıtı. Sayfalama alanları sipariş
@@ -595,10 +595,10 @@ type tyClaimStatus struct {
 	Name string `json:"name"`
 }
 
-// durum, talebin ham statüsünü verir. Bir talepte birden çok kalem
+// status, talebin ham statüsünü verir. Bir talepte birden çok kalem
 // olabiliyor; ilk okunabilen statü alınıyor çünkü panelde satır paket
 // başına, kalem başına değil.
-func (c tyClaim) durum() string {
+func (c tyClaim) status() string {
 	for _, it := range c.Items {
 		for _, l := range it.ClaimItems {
 			if l.ClaimItemStatus.Name != "" {
@@ -609,10 +609,10 @@ func (c tyClaim) durum() string {
 	return ""
 }
 
-// cevapBekliyor, talebin hâlâ satıcının aksiyonunu bekleyip beklemediği.
+// awaitingAction, talebin hâlâ satıcının aksiyonunu bekleyip beklemediği.
 // Yalnız bekleyen talebin cevap süresi anlamlı.
-func (c tyClaim) cevapBekliyor() bool {
-	return c.durum() == tyClaimWaiting
+func (c tyClaim) awaitingAction() bool {
+	return c.status() == tyClaimWaiting
 }
 
 // Trendyol iade statüleri.
@@ -662,17 +662,17 @@ func (t *Trendyol) FetchClaims(
 	}
 
 	var out []application.PackageStatusReport
-	gelen := 0
+	received := 0
 
-	for sayfa := 0; ; sayfa++ {
-		if sayfa >= tyClaimSayfaTavan {
+	for page := 0; ; page++ {
+		if page >= tyClaimMaxPages {
 			return out, fmt.Errorf("trendyol iade: sayfa tavanı (%d) aşıldı; "+
-				"talep kalmış olabilir", tyClaimSayfaTavan)
+				"talep kalmış olabilir", tyClaimMaxPages)
 		}
 
 		q := url.Values{
-			"size": {strconv.Itoa(tyClaimSayfaBoyu)},
-			"page": {strconv.Itoa(sayfa)},
+			"size": {strconv.Itoa(tyClaimPageSize)},
+			"page": {strconv.Itoa(page)},
 		}
 		// Belge: startDate/endDate iade paketinin lastModifiedDate
 		// tarihine göre çalışıyor.
@@ -688,12 +688,12 @@ func (t *Trendyol) FetchClaims(
 		// olursa olsun aralık kapsanıyor. Fazla çekmek zararsız
 		// (ADR-0019); eksik çekmek sessiz kayıp.
 		if !w.Since.IsZero() {
-			bas := w.Since.Add(-tyClaimDilimPayi)
-			q.Set("startDate", strconv.FormatInt(toEpochMillisLocal(bas), 10))
+			start := w.Since.Add(-tyClaimTimezoneMargin)
+			q.Set("startDate", strconv.FormatInt(toEpochMillisLocal(start), 10))
 		}
 		if !w.Until.IsZero() {
-			son := w.Until.Add(tyClaimDilimPayi)
-			q.Set("endDate", strconv.FormatInt(toEpochMillisLocal(son), 10))
+			end := w.Until.Add(tyClaimTimezoneMargin)
+			q.Set("endDate", strconv.FormatInt(toEpochMillisLocal(end), 10))
 		}
 
 		u := fmt.Sprintf("%s/integration/order/sellers/%s/claims?%s",
@@ -711,32 +711,32 @@ func (t *Trendyol) FetchClaims(
 			return out, err
 		}
 
-		gelen += len(resp.Content)
+		received += len(resp.Content)
 		for _, c := range resp.Content {
 			if r, ok := t.claimReport(c); ok {
 				out = append(out, r)
 			}
 		}
 
-		if len(resp.Content) < tyClaimSayfaBoyu {
+		if len(resp.Content) < tyClaimPageSize {
 			break
 		}
 	}
 
 	// SESSİZ ALAN ADI UYUŞMAZLIĞINA KARŞI: kayıt geldi ama hiçbiri
 	// okunamadıysa yanıt şekli beklediğimizden farklı demektir.
-	if gelen > 0 && len(out) == 0 {
+	if received > 0 && len(out) == 0 {
 		return out, fmt.Errorf(
 			"trendyol iade: %d talep döndü ama hiçbiri okunamadı; "+
-				"yanıt alan adları değişmiş olabilir", gelen)
+				"yanıt alan adları değişmiş olabilir", received)
 	}
 	return out, nil
 }
 
 // claimReport, iade talebini durum bildirimine çevirir.
 func (t *Trendyol) claimReport(c tyClaim) (application.PackageStatusReport, bool) {
-	ham := c.durum()
-	hedef, ok := tyClaimStatusMap(ham)
+	raw := c.status()
+	target, ok := tyClaimStatusMap(raw)
 	if !ok {
 		return application.PackageStatusReport{}, false
 	}
@@ -747,8 +747,8 @@ func (t *Trendyol) claimReport(c tyClaim) (application.PackageStatusReport, bool
 	r := application.PackageStatusReport{
 		MarketplaceOrderNo:   c.OrderNumber,
 		MarketplacePackageID: itoa(c.OrderShipmentPackageID),
-		ChannelStatus:        ham,
-		Target:               hedef,
+		ChannelStatus:        raw,
+		Target:               target,
 		// İade talebi YENİ KAYIT DOĞURMUYOR: talep paketin kalemlerini
 		// taşımıyor ve bizde olmayan bir sipariş için kalemsiz iade satırı
 		// açmanın faydası yok.
@@ -757,8 +757,8 @@ func (t *Trendyol) claimReport(c tyClaim) (application.PackageStatusReport, bool
 
 	// Cevap süresi yalnız satıcının aksiyonunu bekleyen talepte anlamlı.
 	// Karar verilmiş talebin sayacı işlemiyor.
-	if c.cevapBekliyor() && c.ClaimDate > 0 {
-		r.ClaimDeadline = epochMillisUTC(c.ClaimDate).Add(tyClaimCevapSuresi)
+	if c.awaitingAction() && c.ClaimDate > 0 {
+		r.ClaimDeadline = epochMillisUTC(c.ClaimDate).Add(tyClaimResponseWindow)
 	}
 	return r, true
 }
@@ -767,13 +767,13 @@ var _ application.ClaimFetcher = (*Trendyol)(nil)
 
 // --- Taşıyıcı değiştirme ---
 
-// tyKargoSogumasi, aynı paket için iki değişiklik arasındaki bekleme.
+// tyCarrierCooldown, aynı paket için iki değişiklik arasındaki bekleme.
 //
 // Belge: "This operation can only be done once in 5 minutes for a
 // package." Üst üste denenirse 409 RTE003 dönüyor.
-const tyKargoSogumasi = 5 * time.Minute
+const tyCarrierCooldown = 5 * time.Minute
 
-// tyKargoFirmalari, changeCargoProvider'ın kabul ettiği kodlar.
+// tyCarriers, changeCargoProvider'ın kabul ettiği kodlar.
 //
 // NİÇİN SABİT LİSTE: Trendyol, Hepsiburada'nın aksine "bu pakete hangi
 // firmalar olur" diyen bir uç sunmuyor. Ürün tarafındaki genel arama ucu
@@ -785,7 +785,7 @@ const tyKargoSogumasi = 5 * time.Minute
 // gösteriliyor.
 //
 // Sıra kasıtlı: Trendyol Express başta, kullanıcı en çok onu arıyor.
-func tyKargoFirmalari() []application.CargoCarrier {
+func tyCarriers() []application.CargoCarrier {
 	return []application.CargoCarrier{
 		{Code: "TEXMP", Name: "Trendyol Express"},
 		{Code: "YKMP", Name: "Yurtiçi Kargo"},
@@ -809,28 +809,28 @@ func (t *Trendyol) AvailableCarriers(
 	_ context.Context, _ map[string]string,
 	_ *domain.Order, p *domain.Package,
 ) ([]application.CargoCarrier, error) {
-	mevcut := strings.TrimSpace(p.CargoCarrier())
-	out := tyKargoFirmalari()
+	current := strings.TrimSpace(p.CargoCarrier())
+	out := tyCarriers()
 	for i := range out {
-		if tyAyniFirma(out[i].Name, mevcut) {
+		if tySameCarrier(out[i].Name, current) {
 			out[i].Current = true
 		}
 	}
 	return out, nil
 }
 
-// tyAyniFirma, paketteki taşıyıcı adının listedeki firmayla aynı olup
+// tySameCarrier, paketteki taşıyıcı adının listedeki firmayla aynı olup
 // olmadığını söyler.
 //
 // Niçin tam eşleşme değil: Trendyol çekme yanıtında "Sürat Kargo
 // Marketplace", "Trendyol Express Marketplace" gibi son ekli adlar
 // döndürüyor. Tam eşleşme arayınca hiçbir firma mevcut işaretlenmiyordu.
-func tyAyniFirma(listedeki, paketteki string) bool {
-	if paketteki == "" {
+func tySameCarrier(listed, assigned string) bool {
+	if assigned == "" {
 		return false
 	}
-	l := strings.ToLower(listedeki)
-	p := strings.ToLower(paketteki)
+	l := strings.ToLower(listed)
+	p := strings.ToLower(assigned)
 	return strings.Contains(p, l) || strings.Contains(l, p)
 }
 
@@ -863,21 +863,21 @@ func (t *Trendyol) ChangeCarrier(
 		return err
 	}
 
-	if err := requestDurumlu(ctx, t.client, key(domain.Trendyol, o.SellerID()),
-		req, tyKargoCokSik); err != nil {
-		return kargoHatasi(err, "Trendyol", tyKargoSogumasi)
+	if err := requestWithStatus(ctx, t.client, key(domain.Trendyol, o.SellerID()),
+		req, tyCarrierTooSoon); err != nil {
+		return carrierChangeError(err, "Trendyol", tyCarrierCooldown)
 	}
 	return nil
 }
 
-// tyKargoCokSik, gövdedeki hata kodunun SOĞUMA SÜRESİ anlamına gelip
+// tyCarrierTooSoon, gövdedeki hata kodunun SOĞUMA SÜRESİ anlamına gelip
 // gelmediğini söyler.
 //
 // Trendyol soğuma süresini 429 ile değil, 409 + RTE003 ile bildiriyor.
 // Durum koduna bakmak yetmiyor; diğer 409'lar "bu firma kabul edilmedi"
 // demek ve kullanıcı başka firma seçmeli.
-func tyKargoCokSik(govde string) bool {
-	return strings.Contains(govde, "RTE003")
+func tyCarrierTooSoon(body string) bool {
+	return strings.Contains(body, "RTE003")
 }
 
 var _ application.CargoCarrierChanger = (*Trendyol)(nil)

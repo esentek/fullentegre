@@ -86,7 +86,7 @@ func permTestApp(role string, guard fiber.Handler) *fiber.App {
 
 // --- Testler ---
 
-func TestAuthMiddlewareJetonsuz401(t *testing.T) {
+func TestAuthMiddlewareRejectsMissingToken(t *testing.T) {
 	app := fiber.New()
 	app.Use(AuthMiddleware(&stubVerifier{}, &stubRevokeChecker{}))
 	app.Get("/test", func(c *fiber.Ctx) error { return c.SendString("ok") })
@@ -98,7 +98,7 @@ func TestAuthMiddlewareJetonsuz401(t *testing.T) {
 	}
 }
 
-func TestAuthMiddlewareIptalEdilmis401(t *testing.T) {
+func TestAuthMiddlewareRejectsRevokedToken(t *testing.T) {
 	app := fiber.New()
 	app.Use(AuthMiddleware(
 		&stubVerifier{claims: &token.Claims{
@@ -117,7 +117,7 @@ func TestAuthMiddlewareIptalEdilmis401(t *testing.T) {
 	}
 }
 
-func TestAuthMiddlewareGecerliJeton200(t *testing.T) {
+func TestAuthMiddlewareAcceptsValidToken(t *testing.T) {
 	app := fiber.New()
 	app.Use(AuthMiddleware(
 		&stubVerifier{claims: &token.Claims{
@@ -143,7 +143,7 @@ func TestAuthMiddlewareGecerliJeton200(t *testing.T) {
 	}
 }
 
-func TestRequirePermIzinsiz403(t *testing.T) {
+func TestRequirePermDeniesWithoutPermission(t *testing.T) {
 	app := fiber.New()
 	// Önce auth middleware'i simüle et: locals'a kullanıcı bilgisi koy.
 	app.Use(func(c *fiber.Ctx) error {
@@ -164,7 +164,7 @@ func TestRequirePermIzinsiz403(t *testing.T) {
 	}
 }
 
-func TestRequirePermAdminMuafiyeti200(t *testing.T) {
+func TestRequirePermAllowsAdminExemption(t *testing.T) {
 	app := fiber.New()
 	app.Use(func(c *fiber.Ctx) error {
 		c.Locals(string(ctxUserID), "admin-id")
@@ -186,7 +186,7 @@ func TestRequirePermAdminMuafiyeti200(t *testing.T) {
 
 // AuthMiddleware çalışmadıysa locals boş olur; izin kontrolü bunu 401 saymalı,
 // 403 değil — sorun yetki değil kimliğin hiç kurulmamış olması.
-func TestRequirePermKullaniciYok401(t *testing.T) {
+func TestRequirePermRejectsWhenUserMissing(t *testing.T) {
 	app := fiber.New()
 	app.Use(RequirePerm(&stubPermChecker{}, domain.PanelAdmin))
 	app.Get("/test", func(c *fiber.Ctx) error { return c.SendString("ok") })
@@ -202,10 +202,10 @@ func TestRequirePermKullaniciYok401(t *testing.T) {
 
 // İki panelden erişilen uç: kullanıcının ikinci izni varsa geçmeli.
 // /connections tam olarak bu durumda (panel.ayarlar veya panel.musteri).
-func TestRequireAnyPermIkinciIzinleGecer(t *testing.T) {
-	checker := newGrantingPermChecker(domain.PanelMusteri)
+func TestRequireAnyPermAllowsOnSecondPermission(t *testing.T) {
+	checker := newGrantingPermChecker(domain.PanelPartners)
 	app := permTestApp("kargo_hazirlama",
-		RequireAnyPerm(checker, domain.PanelAyarlar, domain.PanelMusteri))
+		RequireAnyPerm(checker, domain.PanelSettings, domain.PanelPartners))
 
 	resp, _ := app.Test(httptest.NewRequest(http.MethodGet, "/test", nil))
 	if resp.StatusCode != http.StatusOK {
@@ -218,24 +218,24 @@ func TestRequireAnyPermIkinciIzinleGecer(t *testing.T) {
 
 // İlk izin yeterliyse ikinciye hiç bakılmamalı: gereksiz veritabanı sorgusu
 // yapılmaz.
-func TestRequireAnyPermIlkIzinVarsaIkinciSorulmaz(t *testing.T) {
-	checker := newGrantingPermChecker(domain.PanelAyarlar, domain.PanelMusteri)
+func TestRequireAnyPermStopsAfterFirstGrantedPermission(t *testing.T) {
+	checker := newGrantingPermChecker(domain.PanelSettings, domain.PanelPartners)
 	app := permTestApp("yonetici",
-		RequireAnyPerm(checker, domain.PanelAyarlar, domain.PanelMusteri))
+		RequireAnyPerm(checker, domain.PanelSettings, domain.PanelPartners))
 
 	resp, _ := app.Test(httptest.NewRequest(http.MethodGet, "/test", nil))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("200 beklendi, %d aldık", resp.StatusCode)
 	}
-	if len(checker.asked) != 1 || checker.asked[0] != domain.PanelAyarlar {
+	if len(checker.asked) != 1 || checker.asked[0] != domain.PanelSettings {
 		t.Errorf("yalnız ilk izin sorulmalıydı, sorulan: %v", checker.asked)
 	}
 }
 
-func TestRequireAnyPermHicbiriYok403(t *testing.T) {
-	checker := newGrantingPermChecker(domain.PanelUrun)
+func TestRequireAnyPermDeniesWhenNoneGranted(t *testing.T) {
+	checker := newGrantingPermChecker(domain.PanelCatalog)
 	app := permTestApp("depo",
-		RequireAnyPerm(checker, domain.PanelAyarlar, domain.PanelMusteri))
+		RequireAnyPerm(checker, domain.PanelSettings, domain.PanelPartners))
 
 	resp, _ := app.Test(httptest.NewRequest(http.MethodGet, "/test", nil))
 	if resp.StatusCode != http.StatusForbidden {
@@ -245,7 +245,7 @@ func TestRequireAnyPermHicbiriYok403(t *testing.T) {
 
 // İzin listesi boş verilirse uç korumasız kalırdı; bu bir yapılandırma hatası
 // ve sessizce geçirilmemeli.
-func TestRequireAnyPermIzinListesiBos403(t *testing.T) {
+func TestRequireAnyPermDeniesWhenPermissionListEmpty(t *testing.T) {
 	checker := newGrantingPermChecker()
 	app := permTestApp("admin", RequireAnyPerm(checker))
 
@@ -260,9 +260,9 @@ func TestRequireAnyPermIzinListesiBos403(t *testing.T) {
 
 // Admin muafiyeti RequireAnyPerm üzerinden de geçerli: CheckPermission admin
 // için hiç veritabanına gitmeden nil döner (ADR-0038).
-func TestRequireAnyPermAdminMuafiyeti200(t *testing.T) {
+func TestRequireAnyPermAllowsAdminExemption(t *testing.T) {
 	app := permTestApp("admin",
-		RequireAnyPerm(&stubPermChecker{err: nil}, domain.PanelAdmin, domain.PanelAyarlar))
+		RequireAnyPerm(&stubPermChecker{err: nil}, domain.PanelAdmin, domain.PanelSettings))
 
 	resp, _ := app.Test(httptest.NewRequest(http.MethodGet, "/test", nil))
 	if resp.StatusCode != http.StatusOK {

@@ -4,15 +4,63 @@
 #ifndef THEME_H
 #define THEME_H
 
+#include <QFontDatabase>
 #include <QString>
+#include <QStringList>
+
+// Statik kitaplıktaki kaynakların başlatıcısı. Ad alanının DIŞINDA
+// olmak zorunda: bağlayıcının aradığı simge global.
+extern int qInitResources_fonts();
+
+inline void fullentegreKaynaklariAc()
+{
+    static const int acildi = qInitResources_fonts();
+    Q_UNUSED(acildi);
+}
 
 namespace Theme {
+
+// fontlariYukle, uygulamanın kendi fontunu kaydeder.
+//
+// FONT UYGULAMAYLA GELİYOR, sistemden beklenmiyor: Nunito Windows'ta
+// kurulu değil ve kurulu sayılsaydı makineden makineye değişen bir
+// ekran çıkardı. Üç ağırlık yeterli: normal, yarı kalın, kalın.
+//
+// Qt kaynaklarından okunuyor, yani çalıştırılabilir dosyanın içinden;
+// yanında taşınan bir klasör yok, eksik kalamıyor.
+inline void fontlariYukle()
+{
+    // STATİK KİTAPLIKTAKİ KAYNAK ELLE AÇILIYOR.
+    //
+    // qrc dosyası STATİK bir kitaplığın içinde derleniyor ve
+    // bağlayıcı, hiçbir yerden çağrılmayan kaynak başlatıcısını
+    // ikiliye koymuyor. Sonuç sessiz: ":/fonts/..." ve
+    // ":/pazaryeri/..." yolları çalışma anında YOK gibi davranıyor,
+    // hata verilmiyor, ekran yedek yazı tipine ve harf yer
+    // tutucusuna düşüyor. Amblemlerin görünmemesinin sebebi buydu.
+    //
+    // Q_INIT_RESOURCE makrosu burada KULLANILAMIYOR: çağrıyı
+    // bulunduğu ad alanında üretiyor ve Theme:: içinde aranan
+    // simge bulunamıyor. Bildirim ad alanının dışında duruyor.
+    fullentegreKaynaklariAc();
+
+    const QStringList dosyalar = {
+        QStringLiteral(":/fonts/Nunito-Regular.ttf"),
+        QStringLiteral(":/fonts/Nunito-SemiBold.ttf"),
+        QStringLiteral(":/fonts/Nunito-Bold.ttf"),
+    };
+    for (const QString &d : dosyalar) {
+        QFontDatabase::addApplicationFont(d);
+    }
+}
 
 inline QString globalStyle()
 {
     return QStringLiteral(R"(
         * {
-            font-family: "Segoe UI", "Inter", sans-serif;
+            /* NUNITO ÖNCE: uygulamayla birlikte geliyor. Segoe UI
+               yedek, çünkü font yüklenemezse ekran yazısız kalmamalı. */
+            font-family: "Nunito", "Segoe UI", sans-serif;
         }
         QMainWindow {
             background: #F5F7FA;
@@ -71,6 +119,24 @@ inline QString headerStyle()
             background: #F0FAFB;
             color: #00BCD4;
         }
+        /* Geri düğmesi YAZILI, bu yüzden headerBtn'in kare ölçüsünü
+           kullanamıyor: o kutu 40 piksel genişliğinde ve ikon için
+           yapılmış, yazıyı kırpıyordu. */
+        #geriBtn {
+            background: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 9px;
+            padding: 7px 16px 7px 12px;
+            font-size: 13px;
+            font-weight: 700;
+            color: #334155;
+        }
+        #geriBtn:hover {
+            background: #F1F5F9;
+            border: 1px solid #CBD5E1;
+            color: #0F172A;
+        }
+        #geriBtn:pressed { background: #E2E8F0; }
         #userLabel {
             color: #1A2332;
             font-size: 13px;
@@ -294,6 +360,126 @@ inline QString contentStyle()
         QPushButton#dangerBtn:hover {
             background: rgba(239,83,80,0.2);
         }
+        /* ─── Kategori tablosu (ADR-0046 ekranı) ───────────────────────
+
+           SATIR İÇİ DÜĞMELER OKUNUR OLMAK ZORUNDA. Önceki hâlde pasif
+           düğmenin yazısı zeminle aynı tonda kalıyordu ve kullanıcı
+           düğmenin ne yazdığını göremiyordu; pasif olması okunmaz olması
+           demek değil. */
+        QPushButton#tabloIslemBtn {
+            background: #FFFFFF;
+            color: #35506B;
+            border: 1px solid #DCE3EB;
+            border-radius: 7px;
+            padding: 5px 14px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        QPushButton#tabloIslemBtn:hover {
+            background: #EEF6F8;
+            border-color: #00BCD4;
+            color: #00838F;
+        }
+        QPushButton#tabloIslemBtn:disabled {
+            background: #F7F9FB;
+            color: #9AA8B8;
+            border-color: #E6EBF1;
+        }
+        QPushButton#tabloSilBtn {
+            background: #FFFFFF;
+            color: #D1495B;
+            border: 1px solid #F3D5D9;
+            border-radius: 7px;
+            padding: 5px 14px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        QPushButton#tabloSilBtn:hover {
+            background: #FDEEF0;
+            border-color: #EF5350;
+        }
+        QPushButton#tabloSilBtn:disabled {
+            background: #F7F9FB;
+            color: #9AA8B8;
+            border-color: #E6EBF1;
+        }
+
+        /* ALT KATEGORİ DÜĞMESİ, satırın asıl eylemi: kullanıcı buraya
+           basıp bir seviye aşağı iniyor. Sayı düğmenin İÇİNDE, ayrı bir
+           kolonda değil — "15" ile "alt kategoriler" iki ayrı hücrede
+           durunca göz ikisini birleştirmek zorunda kalıyordu. */
+        QPushButton#altKategoriBtn {
+            background: #E8F7FA;
+            color: #00838F;
+            border: 1px solid #B6E7EF;
+            border-radius: 14px;
+            padding: 5px 16px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        QPushButton#altKategoriBtn:hover {
+            background: #00BCD4;
+            color: #FFFFFF;
+            border-color: #00BCD4;
+        }
+
+        /* PAZARYERİ ÇİPİ. Eşleşeni olan pazaryeri YANIYOR, olmayan sönük
+           duruyor; ikisi de listede kalıyor ki kullanıcı hangi
+           pazaryerinde karşılık olmadığını görebilsin. */
+        QLabel#eslesmeCipi {
+            background: #F2F4F7;
+            color: #97A3B2;
+            border: 1px solid #E4E8ED;
+            border-radius: 11px;
+            padding: 3px 11px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QLabel#eslesmeCipi[durum="resolved"] {
+            background: #E6F7EE;
+            color: #1B7F4F;
+            border-color: #B6E6CC;
+        }
+        QLabel#eslesmeCipi[durum="default"] {
+            background: #FFF5E5;
+            color: #A8651B;
+            border-color: #F6DDB4;
+        }
+        QLabel#eslesmeCipi[durum="unavailable"] {
+            background: #FDEEF0;
+            color: #B23A4B;
+            border-color: #F3D0D6;
+        }
+        QLabel#eslesmeCipi[durum="manual"] {
+            background: #FDEEF0;
+            color: #B23A4B;
+            border-color: #F3D0D6;
+        }
+
+        /* DURUM ROZETİ: "üst kategori" ile "uç kategori" arasındaki fark
+           satırda ne yapılabileceğini belirliyor, o yüzden düz yazı değil
+           rozet. */
+        QLabel#durumRozeti {
+            background: #F2F4F7;
+            color: #5A6B7D;
+            border-radius: 11px;
+            padding: 3px 12px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QLabel#durumRozeti[uc="true"] {
+            background: #E8F7FA;
+            color: #00838F;
+        }
+
+        /* AYAR SİMGESİ: kare kutu, yanındaki düğmeyle aynı yükseklikte. */
+        /* Başlık satırındaki sayaç. */
+        QLabel#basliksayac {
+            color: #6B7B8D;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
         QLineEdit#formInput {
             background: #F5F7FA;
             border: 1px solid #E0E6ED;
@@ -301,6 +487,18 @@ inline QString contentStyle()
             padding: 12px 16px;
             font-size: 15px;
             color: #1A2332;
+        }
+        /* Salt okunur kutu: PASİF DE DEĞİL, SOLUK DA DEĞİL.
+
+           Buradaki sayı kullanıcının okumak istediği asıl bilgi — eldeki
+           miktar. Griye boyamak onu "bozuk alan" gibi gösteriyordu. Yazı
+           tam okunur, hatta kalın; yalnız içine yazılamıyor, çünkü o sayı
+           hareketlerin toplamı ve elle değiştirilen bir şey değil. */
+        QLineEdit#formInput[saltOkunur="true"] {
+            background: #FFFFFF;
+            color: #1A2332;
+            border: 1px solid #E2E8F0;
+            font-weight: 700;
         }
         QLineEdit#formInput:focus {
             border: 1px solid #00BCD4;
@@ -329,12 +527,24 @@ inline QString contentStyle()
         QCheckBox::indicator {
             width: 18px;
             height: 18px;
-            border-radius: 4px;
-            border: 2px solid #B0BEC5;
+            border-radius: 5px;
+            border: 2px solid #CBD5E1;
+            background: #FFFFFF;
         }
+        QCheckBox::indicator:hover {
+            border: 2px solid #94A3B8;
+        }
+        /* SEÇİLİ KUTUDA TİK VAR.
+           Önce yalnız içi dolu bir kareydi: seçili mi değil mi ancak
+           rengi hatırlayan anlıyordu. Tik evrensel işaret. */
         QCheckBox::indicator:checked {
-            background: #00BCD4;
-            border: 2px solid #00BCD4;
+            background: #2563EB;
+            border: 2px solid #2563EB;
+            image: url(:/simgeler/tik.svg);
+        }
+        QCheckBox::indicator:disabled {
+            border: 2px solid #E2E8F0;
+            background: #F1F5F9;
         }
         QGroupBox {
             font-weight: 600;

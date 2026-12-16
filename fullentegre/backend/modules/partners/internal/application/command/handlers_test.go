@@ -231,7 +231,7 @@ func TestCreateChannelSellerName(t *testing.T) {
 }
 
 // Senaryo: kanalda mağazası olmayan müşteri. İki kayıt da adı boş bırakabiliyor.
-func TestCreateChannelSellerNameBosBirakilabilir(t *testing.T) {
+func TestCreateChannelSellerNameCanBeEmpty(t *testing.T) {
 	h := NewCreateBusinessPartnerHandler(newMockRepo())
 	ctx := context.Background()
 
@@ -295,7 +295,7 @@ func TestUpdateChannelSellerName(t *testing.T) {
 
 // Senaryo: kullanıcı adresi düzeltiyor, adı aynı bırakıyor. Kaydın kendi adı
 // çakışma sayılmamalı — yoksa adres bile değiştirilemez.
-func TestUpdateKendiAdiCakismaSayilmiyor(t *testing.T) {
+func TestUpdateOwnChannelSellerNameIsNotConflict(t *testing.T) {
 	repo := newMockRepo()
 	create := NewCreateBusinessPartnerHandler(repo)
 	update := NewUpdateBusinessPartnerHandler(repo)
@@ -316,7 +316,7 @@ func TestUpdateKendiAdiCakismaSayilmiyor(t *testing.T) {
 	}
 }
 
-func TestUpdateBaskasininAdiReddediliyor(t *testing.T) {
+func TestUpdateRejectsChannelSellerNameTakenByAnother(t *testing.T) {
 	repo := newMockRepo()
 	create := NewCreateBusinessPartnerHandler(repo)
 	update := NewUpdateBusinessPartnerHandler(repo)

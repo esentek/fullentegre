@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-// bosPort, kullanılmayan bir TCP portu bulur. Testin HTTP sunucusunun
+// freePort, kullanılmayan bir TCP portu bulur. Testin HTTP sunucusunun
 // açılmadığını doğrulayabilmesi için gerçek bir port numarası gerekiyor.
-func bosPort(t *testing.T) int {
+func freePort(t *testing.T) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -30,13 +30,13 @@ func bosPort(t *testing.T) int {
 	return port
 }
 
-// ulasilamazVeritabaniIleKur, run()'ı ulaşılamayan bir veritabanına
+// setupUnreachableDatabase, run()'ı ulaşılamayan bir veritabanına
 // yönlendirir ve HTTP için verilen portu döndürür.
-func ulasilamazVeritabaniIleKur(t *testing.T) int {
+func setupUnreachableDatabase(t *testing.T) int {
 	t.Helper()
 
 	dir := t.TempDir()
-	port := bosPort(t)
+	port := freePort(t)
 
 	// Port 1'de hiçbir şey dinlemiyor; bağlantı anında reddedilir.
 	cfg := `
@@ -68,8 +68,8 @@ log:
 //
 // Burada veritabanına hiç ulaşılamıyor; açılış şema adımından önce, havuz
 // açılırken başarısız oluyor. Sonuç aynı: HTTP sunucusu hiç başlamıyor.
-func TestRunVeritabaniUlasilamazsaHTTPBaslamiyor(t *testing.T) {
-	port := ulasilamazVeritabaniIleKur(t)
+func TestRunDoesNotStartHTTPWhenDatabaseUnreachable(t *testing.T) {
+	port := setupUnreachableDatabase(t)
 
 	err := run()
 	if err == nil {
@@ -77,15 +77,15 @@ func TestRunVeritabaniUlasilamazsaHTTPBaslamiyor(t *testing.T) {
 	}
 
 	// HTTP sunucusu hiç başlamamış olmalı: port boş kalmalı.
-	l, dinleHatasi := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-	if dinleHatasi != nil {
+	l, listenErr := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if listenErr != nil {
 		t.Fatalf("port %d dolu; HTTP sunucusu başlamış olmamalıydı", port)
 	}
 	_ = l.Close()
 }
 
 // Zorunlu bir ayar eksikse uygulama açılmaz.
-func TestRunZorunluSirEksikseAcilmiyor(t *testing.T) {
+func TestRunFailsWhenRequiredSecretMissing(t *testing.T) {
 	dir := t.TempDir()
 	cfg := `
 database:
@@ -101,15 +101,15 @@ database:
 	t.Setenv("CONFIG_DIR", dir)
 	t.Setenv("DB_PASSWORD", "")
 
-	basla := time.Now()
+	start := time.Now()
 	if err := run(); err == nil {
 		t.Fatal("DB_PASSWORD boşken run() hata döndürmeliydi")
 	}
 
 	// Yapılandırma hatası veritabanına hiç gitmeden dönmeli; bağlantı
 	// denemesi yapılmadığı için hızlı olmalı.
-	if gecen := time.Since(basla); gecen > 2*time.Second {
-		t.Errorf("yapılandırma hatası %v sürdü; bağlantı denemesi yapılmış olabilir", gecen)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("yapılandırma hatası %v sürdü; bağlantı denemesi yapılmış olabilir", elapsed)
 	}
 }
 
@@ -130,12 +130,16 @@ func TestConfigDir(t *testing.T) {
 func TestModuleMigrations(t *testing.T) {
 	got := moduleMigrations()
 
-	bekleniyor := []string{"identity", "partners", "account", "order"}
-	if len(got) != len(bekleniyor) {
-		t.Fatalf("%d modül döndü, %d bekleniyordu", len(got), len(bekleniyor))
+	// Pazaryeri kategori ağacı Katalog'un şemasında: ayrı bir modül
+	// değil (ADR-0045). İlan ise AYRI MODÜL (ADR-0055): kanal kurulumu,
+	// gönderim kuyruğu ve ilan durumu `listing` şemasında.
+	want := []string{"identity", "partners", "account", "order",
+		"catalog", "listing"}
+	if len(got) != len(want) {
+		t.Fatalf("%d modül döndü, %d bekleniyordu", len(got), len(want))
 	}
 
-	adlar := make(map[string]bool, len(got))
+	names := make(map[string]bool, len(got))
 	for _, m := range got {
 		if m.Module == "" {
 			t.Error("modül adı boş olamaz")
@@ -143,15 +147,33 @@ func TestModuleMigrations(t *testing.T) {
 		if m.Files == nil {
 			t.Errorf("%s modülünün migration dosyaları boş", m.Module)
 		}
-		if adlar[m.Module] {
+		if names[m.Module] {
 			t.Errorf("%s modülü listede iki kez var", m.Module)
 		}
-		adlar[m.Module] = true
+		names[m.Module] = true
 	}
 
-	for _, ad := range bekleniyor {
-		if !adlar[ad] {
-			t.Errorf("%s modülü şema adımı listesinde yok", ad)
+	for _, name := range want {
+		if !names[name] {
+			t.Errorf("%s modülü şema adımı listesinde yok", name)
 		}
+	}
+
+	// SIRA ÖNEMLİ: Listeleme'nin ilk adımı tabloları `catalog`
+	// şemasından `listing` şemasına TAŞIYOR; taşınacak tabloların önce
+	// var olması gerekiyor (ADR-0055 §4). Sıra bozulursa taşıma sessizce
+	// hiçbir şey yapmaz ve tablolar Katalog'da kalır.
+	katalog, ilan := -1, -1
+	for i, m := range got {
+		switch m.Module {
+		case "catalog":
+			katalog = i
+		case "listing":
+			ilan = i
+		}
+	}
+	if katalog < 0 || ilan < 0 || ilan < katalog {
+		t.Errorf("listing adımları catalog'dan önce koşuyor: "+
+			"catalog=%d listing=%d", katalog, ilan)
 	}
 }

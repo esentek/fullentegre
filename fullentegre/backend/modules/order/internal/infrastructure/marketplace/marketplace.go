@@ -156,9 +156,9 @@ func isoWithZone(s string) (time.Time, error) {
 
 // --- Para ---
 
-// toKurus, ondalık tutarı kuruşa çevirir. Para kayan sayıyla taşınmıyor;
+// toMinorUnits, ondalık tutarı kuruşa çevirir. Para kayan sayıyla taşınmıyor;
 // yuvarlama hatası birikiyor.
-func toKurus(v float64) int64 {
+func toMinorUnits(v float64) int64 {
 	return int64(v*100 + 0.5)
 }
 
@@ -196,37 +196,37 @@ func request(ctx context.Context, c doer, key httpclient.Key, req *http.Request,
 	// ŞEKLİNİ söyleyebilmek için. "cannot unmarshal object into []X"
 	// hatası tek başına hangi alan adının beklendiğini söylemiyor ve
 	// pazaryeri belgesi her ucun alan listesini vermiyor.
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxYanitBoyu))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
 		return fmt.Errorf("pazaryeri yanıtı okunamadı: %w", err)
 	}
 	if err := json.Unmarshal(body, dest); err != nil {
-		return fmt.Errorf("pazaryeri yanıtı çözümlenemedi: %w%s", err, yanitSekli(body))
+		return fmt.Errorf("pazaryeri yanıtı çözümlenemedi: %w%s", err, responseShape(body))
 	}
 	return nil
 }
 
-// maxYanitBoyu, okunacak en büyük yanıt. Sayfa başına en çok 200 kayıt
+// maxResponseSize, okunacak en büyük yanıt. Sayfa başına en çok 200 kayıt
 // geliyor; 32 MB bunun fazlasıyla üstünde ve kötü niyetli bir yanıtın
 // belleği doldurmasını engelliyor.
-const maxYanitBoyu = 32 << 20
+const maxResponseSize = 32 << 20
 
-// yanitSekli, çözümlenemeyen yanıtın ÜST DÜZEY ALAN ADLARINI verir.
+// responseShape, çözümlenemeyen yanıtın ÜST DÜZEY ALAN ADLARINI verir.
 //
 // Niçin yalnız adlar: değerler müşteri adı, adres, telefon taşıyor; log'a
 // yazılmaz. Alan adları ise tam olarak eksik olan bilgi — hangi anahtarın
 // altına sarıldığını söylüyor ve tahmin etmeye gerek bırakmıyor.
-func yanitSekli(body []byte) string {
-	var nesne map[string]json.RawMessage
-	if err := json.Unmarshal(body, &nesne); err != nil || len(nesne) == 0 {
+func responseShape(body []byte) string {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil || len(obj) == 0 {
 		return ""
 	}
-	adlar := make([]string, 0, len(nesne))
-	for k := range nesne {
-		adlar = append(adlar, k)
+	names := make([]string, 0, len(obj))
+	for k := range obj {
+		names = append(names, k)
 	}
-	sort.Strings(adlar)
-	return " (yanıttaki alanlar: " + strings.Join(adlar, ", ") + ")"
+	sort.Strings(names)
+	return " (yanıttaki alanlar: " + strings.Join(names, ", ") + ")"
 }
 
 // key, hız sınırı ve devre kesicinin anahtarı: pazaryeri × satıcı.
@@ -276,7 +276,7 @@ var _ = application.Capabilities{} // port'a bağlılık burada görünsün
 
 // --- Pencere dilimleme (ADR-0023 kural 6) ---
 
-// dilimle, pencereyi en çok boy uzunluğunda parçalara böler.
+// splitWindow, pencereyi en çok boy uzunluğunda parçalara böler.
 //
 // Niçin ortak: dilimleme ARİTMETİK, pazaryeri kuralı değil. Dilim BOYU
 // pazaryerine ait ve her adapter kendi sabitini veriyor; bölme işleminin
@@ -289,55 +289,55 @@ var _ = application.Capabilities{} // port'a bağlılık burada görünsün
 // Pencere sağlam değilse (sıfır değer ya da ters sıra) tek parça olarak
 // olduğu gibi dönüyor: adapter yine bir istek atıyor, sessizce hiçbir şey
 // yapmadan dönmüyor.
-func dilimle(w application.SyncWindow, boy time.Duration) []application.SyncWindow {
-	if boy <= 0 || w.Span() == 0 || w.Span() <= boy {
+func splitWindow(w application.SyncWindow, size time.Duration) []application.SyncWindow {
+	if size <= 0 || w.Span() == 0 || w.Span() <= size {
 		return []application.SyncWindow{w}
 	}
 
-	parcalar := make([]application.SyncWindow, 0, int(w.Span()/boy)+1)
-	for bas := w.Since; bas.Before(w.Until); bas = bas.Add(boy) {
-		son := bas.Add(boy)
-		if son.After(w.Until) {
-			son = w.Until
+	parts := make([]application.SyncWindow, 0, int(w.Span()/size)+1)
+	for start := w.Since; start.Before(w.Until); start = start.Add(size) {
+		end := start.Add(size)
+		if end.After(w.Until) {
+			end = w.Until
 		}
-		parcalar = append(parcalar, application.SyncWindow{
-			Since: bas, Until: son, State: w.State,
+		parts = append(parts, application.SyncWindow{
+			Since: start, Until: end, State: w.State,
 		})
 	}
-	return parcalar
+	return parts
 }
 
-// tekSiparis, sipariş numarasına göre tekilleştirme defteri.
+// uniqueOrders, sipariş numarasına göre tekilleştirme defteri.
 //
 // Dilim sınırları çakışma paylı olduğu için aynı sipariş iki dilimden
 // dönebiliyor. Depo bunu zaten çoğaltmıyor ama aynı turda iki kez yazmanın
 // da faydası yok.
-type tekSiparis struct {
-	sira []*domain.Order
-	gor  map[string]int
+type uniqueOrders struct {
+	list  []*domain.Order
+	index map[string]int
 }
 
-func yeniTekSiparis() *tekSiparis {
-	return &tekSiparis{gor: map[string]int{}}
+func newUniqueOrders() *uniqueOrders {
+	return &uniqueOrders{index: map[string]int{}}
 }
 
-// ekle, siparişi deftere koyar. Aynı numara ikinci kez gelirse SONRAKİ
+// add, siparişi deftere koyar. Aynı numara ikinci kez gelirse SONRAKİ
 // kazanıyor: dilimler erkenden geçe gidiyor, yani sonraki her zaman daha
 // güncel durumu taşıyor.
-func (t *tekSiparis) ekle(o *domain.Order) {
+func (t *uniqueOrders) add(o *domain.Order) {
 	if o == nil {
 		return
 	}
-	no := o.MarketplaceOrderNo()
-	if i, ok := t.gor[no]; ok {
-		t.sira[i] = o
+	orderNo := o.MarketplaceOrderNo()
+	if i, ok := t.index[orderNo]; ok {
+		t.list[i] = o
 		return
 	}
-	t.gor[no] = len(t.sira)
-	t.sira = append(t.sira, o)
+	t.index[orderNo] = len(t.list)
+	t.list = append(t.list, o)
 }
 
-func (t *tekSiparis) tumu() []*domain.Order { return t.sira }
+func (t *uniqueOrders) all() []*domain.Order { return t.list }
 
 // jsonRequest, JSON gövdeli istek kurar.
 func jsonRequest(ctx context.Context, method, u string, body any) (*http.Request, error) {

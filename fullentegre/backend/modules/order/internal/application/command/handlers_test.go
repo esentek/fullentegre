@@ -130,10 +130,10 @@ type mockFetcher struct {
 	// err alanından farklı — o, sonucu da boşaltıyor.
 	partialErr error
 
-	// kapsananBildirmiyor, adapter'ın CoveredSince DÖNDÜRMEDİĞİ hâli.
+	// noCoveredSince, adapter'ın CoveredSince DÖNDÜRMEDİĞİ hâli.
 	// Öntanımlı davranış bildirmek; bildirmemek ayrıca seçiliyor çünkü
 	// gerçek adapter'ların yapması gereken şey bildirmek.
-	kapsananBildirmiyor bool
+	noCoveredSince bool
 }
 
 func (f *mockFetcher) Capabilities() application.Capabilities { return f.caps }
@@ -146,7 +146,7 @@ func (f *mockFetcher) Fetch(_ context.Context, _ string, _ map[string]string, w 
 	out := application.FetchResult{
 		Orders: f.orders, Reports: f.reports, HasMore: f.more, Cursor: f.cursor,
 	}
-	if !f.kapsananBildirmiyor {
+	if !f.noCoveredSince {
 		// Gerçek adapter'ın yaptığı: sorduğu en eski tarihi bildirmek.
 		out.CoveredSince = time.Now().UTC().Add(-180 * 24 * time.Hour)
 	}
@@ -187,17 +187,17 @@ func (m mockSellers) Credentials(context.Context, string, domain.Marketplace) (m
 
 // --- Yardımcılar ---
 
-const satici = "satici-1"
+const seller = "satici-1"
 
-func siparis(t *testing.T, mp domain.Marketplace, durum domain.LocalStatus) *domain.Order {
+func newOrder(t *testing.T, mp domain.Marketplace, status domain.LocalStatus) *domain.Order {
 	t.Helper()
-	o, err := domain.NewOrder("o1", satici, domain.ChannelMarketplace, mp, "SIP-1",
+	o, err := domain.NewOrder("o1", seller, domain.ChannelMarketplace, mp, "SIP-1",
 		domain.Customer{FullName: "Ali"}, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("sipariş kurulamadı: %v", err)
 	}
 	l, _ := domain.NewOrderLine("l1", "Ürün", "B1", "S1", 1, 10000, "TRY", "")
-	p, err := domain.NewPackage("p1", o.ID(), durum, []domain.OrderLine{l})
+	p, err := domain.NewPackage("p1", o.ID(), status, []domain.OrderLine{l})
 	if err != nil {
 		t.Fatalf("paket kurulamadı: %v", err)
 	}
@@ -209,9 +209,9 @@ func siparis(t *testing.T, mp domain.Marketplace, durum domain.LocalStatus) *dom
 
 // Bildirim gerektirmeyen pazaryerinde (Trendyol) pazaryerine HİÇBİR ŞEY
 // gönderilmiyor; yalnız bizim kaydımız değişiyor.
-func TestHazirlamaBildirimsizPazaryeri(t *testing.T) {
+func TestPreparesWithoutNotifyingMarketplace(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Trendyol, domain.StatusNew)
+	o := newOrder(t, domain.Trendyol, domain.StatusNew)
 	repo.add(o)
 
 	fetcher := &mockFetcher{caps: application.Capabilities{
@@ -225,7 +225,7 @@ func TestHazirlamaBildirimsizPazaryeri(t *testing.T) {
 		mockSellers{})
 
 	resp, err := h.Handle(context.Background(), &PreparePackageRequest{
-		PackageID: "p1", SellerID: satici,
+		PackageID: "p1", SellerID: seller,
 	})
 	if err != nil {
 		t.Fatalf("hazırlanamadı: %v", err)
@@ -240,9 +240,9 @@ func TestHazirlamaBildirimsizPazaryeri(t *testing.T) {
 
 // Bildirim gerektiren pazaryerinde (Hepsiburada) istek atılıyor ve dönen
 // kargo kodu pakete işleniyor.
-func TestHazirlamaBildirimliPazaryeri(t *testing.T) {
+func TestPreparePushesAndStoresCargoCode(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Hepsiburada, domain.StatusNew)
+	o := newOrder(t, domain.Hepsiburada, domain.StatusNew)
 	repo.add(o)
 
 	fetcher := &mockFetcher{caps: application.Capabilities{
@@ -259,7 +259,7 @@ func TestHazirlamaBildirimliPazaryeri(t *testing.T) {
 		mockSellers{})
 
 	resp, err := h.Handle(context.Background(), &PreparePackageRequest{
-		PackageID: "p1", SellerID: satici,
+		PackageID: "p1", SellerID: seller,
 	})
 	if err != nil {
 		t.Fatalf("hazırlanamadı: %v", err)
@@ -274,9 +274,9 @@ func TestHazirlamaBildirimliPazaryeri(t *testing.T) {
 
 // Bildirim başarısız olursa DURUM DEĞİŞMEMELİ: kullanıcıya yalan
 // söylenmiyor, paket Yeni kalıyor.
-func TestBildirimHatasindaDurumDegismiyor(t *testing.T) {
+func TestKeepsStatusWhenPushFails(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Hepsiburada, domain.StatusNew)
+	o := newOrder(t, domain.Hepsiburada, domain.StatusNew)
 	repo.add(o)
 
 	fetcher := &mockFetcher{caps: application.Capabilities{
@@ -290,7 +290,7 @@ func TestBildirimHatasindaDurumDegismiyor(t *testing.T) {
 		mockSellers{})
 
 	if _, err := h.Handle(context.Background(), &PreparePackageRequest{
-		PackageID: "p1", SellerID: satici,
+		PackageID: "p1", SellerID: seller,
 	}); err == nil {
 		t.Fatal("bildirim hatası yukarı taşınmalı")
 	}
@@ -299,9 +299,9 @@ func TestBildirimHatasindaDurumDegismiyor(t *testing.T) {
 	}
 }
 
-func TestHazirPaketTekrarHazirlanmiyor(t *testing.T) {
+func TestRejectsPreparingAlreadyReadyPackage(t *testing.T) {
 	repo := newMockRepo()
-	repo.add(siparis(t, domain.Trendyol, domain.StatusReadyToShip))
+	repo.add(newOrder(t, domain.Trendyol, domain.StatusReadyToShip))
 
 	h := NewPreparePackageHandler(repo,
 		map[domain.Marketplace]application.CapabilityRegistry{
@@ -309,13 +309,13 @@ func TestHazirPaketTekrarHazirlanmiyor(t *testing.T) {
 		}, nil, mockSellers{})
 
 	if _, err := h.Handle(context.Background(), &PreparePackageRequest{
-		PackageID: "p1", SellerID: satici,
+		PackageID: "p1", SellerID: seller,
 	}); !apperr.IsInvalid(err) {
 		t.Errorf("zaten hazır paket reddedilmeli: %v", err)
 	}
 }
 
-func TestHazirlamaSaticisizReddediliyor(t *testing.T) {
+func TestRejectsPrepareWithoutSeller(t *testing.T) {
 	h := NewPreparePackageHandler(newMockRepo(), nil, nil, mockSellers{})
 	if _, err := h.Handle(context.Background(), &PreparePackageRequest{
 		PackageID: "p1",
@@ -326,9 +326,9 @@ func TestHazirlamaSaticisizReddediliyor(t *testing.T) {
 
 // --- Bozma ---
 
-func TestBozmaDesteklenmeyenPazaryeri(t *testing.T) {
+func TestRejectsUnpackOnUnsupportedMarketplace(t *testing.T) {
 	repo := newMockRepo()
-	repo.add(siparis(t, domain.N11, domain.StatusReadyToShip))
+	repo.add(newOrder(t, domain.N11, domain.StatusReadyToShip))
 
 	h := NewUnpackPackageHandler(repo,
 		map[domain.Marketplace]application.CapabilityRegistry{
@@ -338,7 +338,7 @@ func TestBozmaDesteklenmeyenPazaryeri(t *testing.T) {
 		}, nil, mockSellers{})
 
 	if _, err := h.Handle(context.Background(), &UnpackPackageRequest{
-		PackageID: "p1", SellerID: satici,
+		PackageID: "p1", SellerID: seller,
 	}); err == nil {
 		t.Error("N11'de bozma reddedilmeli; arayüz düğmeyi göstermese bile " +
 			"API'ye doğrudan gelen istek korunmalı")
@@ -346,9 +346,9 @@ func TestBozmaDesteklenmeyenPazaryeri(t *testing.T) {
 }
 
 // Bozma kargo kodunu geçersizleştiriyorsa kod siliniyor.
-func TestBozmaKargoKodunuSiliyor(t *testing.T) {
+func TestUnpackClearsCargoCode(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Hepsiburada, domain.StatusReadyToShip)
+	o := newOrder(t, domain.Hepsiburada, domain.StatusReadyToShip)
 	o.Packages()[0].AssignCargo("PKT-1", "KRG-1", "Sürat", "TRK-1")
 	repo.add(o)
 
@@ -364,7 +364,7 @@ func TestBozmaKargoKodunuSiliyor(t *testing.T) {
 		mockSellers{})
 
 	resp, err := h.Handle(context.Background(), &UnpackPackageRequest{
-		PackageID: "p1", SellerID: satici,
+		PackageID: "p1", SellerID: seller,
 	})
 	if err != nil {
 		t.Fatalf("bozulamadı: %v", err)
@@ -381,9 +381,9 @@ func TestBozmaKargoKodunuSiliyor(t *testing.T) {
 }
 
 // Trendyol'da bozma pazaryerine bildirilmiyor; yalnız bizim kaydımız dönüyor.
-func TestBozmaBildirimsizPazaryeri(t *testing.T) {
+func TestUnpacksWithoutNotifyingMarketplace(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Trendyol, domain.StatusReadyToShip)
+	o := newOrder(t, domain.Trendyol, domain.StatusReadyToShip)
 	o.Packages()[0].AssignCargo("PKT-1", "KRG-1", "", "")
 	repo.add(o)
 
@@ -399,7 +399,7 @@ func TestBozmaBildirimsizPazaryeri(t *testing.T) {
 		mockSellers{})
 
 	resp, err := h.Handle(context.Background(), &UnpackPackageRequest{
-		PackageID: "p1", SellerID: satici,
+		PackageID: "p1", SellerID: seller,
 	})
 	if err != nil {
 		t.Fatalf("bozulamadı: %v", err)
@@ -416,14 +416,14 @@ func TestBozmaBildirimsizPazaryeri(t *testing.T) {
 
 // Biri başarısız olunca diğerleri devam etmeli ve kullanıcı hangilerinin
 // olmadığını görmeli.
-func TestTopluHazirlamaKismiBasari(t *testing.T) {
+func TestBulkPrepareReportsPartialFailure(t *testing.T) {
 	repo := newMockRepo()
 
-	o1 := siparis(t, domain.Trendyol, domain.StatusNew)
+	o1 := newOrder(t, domain.Trendyol, domain.StatusNew)
 	repo.add(o1)
 
 	// İkinci paket zaten hazır: hazırlanamaz.
-	o2, _ := domain.NewOrder("o2", satici, domain.ChannelMarketplace,
+	o2, _ := domain.NewOrder("o2", seller, domain.ChannelMarketplace,
 		domain.Trendyol, "SIP-2", domain.Customer{}, time.Now())
 	l, _ := domain.NewOrderLine("l", "Ü", "", "", 1, 100, "TRY", "")
 	p2, _ := domain.NewPackage("p2", o2.ID(), domain.StatusReadyToShip, []domain.OrderLine{l})
@@ -437,7 +437,7 @@ func TestTopluHazirlamaKismiBasari(t *testing.T) {
 
 	h := NewPreparePackagesHandler(single)
 	res, err := h.Handle(context.Background(), &PreparePackagesRequest{
-		SellerID: satici, PackageIDs: []string{"p1", "p2"},
+		SellerID: seller, PackageIDs: []string{"p1", "p2"},
 	})
 	if err != nil {
 		t.Fatalf("toplu işlem hata döndürmemeli: %v", err)
@@ -456,10 +456,10 @@ func TestTopluHazirlamaKismiBasari(t *testing.T) {
 	}
 }
 
-func TestTopluHazirlamaBosSecim(t *testing.T) {
+func TestRejectsBulkPrepareWithEmptySelection(t *testing.T) {
 	h := NewPreparePackagesHandler(nil)
 	if _, err := h.Handle(context.Background(), &PreparePackagesRequest{
-		SellerID: satici,
+		SellerID: seller,
 	}); !apperr.IsInvalid(err) {
 		t.Errorf("boş seçim reddedilmeli: %v", err)
 	}
@@ -467,9 +467,9 @@ func TestTopluHazirlamaBosSecim(t *testing.T) {
 
 // --- Senkron ---
 
-func TestSenkronImlecIlerliyor(t *testing.T) {
+func TestSyncAdvancesCursor(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Trendyol, domain.StatusNew)
+	o := newOrder(t, domain.Trendyol, domain.StatusNew)
 
 	fetcher := &mockFetcher{
 		caps:   application.Capabilities{Marketplace: domain.Trendyol},
@@ -482,7 +482,7 @@ func TestSenkronImlecIlerliyor(t *testing.T) {
 		mockSellers{})
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
-		SellerID: satici, Marketplace: domain.Trendyol,
+		SellerID: seller, Marketplace: domain.Trendyol,
 	})
 	if err != nil {
 		t.Fatalf("tur hatası: %v", err)
@@ -494,13 +494,13 @@ func TestSenkronImlecIlerliyor(t *testing.T) {
 
 // Bir siparişin yazılamaması turu durdurmamalı; diğerleri yazılmaya devam
 // etmeli.
-func TestSenkronTekSiparisHatasiTuruDurdurmuyor(t *testing.T) {
+func TestSyncContinuesAfterSingleOrderFailure(t *testing.T) {
 	repo := newMockRepo()
 	repo.failUpsert = true
 
 	fetcher := &mockFetcher{
 		caps:   application.Capabilities{Marketplace: domain.Trendyol},
-		orders: []*domain.Order{siparis(t, domain.Trendyol, domain.StatusNew)},
+		orders: []*domain.Order{newOrder(t, domain.Trendyol, domain.StatusNew)},
 	}
 	h := NewSyncOrdersHandler(repo,
 		map[domain.Marketplace]application.OrderFetcher{domain.Trendyol: fetcher},
@@ -509,7 +509,7 @@ func TestSenkronTekSiparisHatasiTuruDurdurmuyor(t *testing.T) {
 		mockSellers{})
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
-		SellerID: satici, Marketplace: domain.Trendyol,
+		SellerID: seller, Marketplace: domain.Trendyol,
 	})
 	if err != nil {
 		t.Fatalf("tur, tek sipariş hatasında düşmemeli: %v", err)
@@ -525,7 +525,7 @@ func TestSenkronTekSiparisHatasiTuruDurdurmuyor(t *testing.T) {
 }
 
 // N11 statü turu: HasMore true dönüyorsa tur bitmemiştir.
-func TestSenkronHasMoreTasiniyor(t *testing.T) {
+func TestSyncCarriesHasMore(t *testing.T) {
 	repo := newMockRepo()
 	fetcher := &mockFetcher{
 		caps: application.Capabilities{Marketplace: domain.N11}, more: true,
@@ -537,7 +537,7 @@ func TestSenkronHasMoreTasiniyor(t *testing.T) {
 		mockSellers{})
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
-		SellerID: satici, Marketplace: domain.N11,
+		SellerID: seller, Marketplace: domain.N11,
 	})
 	if err != nil {
 		t.Fatalf("tur hatası: %v", err)
@@ -547,16 +547,16 @@ func TestSenkronHasMoreTasiniyor(t *testing.T) {
 	}
 }
 
-func TestSenkronTanimsizPazaryeri(t *testing.T) {
+func TestRejectsSyncForUnknownMarketplace(t *testing.T) {
 	h := NewSyncOrdersHandler(newMockRepo(), nil, nil, nil, mockSellers{})
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
-		SellerID: satici, Marketplace: "yokboyle",
+		SellerID: seller, Marketplace: "yokboyle",
 	}); !apperr.IsInvalid(err) {
 		t.Errorf("tanımsız pazaryeri reddedilmeli: %v", err)
 	}
 }
 
-func TestSenkronKimlikBilgisiYoksaDuruyor(t *testing.T) {
+func TestSyncStopsWithoutCredentials(t *testing.T) {
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
 	h := NewSyncOrdersHandler(newMockRepo(),
 		map[domain.Marketplace]application.OrderFetcher{domain.Trendyol: fetcher},
@@ -565,7 +565,7 @@ func TestSenkronKimlikBilgisiYoksaDuruyor(t *testing.T) {
 		mockSellers{err: apperr.NotFound("x", "bağlantı yok")})
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
-		SellerID: satici, Marketplace: domain.Trendyol,
+		SellerID: seller, Marketplace: domain.Trendyol,
 	}); err == nil {
 		t.Error("kimlik bilgisi çözülemezse tur başlamamalı")
 	}
@@ -581,9 +581,9 @@ func TestSenkronKimlikBilgisiYoksaDuruyor(t *testing.T) {
 // istek ATILMIYOR: orada değişecek bir şey yok. Masaüstü de aynı kurala
 // bakarak onay kutusu çıkarmıyor; ikisi ayrışırsa kullanıcı onay verdiği
 // işlemden başkasını almış olur.
-func TestZatenHazirlanmisPaketeIstekAtilmiyor(t *testing.T) {
+func TestSkipsPushWhenMarketplaceAlreadyPacked(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Hepsiburada, domain.StatusNew)
+	o := newOrder(t, domain.Hepsiburada, domain.StatusNew)
 	o.Packages()[0].SyncFromMarketplace("Packaged", "", false)
 	repo.add(o)
 
@@ -600,7 +600,7 @@ func TestZatenHazirlanmisPaketeIstekAtilmiyor(t *testing.T) {
 		mockSellers{})
 
 	resp, err := h.Handle(context.Background(),
-		&PreparePackageRequest{PackageID: "p1", SellerID: satici})
+		&PreparePackageRequest{PackageID: "p1", SellerID: seller})
 	if err != nil {
 		t.Fatalf("hazırlanamadı: %v", err)
 	}
@@ -618,9 +618,9 @@ func TestZatenHazirlanmisPaketeIstekAtilmiyor(t *testing.T) {
 // Bildirim gidince pazaryerinin durumu BİR SONRAKİ SENKRON TURU BEKLENMEDEN
 // yazılıyor. Yazılmazsa panelde "bizde gönderime hazır, pazaryerinde
 // paketlenecek" gibi imkânsız bir çift kalıyor.
-func TestHazirlamaPazaryeriDurumunuHemenYaziyor(t *testing.T) {
+func TestPrepareWritesMarketplaceStatusImmediately(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Hepsiburada, domain.StatusNew)
+	o := newOrder(t, domain.Hepsiburada, domain.StatusNew)
 	o.Packages()[0].SyncFromMarketplace("Open", domain.StatusNew, false)
 	repo.add(o)
 
@@ -640,7 +640,7 @@ func TestHazirlamaPazaryeriDurumunuHemenYaziyor(t *testing.T) {
 		mockSellers{})
 
 	resp, err := h.Handle(context.Background(),
-		&PreparePackageRequest{PackageID: "p1", SellerID: satici})
+		&PreparePackageRequest{PackageID: "p1", SellerID: seller})
 	if err != nil {
 		t.Fatalf("hazırlanamadı: %v", err)
 	}
@@ -661,9 +661,9 @@ func TestHazirlamaPazaryeriDurumunuHemenYaziyor(t *testing.T) {
 // Bozma bildirimi gidince pazaryerindeki paket yok oluyor: durumu ve
 // numarası da gitmeli. Numara kalırsa bir sonraki hazırlık isteği "zaten
 // paketlenmiş" sanıp pazaryerine hiç gitmiyor.
-func TestBozmaPazaryeriDurumunuVeNumarayiSiliyor(t *testing.T) {
+func TestUnpackClearsMarketplaceStatusAndPackageNumber(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Hepsiburada, domain.StatusReadyToShip)
+	o := newOrder(t, domain.Hepsiburada, domain.StatusReadyToShip)
 	o.Packages()[0].AssignCargo("PKT-1", "KRG-1", "Aras", "KRG-1")
 	o.Packages()[0].SyncFromMarketplace("Packaged", "", false)
 	repo.add(o)
@@ -681,7 +681,7 @@ func TestBozmaPazaryeriDurumunuVeNumarayiSiliyor(t *testing.T) {
 		mockSellers{})
 
 	resp, err := h.Handle(context.Background(),
-		&UnpackPackageRequest{PackageID: "p1", SellerID: satici})
+		&UnpackPackageRequest{PackageID: "p1", SellerID: seller})
 	if err != nil {
 		t.Fatalf("bozulamadı: %v", err)
 	}
@@ -750,12 +750,12 @@ func (m *mockClaimFetcher) FetchClaims(context.Context, string, map[string]strin
 // yapılmadığını, hangi listeyle ve hangi tarih tabanıyla yapıldığını
 // ölçüyor.
 func (m *mockRepo) MarkMissing(_ context.Context, sellerID string,
-	_ domain.Marketplace, seen []string, kapsananEnEski, _ time.Time) (int, error) {
+	_ domain.Marketplace, seen []string, coveredSince, _ time.Time) (int, error) {
 	if sellerID == "" {
 		return 0, apperr.Invalid("order.seller_required", "satıcı kimliği boş olamaz")
 	}
 	m.markMissingCalls++
 	m.lastSeen = seen
-	m.lastCoveredSince = kapsananEnEski
+	m.lastCoveredSince = coveredSince
 	return 0, nil
 }

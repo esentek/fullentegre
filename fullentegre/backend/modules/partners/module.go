@@ -20,6 +20,7 @@ import (
 	"fullentegre/modules/partners/internal/application"
 	"fullentegre/modules/partners/internal/application/command"
 	"fullentegre/modules/partners/internal/application/query"
+	"fullentegre/modules/partners/internal/domain"
 	"fullentegre/modules/partners/internal/infrastructure"
 	"fullentegre/pkg/apperr"
 	"fullentegre/pkg/database"
@@ -63,6 +64,7 @@ func New(d Deps) *Module {
 				GetOwner:           query.NewGetOwnerHandler(repo),
 				GetBusinessPartner: query.NewGetBusinessPartnerHandler(repo),
 				ListCustomers:      query.NewListCustomersHandler(repo),
+				ListSuppliers:      query.NewListSuppliersHandler(repo),
 			},
 		},
 	}
@@ -95,6 +97,35 @@ func (m *Module) SeedOwner(ctx context.Context, title, taxOffice, taxNumber stri
 // gateway metodu (ADR-0012).
 func (m *Module) FindByID(ctx context.Context, id string) (*application.BusinessPartnerResponse, error) {
 	return m.handlers.Queries.GetBusinessPartner.Handle(ctx, &query.GetBusinessPartnerRequest{ID: id})
+}
+
+// ListSuppliers, tedarikçi rolündeki iş ortaklarını döner.
+//
+// Katalog modülü fiş girerken tedarikçi listesini buradan okuyor (ADR-0012
+// gateway); Katalog kendi tedarikçi tablosunu açmıyor ve bu modülün
+// tablosuna da bakmıyor (ADR-0016).
+//
+// Satıcı kimliği parametresi YOK: iş ortağı kaydı firma çapında, satıcı
+// başına değil. Tedarikçiden mal firma alıyor; hangi satıcı hesabının o malı
+// sattığı ayrı bir soru.
+func (m *Module) ListSuppliers(ctx context.Context) ([]*application.BusinessPartnerResponse, error) {
+	return m.handlers.Queries.ListSuppliers.Handle(ctx, &query.ListSuppliersRequest{})
+}
+
+// CreateSupplier, YALNIZ ad ile tedarikçi açar.
+//
+// Katalog'un fiş ekranı bunu çağırıyor: teslimat gelmiş, tedarikçi listede
+// yok ve kullanıcının akışı kesmeden devam etmesi gerekiyor. Vergi dairesi,
+// adres ve iletişim bilgileri kendi yönetim ekranından tamamlanıyor.
+//
+// Ayrı bir command yazılmıyor: işlem CreateBusinessPartner'ın rolü sabitlenmiş
+// hâli. İki ayrı yol olsa iki ayrı doğrulama kümesi doğar ve ayrışırlar.
+func (m *Module) CreateSupplier(ctx context.Context, title string) (*application.BusinessPartnerResponse, error) {
+	return m.handlers.Commands.CreateBusinessPartner.Handle(ctx,
+		&command.CreateBusinessPartnerRequest{
+			Role:  string(domain.RoleSupplier),
+			Title: title,
+		})
 }
 
 // ListAllPartners, bütün iş ortaklarını döner. Sipariş modülü satıcı

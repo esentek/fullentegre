@@ -51,6 +51,20 @@ services:
       OWNER_TITLE: ${OWNER_TITLE:-}
       OWNER_TAX_OFFICE: ${OWNER_TAX_OFFICE:-}
       OWNER_TAX_NUMBER: ${OWNER_TAX_NUMBER:-}
+      # Uç kategori eşleşme dosyası (ADR-0045). Dosya aşağıdaki volumes
+      # satırıyla konteynere bağlanıyor; yol boşsa yükleme atlanıyor.
+      CATEGORY_MAPPING_FILE: ${CATEGORY_MAPPING_FILE:-}
+      CATEGORY_NOTE_FILE: ${CATEGORY_NOTE_FILE:-}
+    volumes:
+      # Kurulum verisi salt okunur bağlanıyor: arka uç bu dosyayı yalnız
+      # açılışta okuyor, hiç yazmıyor.
+      - ./veri:/veri:ro
+      # YÜKLENEN GÖRSELLER ADLANDIRILMIŞ BİRİMDE DURUYOR.
+      #
+      # Konteynerin kendi katmanında kalsaydı her yeniden kurulumda
+      # bütün görseller silinirdi; yüklenen dosya ürün kaydının ASIL
+      # kaynağı ve kanal ölü adresi yenilerken oradan okuyor.
+      - urun_gorselleri:/uygulama/data
     ports:
       # Host tarafı .env içindeki SERVER_HOST_PORT ile değiştirilebilir.
       - "127.0.0.1:${SERVER_HOST_PORT:-8080}:8080"
@@ -63,3 +77,4 @@ services:
 
 volumes:
   pgdata:
+  urun_gorselleri:

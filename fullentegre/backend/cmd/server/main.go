@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,7 +21,9 @@ import (
 	"go.uber.org/zap"
 
 	"fullentegre/modules/account"
+	"fullentegre/modules/catalog"
 	"fullentegre/modules/identity"
+	"fullentegre/modules/listing"
 	"fullentegre/modules/order"
 	"fullentegre/modules/partners"
 	"fullentegre/pkg/config"
@@ -257,6 +260,58 @@ func run() error {
 		}
 	}
 
+	// KATEGORİ EŞLEŞME VERİSİ (ADR-0044 §7).
+	//
+	// Eşleşme servis çalışırken üretilmiyor, dosyadan yükleniyor. Yol
+	// verilmezse yükleme atlanıyor ve servis eşleşmesiz çalışıyor: ağaç
+	// gezilebiliyor, eşleşme kolonu boş görünüyor.
+	//
+	// YÜKLEME HATASI UYGULAMAYI DÜŞÜRMÜYOR. Eşleşme olmadan da ürün
+	// eklenebiliyor; düşürmek, çalışan bir kurulumu bozuk bir veri
+	// dosyası yüzünden kapatmak olurdu.
+	if mappingPath := cfg.Category.MappingFile; mappingPath != "" {
+		if f, err := os.Open(mappingPath); err != nil {
+			log.Error("kategori eşleşme dosyası açılamadı",
+				zap.String("yol", mappingPath), zap.Error(err))
+		} else {
+			// UYARI DOSYASI AYRI VE ZORUNLU DEĞİL (ADR-0046 §6). Yolu
+			// verilmemişse ya da açılamıyorsa eşleşme yine yükleniyor;
+			// uyarı olmadan da ağaç çalışıyor.
+			var notes *os.File
+			if notePath := cfg.Category.NoteFile; notePath != "" {
+				notes, err = os.Open(notePath)
+				if err != nil {
+					log.Error("kategori uyarı dosyası açılamadı",
+						zap.String("yol", notePath), zap.Error(err))
+					notes = nil
+				}
+			}
+
+			// nil *os.File, nil olmayan bir io.Reader arayüzü üretiyor;
+			// değişken ancak dosya gerçekten açıldıysa arayüze konuyor.
+			var noteReader io.Reader
+			if notes != nil {
+				noteReader = notes
+			}
+
+			res, err := mods.catalog.ImportCategoryMappings(rootCtx, f,
+				noteReader)
+			_ = f.Close()
+			if notes != nil {
+				_ = notes.Close()
+			}
+			if err != nil {
+				log.Error("kategori eşleşmesi yüklenemedi", zap.Error(err))
+			} else {
+				log.Info("kategori eşleşmesi yüklendi",
+					zap.Int("okunan", res.Written),
+					zap.Int("toplam", res.Total),
+					zap.Int("uyari_okunan", res.NotesWritten),
+					zap.Int("uyari_toplam", res.NotesTotal))
+			}
+		}
+	}
+
 	// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 	// 6.7 · SİPARİŞ SENKRONU
 	// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -270,7 +325,7 @@ func run() error {
 	// yeni bağlantı eklenince yeniden başlatma gerekmiyor.
 	// syncJobFor, bir tur işi kurar. İki tur aynı gövdeyi paylaşıyor; fark
 	// yalnız hangi modül metodunun çağrıldığı.
-	syncJobFor := func(ad string, tur func(context.Context, order.SyncTarget) (order.SyncOutcome, error)) func(context.Context) error {
+	syncJobFor := func(roundName string, runRound func(context.Context, order.SyncTarget) (order.SyncOutcome, error)) func(context.Context) error {
 		return func(ctx context.Context) error {
 			targets, err := mods.order.SyncTargets(ctx)
 			if err != nil {
@@ -279,13 +334,13 @@ func run() error {
 			for _, t := range targets {
 				// Bir pazaryerindeki arıza diğerlerini durdurmuyor: hata
 				// loglanıp sıradaki hedefe geçiliyor.
-				res, err := tur(ctx, t)
+				res, err := runRound(ctx, t)
 				if err != nil {
 					// Hata olsa bile çekilenler yazılmış olabilir: handler
 					// tamamlanan dilimleri koruyup hatayı birlikte
 					// döndürüyor (ADR-0023 kural 3).
 					log.Warn("sipariş çekilemedi",
-						zap.String("tur", ad),
+						zap.String("tur", roundName),
 						zap.String("satici", t.SellerID),
 						zap.String("pazaryeri", string(t.Marketplace)),
 						zap.Int("yazilan", res.Fetched),
@@ -301,7 +356,7 @@ func run() error {
 				// (ADR-0006) handler bunları veri olarak döndürüyor.
 				if len(res.Failed) > 0 {
 					log.Warn("bazı siparişler yazılamadı",
-						zap.String("tur", ad),
+						zap.String("tur", roundName),
 						zap.String("satici", t.SellerID),
 						zap.String("pazaryeri", string(t.Marketplace)),
 						zap.Strings("siparis_no", res.Failed))
@@ -313,13 +368,13 @@ func run() error {
 				// sınırsız tespit canlı siparişi iptal eder.
 				if res.MissingSkipped {
 					log.Warn("kayıp paket tespiti atlandı: tur kapsadığı aralığı bildirmedi",
-						zap.String("tur", ad),
+						zap.String("tur", roundName),
 						zap.String("satici", t.SellerID),
 						zap.String("pazaryeri", string(t.Marketplace)))
 				}
 				if res.Fetched > 0 || res.HasMore {
 					log.Debug("sipariş turu",
-						zap.String("tur", ad),
+						zap.String("tur", roundName),
 						zap.String("satici", t.SellerID),
 						zap.String("pazaryeri", string(t.Marketplace)),
 						zap.Int("cekilen", res.Fetched),
@@ -344,6 +399,80 @@ func run() error {
 	closedSync := scheduler.New("kapali-siparis-senkronu", cfg.Sync.ClosedOrderInterval,
 		syncJobFor("kapali", mods.order.SyncClosedOnce), log)
 	go closedSync.Run(rootCtx)
+
+	// KATEGORİ AĞACI TURU (ADR-0044, ADR-0047). Günde bir: pazaryeri
+	// kategori ağaçları günlerce değişmiyor ve sık çekmenin karşılığı yok.
+	//
+	// DÖRT PAZARYERİ DE ÇEKİLİYOR ve biri düşerse tur durmuyor: her
+	// pazaryeri kendi satırını günlüğe yazıyor (ADR-0047 §6).
+	//
+	// İlk tur açılışta hemen koşuyor. Ağaç boşsa o tur ilk çekim sayılıyor
+	// ve değişiklik defterine satır yazılmıyor: boş ağaç "hiçbiri yoktu"
+	// demek değil.
+	categorySync := scheduler.New("kategori-agaci-senkronu",
+		cfg.Sync.CategoryTreeInterval,
+		func(ctx context.Context) error {
+			for _, res := range mods.catalog.SyncAllCategoryTrees(ctx) {
+				if res.Failure != "" {
+					// TUR DÜŞMÜYOR: hata günlüğe yazılıyor ve diğer
+					// pazaryerleri çekilmeye devam ediyor.
+					log.Warn("kategori agaci cekilemedi",
+						zap.String("pazaryeri", res.Marketplace),
+						zap.String("sebep", res.Failure))
+					continue
+				}
+				log.Info("kategori agaci senkronlandi",
+					zap.String("pazaryeri", res.Marketplace),
+					zap.Int("kategori", res.CategoryCount),
+					zap.Int("degisiklik", res.ChangeCount),
+					zap.Bool("ilk_cekim", res.FirstRun))
+			}
+			return nil
+		}, log)
+	go categorySync.Run(rootCtx)
+
+	// ── ÜRÜN GÖNDERİM BORU HATTI (change 20, ADR-0053, ADR-0054) ──
+	//
+	// DÖRT AYRI TUR, DÖRT AYRI SORU:
+	//   1. gönderici    — "kuyrukta iş var mı, gönder"
+	//   2. sonuç okuyan — "takip anahtarıyla istek işlendi mi"
+	//   3. mutabakat    — "BİZDEKİ ilan pazaryerinde hangi statüde"
+	//   4. ilan çekme   — "mağazada BİZDE OLMAYAN ne var"
+	//
+	// NEDEN TEK TUR DEĞİL: takip anahtarının ömrü saatler (Trendyol ve
+	// Pazarama'da dört saat), onay süreci günler sürüyor ve dört
+	// pazaryerinde de onay süresi BELGELENMEMİŞ. n11 belgesi ürün
+	// onayının iş kaydından öğrenilemeyeceğini açıkça yazıyor. Tek
+	// turda yapılsaydı gönderici cevabı beklerken kuyruğun geri kalanı
+	// dururdu.
+	dispatchSync := scheduler.New("urun-gonderimi",
+		cfg.Sync.ProductDispatchInterval,
+		mods.listing.DispatchProductsOnce, log)
+	go dispatchSync.Run(rootCtx)
+
+	resultSync := scheduler.New("gonderim-sonucu",
+		cfg.Sync.DispatchResultInterval,
+		mods.listing.ReadDispatchResultsOnce, log)
+	go resultSync.Run(rootCtx)
+
+	listingSync := scheduler.New("ilan-mutabakati",
+		cfg.Sync.ListingReconcileInterval,
+		mods.listing.ReconcileListingsOnce, log)
+	go listingSync.Run(rootCtx)
+
+	// 4 · İLAN ÇEKME — "mağazada BİZDE OLMAYAN ne var" (change 20 · 11).
+	//
+	// NEDEN MUTABAKAT YETMİYOR: mutabakat turu bizdeki ilan
+	// satırlarını tek tek soruyor, yani bizde karşılığı olmayan bir
+	// ilanı HİÇ göremiyor. Pazaryerinde ZATEN açılmış yüzlerce ilan
+	// ancak bu turla bulunuyor; bulunan ilan "bağlanmamış ilanlar"
+	// listesine düşüyor ve kullanıcı onu elle bir varyanta bağlıyor.
+	//
+	// ARALIK ÖTEKİLERDEN SEYREK: bu tur mağazanın TAMAMINI okuyor.
+	pullSync := scheduler.New("ilan-cekme",
+		cfg.Sync.ListingPullInterval,
+		mods.listing.PullChannelListingsOnce, log)
+	go pullSync.Run(rootCtx)
 
 	// srv.Run sunucuyu başlatıyor ve rootCtx iptal olana kadar (Ctrl+C veya
 	// Docker durdurma) istek kabul ediyor. Kapanma sinyali gelince açık
@@ -371,6 +500,8 @@ type moduleSet struct {
 	partners *partners.Module
 	account  *account.Module
 	order    *order.Module
+	catalog  *catalog.Module
+	listing  *listing.Module
 }
 
 // newModuleSet, bütün modülleri kurar (ADR-0015: elle bağlama, container yok).
@@ -407,11 +538,47 @@ func newModuleSet(
 		return moduleSet{}, fmt.Errorf("order modülü kurulamadı: %w", err)
 	}
 
+	// Katalog tedarikçi listesini partners modülünden okuyor (ADR-0012);
+	// kendi tedarikçi tablosunu açmıyor (ADR-0016).
+	//
+	// PAZARYERİ KATEGORİ AĞACI DA KATALOG'UN İÇİNDE (ADR-0045): ağacın
+	// tek müşterisi Katalog ve kendi iş kuralı olan bir alan değil.
+	// Taşıyıcı nil verilebilir; ağaç senkronu çalıştırılmadıkça dış
+	// dünyaya dokunulmuyor.
+	catalogMod, err := catalog.New(catalog.Deps{
+		Pool:     pool,
+		Partners: partnersMod,
+		HTTP:     outbound,
+		// Pazaryeri bağlantıları: eşleşme çipleri yalnız bağlı
+		// pazaryerlerini sayıyor (ADR-0044).
+		Accounts: accountMod,
+	})
+	if err != nil {
+		return moduleSet{}, fmt.Errorf("catalog modülü kurulamadı: %w", err)
+	}
+
+	// LİSTELEME KATALOG'DAN SONRA KURULUYOR: ilanlanacak ürünün tarifi
+	// Katalog'un dışa açık yüzünden geliyor (ADR-0055 §2).
+	listingMod, err := listing.New(listing.Deps{
+		Pool:     pool,
+		Catalog:  catalogMod,
+		Partners: partnersMod,
+		HTTP:     outbound,
+		// İlan satıcıya ait (ADR-0048): gönderim hedef satıcının
+		// anahtarıyla gidiyor.
+		Accounts: accountMod,
+	})
+	if err != nil {
+		return moduleSet{}, fmt.Errorf("listing modülü kurulamadı: %w", err)
+	}
+
 	return moduleSet{
 		identity: identity.New(identity.Deps{Pool: pool, Tokens: tokens}),
 		partners: partnersMod,
 		account:  accountMod,
 		order:    orderMod,
+		catalog:  catalogMod,
+		listing:  listingMod,
 	}, nil
 }
 
@@ -462,18 +629,45 @@ var guards = []struct {
 	{"/activity", []identity.Permission{identity.PanelAdmin}},
 
 	// Kullanıcı ve yetkilendirme yönetimi.
-	{"/users", []identity.Permission{identity.PanelAyarlar}},
+	{"/users", []identity.Permission{identity.PanelSettings}},
 
 	// Müşteri ve tedarikçi yönetimi.
-	{"/business-partners", []identity.Permission{identity.PanelMusteri}},
+	{"/business-partners", []identity.Permission{identity.PanelPartners}},
 
 	// API bağlantıları iki ekrandan yönetiliyor: "Firma Bilgileri"
 	// (panel.ayarlar) ve "Müşteri Ekle" (panel.musteri). Tek izne bağlanırsa
 	// ekranlardan biri çalışmaz.
-	{"/connections", []identity.Permission{identity.PanelAyarlar, identity.PanelMusteri}},
+	{"/connections", []identity.Permission{identity.PanelSettings, identity.PanelPartners}},
 
 	// Sipariş paneli.
-	{"/orders", []identity.Permission{identity.PanelSiparisler}},
+	{"/orders", []identity.Permission{identity.PanelOrders}},
+
+	// Kalem ve Ürün Yönetimi: kalem kaydı, reçete, hareket fişi, üretim
+	// kaydı. Birim, marka ve tedarikçi listeleri de bu önekin altında —
+	// kalem formundan çağrılıyorlar.
+	//
+	// Ürün ekleme ekranının kanal uçları da BU ÖNEĞİN ALTINDA: kanal
+	// kurulumu, öznitelik formu, barkod katalog sorgusu, aktarım
+	// şablonları ve görsel yükleme (change 19). İlan listeleri, ilan
+	// bağlama ve gönderim durumu uçları da öyle (change 20:
+	// /catalog/products/:id/listings, /catalog/listings/unlinked,
+	// /catalog/listings/:id/link).
+	//
+	// Hepsi /catalog altında kayıtlı, dolayısıyla ayrı bir bekçi satırı
+	// gerekmiyor — yeni bir ÖNEK açılsaydı gerekirdi (ADR-0038).
+	{"/catalog", []identity.Permission{identity.PanelCatalog}},
+
+	// Listeleme: ürünün pazaryerine gönderilmesi ve orada yaşaması
+	// (ADR-0055). Kanal kurulumu, ilan listeleri, aktarım şablonları ve
+	// gönderim durumu bu önekin altında.
+	//
+	// AYNI İZİN: ekran grubu aynı — kullanıcı için bu "Ürün Yönetimi"
+	// sayfalarının devamı. Ayrı bir panel izni, var olan rolleri
+	// sessizce kırardı.
+	//
+	// YENİ ÖNEK OLDUĞU İÇİN BU SATIR ZORUNLU: olmazsa /listing altındaki
+	// bütün uçlar korumasız kalırdı (ADR-0038).
+	{"/listing", []identity.Permission{identity.PanelCatalog}},
 }
 
 // registerRoutes, bekçileri ve bütün modül rotalarını API grubuna kaydeder.
@@ -495,6 +689,8 @@ func (m moduleSet) registerRoutes(apiGroup fiber.Router) {
 	m.partners.RegisterRoutes(apiGroup)
 	m.account.RegisterRoutes(apiGroup)
 	m.order.RegisterRoutes(apiGroup)
+	m.catalog.RegisterRoutes(apiGroup)
+	m.listing.RegisterRoutes(apiGroup)
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -520,6 +716,10 @@ func moduleMigrations() []database.ModuleMigrations {
 		order.Migrations(),
 		partners.Migrations(),
 		account.Migrations(),
+		catalog.Migrations(),
+		// KATALOG'DAN SONRA: ilk adım tabloları catalog şemasından
+		// listing şemasına taşıyor (ADR-0055 §4).
+		listing.Migrations(),
 	}
 }
 

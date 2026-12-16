@@ -29,7 +29,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	return testdb.Start(t, partners.Migrations()).Pool
 }
 
-func TestIsOrtagiOlusturVeBul(t *testing.T) {
+func TestCreateAndFindBusinessPartner(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -57,7 +57,7 @@ func TestIsOrtagiOlusturVeBul(t *testing.T) {
 	}
 }
 
-func TestSahipBulmaVeTekKisit(t *testing.T) {
+func TestFindOwnerAndRejectSecondOwner(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -90,7 +90,7 @@ func TestSahipBulmaVeTekKisit(t *testing.T) {
 	}
 }
 
-func TestIsOrtagiBulunamadiNotFound(t *testing.T) {
+func TestFindByIDReturnsNotFound(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -101,7 +101,7 @@ func TestIsOrtagiBulunamadiNotFound(t *testing.T) {
 	}
 }
 
-func TestIsOrtagiGuncelle(t *testing.T) {
+func TestUpdateBusinessPartner(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -124,7 +124,7 @@ func TestIsOrtagiGuncelle(t *testing.T) {
 	}
 }
 
-func TestVergiNoTekil(t *testing.T) {
+func TestTaxNumberIsUnique(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -173,7 +173,7 @@ func TestExistsByTaxNumber(t *testing.T) {
 	}
 }
 
-func TestChannelSellerNameYazVeOku(t *testing.T) {
+func TestChannelSellerNameIsWrittenAndRead(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -207,7 +207,7 @@ func TestChannelSellerNameYazVeOku(t *testing.T) {
 
 // Senaryo: boş dize veritabanına NULL olarak yazılıyor. Boş dize yazılsaydı
 // ikinci boş kayıt benzersiz indekse çarpardı.
-func TestBosChannelSellerNameNULLSaklaniyor(t *testing.T) {
+func TestEmptyChannelSellerNameStoredAsNull(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -246,7 +246,7 @@ func TestBosChannelSellerNameNULLSaklaniyor(t *testing.T) {
 }
 
 // Senaryo: güncellemede alan boşaltılıyor. Dolu bir ad NULL'a dönebilmeli.
-func TestChannelSellerNameBosaltilabiliyor(t *testing.T) {
+func TestChannelSellerNameCanBeCleared(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -316,7 +316,7 @@ func TestExistsByChannelSellerName(t *testing.T) {
 
 // Senaryo: handler kontrolü atlanırsa veritabanı indeksi ikinci savunma hattı
 // olarak çakışmayı Conflict'e çeviriyor.
-func TestAyniChannelSellerNameConflict(t *testing.T) {
+func TestDuplicateChannelSellerNameConflicts(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()
@@ -339,7 +339,7 @@ func TestAyniChannelSellerNameConflict(t *testing.T) {
 	}
 }
 
-func TestListeRolFiltreli(t *testing.T) {
+func TestListFiltersByRole(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewBusinessPartnerRepo(p)
 	ctx := context.Background()

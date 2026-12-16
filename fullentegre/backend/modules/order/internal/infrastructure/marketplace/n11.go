@@ -412,12 +412,12 @@ func (n *N11) mergeSOAP(out map[string]*domain.Order, sellerID string, src n11SO
 		return
 	}
 
-	type grup struct {
+	type group struct {
 		lines    []domain.OrderLine
 		status   string
 		shipment string
 	}
-	groups := map[string]*grup{}
+	groups := map[string]*group{}
 
 	for _, it := range src.ItemList {
 		pkgKey := strings.TrimSpace(it.CampaignNumber)
@@ -427,12 +427,12 @@ func (n *N11) mergeSOAP(out map[string]*domain.Order, sellerID string, src n11SO
 
 		g, ok := groups[pkgKey]
 		if !ok {
-			g = &grup{status: it.Status, shipment: it.ShipmentCode}
+			g = &group{status: it.Status, shipment: it.ShipmentCode}
 			groups[pkgKey] = g
 		}
 		line, err := domain.NewOrderLine(
 			itoa(it.ID), it.Product.Name, it.Product.Barcode,
-			it.Product.SellerCode, it.Quantity, toKurus(it.Price), "TRY", "")
+			it.Product.SellerCode, it.Quantity, toMinorUnits(it.Price), "TRY", "")
 		if err != nil {
 			continue
 		}

@@ -1,0 +1,9 @@
+source_marketplace,source_external_id,target_marketplace,target_external_id,target_name,target_path,attribute_id,attribute_name,attribute_value_id,attribute_value_name,status
+trendyol,411,hepsiburada,1234,Çöp Poşeti,Ev & Yaşam > Temizlik > Çöp Poşeti,0,,0,,resolved
+trendyol,411,n11,5678,Çöp Torbası,Temizlik > Çöp Torbası,0,,0,,resolved
+trendyol,412,hepsiburada,1301,Bulaşık Süngeri,Ev & Yaşam > Temizlik > Sünger,0,,0,,resolved
+trendyol,394,hepsiburada,80529031,Şapka,Giyim > Aksesuar > Şapka,0,,0,,resolved
+trendyol,394,hepsiburada,60001108,Erkek Şapka,Giyim > Erkek > Şapka,343,Cinsiyet,4294,Erkek,resolved
+trendyol,394,hepsiburada,60002651,Kadın Şapka,Giyim > Kadın > Şapka,343,Cinsiyet,4295,Kadın / Kız,resolved
+trendyol,394,hepsiburada,,,,343,Cinsiyet,4296,Unisex,unavailable
+trendyol,828,n11,,,,0,,0,,manual

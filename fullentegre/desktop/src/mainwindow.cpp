@@ -11,6 +11,19 @@
 #include "tokenvault.h"
 #include "platformgrid.h"
 #include "orderpanel.h"
+#include "itemgroupdetailpage.h"
+#include "itemmovementpage.h"
+#include "reportpage.h"
+#include "itemgrouppage.h"
+#include "pendingpage.h"
+#include "producteditform.h"
+#include "transfertemplatepage.h"
+#include "unlinkedlistingspage.h"
+#include "productcategorypage.h"
+#include "productlistpage.h"
+#include "itemlistpage.h"
+#include "stockdocumentpage.h"
+#include "itemeditform.h"
 
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -34,10 +47,32 @@
 #include <QPixmap>
 #include <QCoreApplication>
 #include <QComboBox>
+#include <QInputDialog>
 #include <QGridLayout>
 #include <QScrollBar>
 
 namespace {
+
+// Rapor sayfalarının yığındaki yerleri.
+//
+// SABİT SAYI, çünkü menü sayfalardan ÖNCE kuruluyor ve menünün elinde o an
+// sayfa nesnesi yok. Sayfalar eklenirken dönen numaranın bu sabitlerle
+// aynı olduğu kurulumda sınanıyor; kaydığında ekranda sessizce yanlış
+// sayfa açılmasın.
+const int kUretimRaporu = 23;
+const int kTedarikRaporu = 24;
+
+// Ürün Yönetimi sayfaları (ADR-0043). Aynı sabit kalıbı: menü
+// sayfalardan önce kuruluyor ve elinde sayfa nesnesi yok.
+const int kUrunKategorileri = 25;
+const int kTekilUrunEkle    = 26;
+const int kCokluUrunEkle    = 27;
+const int kAnaUrunler       = 28;
+const int kPazaryeriUrunleri = 29;
+
+// kAktarimSablonlari, Aktarım Şablonları sayfası (change 19).
+const int kAktarimSablonlari = 30;
+
 
 // Kanal satıcı adı kutusunun etiketi ve açıklaması. Aynı kutu üç formda
 // (Müşteri Ekle, Müşteri Detayı, Firma Bilgileri) görünüyor; metin tek yerde
@@ -115,6 +150,22 @@ void MainWindow::setupUi()
 
     // Bir sayfaya geçildiğinde verisini tazele (kayıtlı bir yükleyici varsa).
     connect(m_pages, &QStackedWidget::currentChanged, this, [this](int i) {
+        // GEZİNTİ GEÇMİŞİ burada birikiyor: sayfa değiştiren her yol tek
+        // bir yerden geçiyor ve her çağrı yerine düğme koymak gerekmiyor.
+        //
+        // Geri giderken yığına EKLENMİYOR: eklenseydi geri düğmesi iki
+        // sayfa arasında gidip gelir, hiçbir zaman bitmezdi.
+        if (m_geriGidiyor) {
+            m_geriGidiyor = false;
+        } else if (m_oncekiSayfa >= 0 && m_oncekiSayfa != i) {
+            m_gezintiGecmisi.append(m_oncekiSayfa);
+            // Geçmiş sınırsız büyümüyor: elli adım kimsenin geri
+            // gitmeyeceği kadar derin.
+            if (m_gezintiGecmisi.size() > 50) m_gezintiGecmisi.removeFirst();
+        }
+        m_oncekiSayfa = i;
+        if (m_geriBtn) m_geriBtn->setVisible(!m_gezintiGecmisi.isEmpty());
+
         auto it = m_pageReloaders.find(i);
         if (it != m_pageReloaders.end() && it.value())
             it.value()();
@@ -219,10 +270,29 @@ void MainWindow::buildSidebar()
 
         m_items.append({btn, icon, text, page, topLevel});
 
+        // Eksi sayfa numarası "sayfa değil PENCERE aç" demek. Pencere
+        // olmasının sebebi sayfa yığınının her sayfasının menü indeksine
+        // bağlı TEK bir örnek olması; bu ekranlar birden fazla örnek
+        // gerektiriyor ya da üstüne açılmak zorunda.
         if (page == -1) {
             connect(btn, &QPushButton::clicked, this, [this]() {
                 if (m_userMgr) m_userMgr->showAddDialog();
             });
+        } else if (page == -2) {
+            // Yeni Kalem Ekle: sayfa 19'a geçiyor ama HER ZAMAN temiz bir
+            // formla. Düz navigateTo(19) yetmezdi — o yalnız duran sayfayı
+            // gösterirdi ve bir önceki kalemin yarım formu açılırdı.
+            connect(btn, &QPushButton::clicked, this, [this]() {
+                m_kalemFormuDonus = 2;
+                kalemFormunuAc(QString(), QString());
+            });
+        } else if (page == -3) {
+            // Tekil Ürün Ekle: sayfa kTekilUrunEkle'ye geçiyor ama
+            // DÜZELTME KİPİNDEN ÇIKARAK. Düz navigateTo yetmezdi —
+            // form yığında duruyor ve bir önceki ürünün güncelleme
+            // ekranı açılıyordu.
+            connect(btn, &QPushButton::clicked, this,
+                    [this]() { tekilUrunFormunuAc(); });
         } else if (page >= 0) {
             connect(btn, &QPushButton::clicked, this,
                     [this, page]() { navigateTo(page); });
@@ -384,11 +454,190 @@ void MainWindow::buildSidebar()
                 QString::fromUtf8("D\303\274kkan Sat\304\261\305\237lar\304\261"),
                 17, false, 14);
 
-        // Bileşen Veri Yönetimi (sayfa 2)
-        addLeaf(secLay,
-                QString::fromUtf8("\xF0\x9F\x93\xA6"),
-                QString::fromUtf8("Bile\305\237en Veri Y\303\266netimi"),
-                2, true, 15);
+        // ▾ Kalem ve Ürün Yönetimi (alt menü)
+        //
+        // Eski sistemde "Bileşen ve ürün yönetimi" idi. Bizde kalem: aynı
+        // kayıt tipi hem ham madde hem yarı mamul hem bileşen olabiliyor ve
+        // hangisi olduğu bileşen grafındaki yerinden çıkıyor — ayrı bir alan
+        // yok.
+        //
+        // Ürün Yönetimi bu change'in kapsamı dışında: ürün Listeleme
+        // context'ine ait ve pazaryeri alanlarını taşıyor.
+        auto *kuLay = addSubmenu(secLay,
+            QString::fromUtf8("\xF0\x9F\x93\xA6"),
+            QString::fromUtf8("Kalem ve \303\234r\303\274n Y\303\266netimi"),
+            true, false, 14, 15);
+
+        {
+            // ▾ Kalemler Yönetimi (alt menü seviye 2)
+            auto *klLay = addSubmenu(kuLay,
+                QString(),
+                QString::fromUtf8("Kalemler Y\303\266netimi"),
+                false, false, 14, 14);
+
+            // Yeni Kalem Ekle (PENCERE, sayfa -2)
+            //
+            // Sayfa yığınına girmiyor: kalem ekranı kendi içinden yeniden
+            // açılıyor (poşet > bobin > granül) ve aynı anda birden fazla
+            // örneği olmak zorunda. Aynı kalıp "Kullanıcı Ekle"de de var.
+            //
+            // Alt menüye GİRMİYOR: kalem açmak ne listeleme ne defter
+            // işi; iki başlığın da üstünde duruyor.
+            addLeaf(klLay,
+                    QString(QChar(0x2795)),
+                    QString::fromUtf8("Yeni Kalem Ekle"),
+                    -2, false, 13);
+
+            {
+                // ▾ Kalemler — LİSTELER (alt menü seviye 3)
+                //
+                // Kalemler İKİYE bölündü: ana kalem bir KALEM DEĞİL,
+                // kategori — stok kodu, birimi, bakiyesi yok. İkisi aynı
+                // listede durunca "A4 Kağıdı" ile "Navigator 1 Top 100 A4"
+                // yan yana çıkıyordu ve hangisinin sayılan şey olduğu belli
+                // olmuyordu.
+                auto *lsLay = addSubmenu(klLay,
+                    QString(),
+                    QString::fromUtf8("Kalemler"),
+                    false, false, 18, 13);
+
+                // Ana Kalemler (sayfa 20) — kategoriler ve toplamlar
+                addLeaf(lsLay,
+                        QString::fromUtf8("\xF0\x9F\x97\x82"),
+                        QString::fromUtf8("Ana Kalemler"),
+                        20, false, 13);
+
+                // Asıl Kalemler (sayfa 2) — sayılan kalemler
+                addLeaf(lsLay,
+                        QString::fromUtf8("\xF0\x9F\x93\x8B"),
+                        QString::fromUtf8("Asıl Kalemler"),
+                        2, false, 13);
+            }
+
+            {
+                // ▾ Stok Giriş Çıkışı — DEFTER (alt menü seviye 3)
+                //
+                // Üçü de aynı defterin etrafında: biri yazıyor, ikisi
+                // okuyor. Listelerden ayrı durmaları bu yüzden.
+                auto *sgLay = addSubmenu(klLay,
+                    QString(),
+                    QString::fromUtf8("Stok Giri\305\237 \303\207\304\261k\304\261\305\237\304\261"),
+                    false, false, 18, 13);
+
+                // Toplu Sevkiyat Girişi (sayfa 18) — tek teslimatta gelen
+                // bütün kalemler tek fişte.
+                addLeaf(sgLay,
+                        QString::fromUtf8("\xF0\x9F\x94\x81"),
+                        QString::fromUtf8("Toplu Sevkiyat Giri\305\237i"),
+                        18, false, 13);
+
+                // RAPORLAR: "ne ürettik" ile "ne aldık" ayrı sorular, o
+                // yüzden ayrı sayfalar.
+                addLeaf(sgLay,
+                        QString::fromUtf8("\xF0\x9F\x8F\xAD"),
+                        QString::fromUtf8("\303\234retim Raporu"),
+                        kUretimRaporu, false, 13);
+
+                addLeaf(sgLay,
+                        QString::fromUtf8("\xF0\x9F\x93\xA5"),
+                        QString::fromUtf8("Tedarik Raporu"),
+                        kTedarikRaporu, false, 13);
+            }
+        }
+
+        {
+            // ▾ Ürün Yönetimi — KALEMLER YÖNETİMİNİN KARDEŞİ (ADR-0043)
+            //
+            // Altına DEĞİL kardeşi: ürün kalemin bir parçası değil,
+            // onun satış yüzü. Altına konsa kullanıcı ürünü kalemin
+            // bir ayarı sanardı.
+            // METİNLER DÜZ YAZILIYOR, kaçış dizisiyle değil.
+            //
+            // Dosya UTF-8 ve derleyiciye /utf-8 veriliyor; Türkçe harf
+            // doğrudan yazılabiliyor. Onaltılık kaçış burada TUZAK: C++
+            // hex kaçışı sonraki hex basamakları da yutuyor, "Satıcı"
+            // dizisindeki \xB1 ile ardındaki c tek kaçış sayılıp metni
+            // bozuyor. Eski satırlardaki sekizlik kaçış (\303\234) üç
+            // basamakla sınırlı olduğu için o tuzağa düşmüyor.
+            auto *uyLay = addSubmenu(kuLay,
+                QString(),
+                QString::fromUtf8("Ürün Yönetimi"),
+                false, false, 14, 14);
+
+            // Kategoriler — SATTIĞIMIZ ürünlerin sınıf ağacı. Ana
+            // kalemden ayrı ve ileride pazaryeri kategorisine
+            // eşlenecek olan bu.
+            //
+            // SİMGESİZ: bu satır "Ürün Yönetimi"nin doğrudan yaprağı,
+            // alt menüsü yok. Başına simge konduğunda metin sağa kayıp
+            // bir alt başlığın içindeymiş gibi görünüyordu.
+            addLeaf(uyLay,
+                    QString(),
+                    QString::fromUtf8("Kategoriler"),
+                    kUrunKategorileri, false, 13);
+
+            {
+                // ▾ Ürün Ekle
+                auto *ueLay = addSubmenu(uyLay,
+                    QString(),
+                    QString::fromUtf8("Ürün Ekle"),
+                    false, false, 18, 13);
+
+                // -3: "sayfaya geç" değil, "YENİ ÜRÜN formuyla aç".
+                // Düz sayfa numarası verilseydi düzeltme kipinde kalmış
+                // form olduğu gibi açılırdı — kullanıcı "ekle" deyip
+                // bir önceki ürünün güncelleme ekranını görürdü.
+                addLeaf(ueLay,
+                        QString(QChar(0x2795)),
+                        QString::fromUtf8("Tekil Ürün Ekle"),
+                        -3, false, 13);
+
+                addLeaf(ueLay,
+                        QString::fromUcs4(U"\U0001F4D1", 1),
+                        QString::fromUtf8("Çoklu Ürün Ekle"),
+                        kCokluUrunEkle, false, 13);
+            }
+
+            {
+                // ▾ Ürünler
+                auto *ulLay = addSubmenu(uyLay,
+                    QString(),
+                    QString::fromUtf8("Ürünler"),
+                    false, false, 18, 13);
+
+                addLeaf(ulLay,
+                        QString::fromUcs4(U"\U0001F4E6", 1),
+                        QString::fromUtf8("Ana Ürünler"),
+                        kAnaUrunler, false, 13);
+
+                addLeaf(ulLay,
+                        QString::fromUcs4(U"\U0001F3EC", 1),
+                        QString::fromUtf8("Satıcı / Pazaryeri Ürünleri"),
+                        kPazaryeriUrunleri, false, 13);
+            }
+
+            {
+                // ▾ Aktarım Şablonları
+                //
+                // ALT SATIRLAR VERİDEN: bağlı kanallar sunucudan
+                // gelince yazılıyor. Menü sayfalardan önce kuruluyor ve
+                // o sırada elinde kanal listesi olmuyor; kanal adlarını
+                // buraya yazmak beşinci kanal bağlandığında bu kodu
+                // değiştirmeyi gerektirirdi.
+                m_sablonMenuLay = addSubmenu(uyLay,
+                    QString(),
+                    QString::fromUtf8("Aktarım Şablonları"),
+                    false, false, 18, 13);
+
+                auto *bekle = new QLabel(
+                    QString::fromUtf8("   pazaryeri listesi yükleniyor…"));
+                bekle->setObjectName("sablonMenuBekle");
+                bekle->setStyleSheet(
+                    "color: rgba(255,255,255,0.45); background: transparent;"
+                    "font-size: 12px; padding: 6px 0px;");
+                m_sablonMenuLay->addWidget(bekle);
+            }
+        }
 
         // ▾ Müşteri ve Tedarikçi (alt menü, 3 seviye)
         auto *mtLay = addSubmenu(secLay,
@@ -542,6 +791,23 @@ void MainWindow::buildHeader()
     auto *lay = new QHBoxLayout(m_header);
     lay->setContentsMargins(16, 0, 16, 0);
 
+    // GERİ DÜĞMESİ en solda, başlığın üstünde.
+    //
+    // Tek yerde duruyor, her sayfaya ayrı ayrı konmuyor: sayfalar aynı
+    // yığının içinde ve geçmişi tutan da yığın. Her sayfaya kendi
+    // düğmesini koymak aynı kodu on kez yazmak olurdu.
+    //
+    // Geçmiş boşken GİZLİ: basılacak bir yer yokken duran düğme
+    // kullanıcıya cevabı olmayan bir soru soruyor.
+    // Ok işareti "<" ile yazılıyor, "←" ile değil: tek yönlü ok bazı
+    // Windows yazı tiplerinde yok ve yerine kutu ya da tire çiziliyordu.
+    m_geriBtn = new QPushButton(QString::fromUtf8("‹  Geri"));
+    m_geriBtn->setObjectName("geriBtn");
+    m_geriBtn->setCursor(Qt::PointingHandCursor);
+    m_geriBtn->hide();
+    connect(m_geriBtn, &QPushButton::clicked, this, &MainWindow::geriGit);
+    lay->addWidget(m_geriBtn);
+
     lay->addStretch();
 
     m_searchBox = new QLineEdit;
@@ -642,10 +908,17 @@ void MainWindow::buildPages()
         QString::fromUtf8("Sipari\305\237ler"),
         QString::fromUtf8("Sipari\305\237 listesi ve detaylar\304\261")));
 
-    // Sayfa 2 — Bileşen Veri Yönetimi (placeholder)
-    m_pages->addWidget(makePlaceholder(
-        QString::fromUtf8("Bile\305\237en Veri Y\303\266netimi"),
-        QString::fromUtf8("\303\234r\303\274n ve bile\305\237en verileri")));
+    // Sayfa 2 — Kalemler listesi
+    //
+    // Yer numarası değişmedi: eski "Bileşen Veri Yönetimi" placeholder'ının
+    // yerine gerçek liste geldi. Sayfa indeksleri kaydırılmadı, çünkü
+    // sidebar'daki bütün maddeler indeks taşıyor.
+    m_itemList = new ItemListPage(m_api);
+    m_pages->addWidget(m_itemList);
+    m_pageReloaders[2] = [this]() { m_itemList->yenile(); };
+    // Ana Kalemler sayfası da her girişte tazeleniyor: toplamlar
+    // kalemlerden geliyor ve kalem eklenince değişiyor.
+    m_pageReloaders[20] = [this]() { if (m_itemGroups) m_itemGroups->yenile(); };
 
     // Sayfa 3 — (eski Müşteri ve Tedarikçi, artık kullanılmıyor)
     m_pages->addWidget(makePlaceholder(
@@ -1918,6 +2191,435 @@ void MainWindow::buildPages()
         QString::fromUtf8("D\303\274kkan Sat\304\261\305\237lar\304\261"),
         QString::fromUtf8(
             "Perakende sat\304\261\305\237lar. Haz\304\261rlan\304\261yor.")));
+
+    // Sayfa 18 — Hareket Girişi (fiş ekranı)
+    m_stockDoc = new StockDocumentPage(m_api);
+    m_pages->addWidget(m_stockDoc);
+    m_pageReloaders[18] = [this]() { m_stockDoc->yenile(); };
+
+    // SATIRDAN TOPLU FİŞ EKRANINA GEÇİŞ KALDIRILDI.
+    //
+    // Satırın İşlemler menüsü artık tek kalemlik stok hareketi sayfasını
+    // açıyor (aşağıda). Toplu Hareket Girişi ekranı sidebar'dan açılıyor ve
+    // tek teslimatta gelen on kalemi tek fişe yazmak için duruyor.
+
+    // Sayfa 19 — Kalem formu (Yeni Kalem Ekle / Kalemi Düzelt)
+    //
+    // Yığına BOŞ KAP giriyor; formun kendisi her açılışta kabın içine
+    // kuruluyor (kalemFormunuAc). Yığındaki sayfa tek bir örnek olmak
+    // zorunda, form ise her seferinde temiz başlamak zorunda — kap bu ikisini
+    // uzlaştırıyor.
+    m_kalemFormuKabi = new QWidget;
+    m_kalemFormuLayout = new QVBoxLayout(m_kalemFormuKabi);
+    m_kalemFormuLayout->setContentsMargins(0, 0, 0, 0);
+    m_pages->addWidget(m_kalemFormuKabi);
+
+    // Sayfa 20 — Ana Kalemler (kategoriler ve toplamlar)
+    m_itemGroups = new ItemGroupPage(m_api);
+    m_pages->addWidget(m_itemGroups);
+
+    // "+ Yeni Ana Kalem": kategori TEK BAŞINA kaydedilmiyor — sayılan bir
+    // şey değil. Kalem formu açılıyor, kategori ilk asıl kalemle birlikte
+    // doğuyor.
+    connect(m_itemGroups, &ItemGroupPage::yeniAnaKalemIstendi, this,
+            [this](const QString &sellerId) {
+        m_kalemFormuDonus = 20;
+        kalemFormunuAc(sellerId, QString());
+    });
+
+    // Sayfa 21 — Ana Kalem düzeltme (kategorinin adı, türü, kalemleri)
+    m_itemGroupDetail = new ItemGroupDetailPage(m_api);
+    const int anaKalemDetaySayfasi = m_pages->addWidget(m_itemGroupDetail);
+
+    // Satırdaki "Güncelle" ya da çift tıklama bu sayfayı açıyor.
+    connect(m_itemGroups, &ItemGroupPage::anaKalemAcilsin, this,
+            [this, anaKalemDetaySayfasi](const QString &groupId,
+                                         const QString &sellerId) {
+        m_itemGroupDetail->ac(groupId, sellerId);
+        m_pages->setCurrentIndex(anaKalemDetaySayfasi);
+    });
+
+    // Detay sayfasındaki kalem "Güncelle"si kalem formunu açıyor; geri
+    // dönüş o sayfaya oluyor, listeye değil.
+    connect(m_itemGroupDetail, &ItemGroupDetailPage::kalemAcilsin, this,
+            [this, anaKalemDetaySayfasi](const QString &itemId,
+                                         const QString &sellerId) {
+        m_kalemFormuDonus = anaKalemDetaySayfasi;
+        kalemFormunuAc(sellerId, itemId);
+    });
+
+    // Ana kalem ya da altındaki bir kalem değişti: listeler bayatlamasın.
+    connect(m_itemGroupDetail, &ItemGroupDetailPage::degisti, this, [this] {
+        if (m_itemGroups) m_itemGroups->yenile();
+        if (m_itemList) m_itemList->yenile();
+    });
+
+    // Sayfa 22 — Tek kalemlik stok giriş / çıkış
+    //
+    // Kalem listesindeki satırın İşlemler menüsünden açılıyor. Sidebar'da
+    // başlığı YOK ve bilerek yok: tek kalemlik hareket her zaman bir
+    // kalemden başlıyor, menüden başlasa önce kalem aramak gerekirdi.
+    m_itemMovement = new ItemMovementPage(m_api);
+    const int stokHareketiSayfasi = m_pages->addWidget(m_itemMovement);
+
+    connect(m_itemList, &ItemListPage::stokHareketiIstendi, this,
+            [this, stokHareketiSayfasi](const QString &sellerId,
+                                        const QString &itemId, bool giris) {
+        m_itemMovement->ac(itemId, sellerId, giris);
+        m_pages->setCurrentIndex(stokHareketiSayfasi);
+    });
+
+    // Sayfa 23, 24 — Üretim ve Tedarik raporları
+    //
+    // İKİ AYRI SAYFA, tek sınıf: iskeletleri aynı, ayrıldıkları yer yalnız
+    // kolonlar ve çağrılan uç. Tek sayfaya süzgeç koymak iki raporun
+    // kolonlarını birbirine taşımak olurdu.
+    m_uretimRaporu = new ReportPage(m_api, ReportPage::Tur::Uretim);
+    const int uretimRaporuSayfasi = m_pages->addWidget(m_uretimRaporu);
+    m_pageReloaders.insert(uretimRaporuSayfasi,
+                           [this] { m_uretimRaporu->yenile(); });
+
+    m_tedarikRaporu = new ReportPage(m_api, ReportPage::Tur::Tedarik);
+    const int tedarikRaporuSayfasi = m_pages->addWidget(m_tedarikRaporu);
+    m_pageReloaders.insert(tedarikRaporuSayfasi,
+                           [this] { m_tedarikRaporu->yenile(); });
+
+    // ── Ürün Yönetimi sayfaları (ADR-0043) ──
+    //
+    // ÜRÜN KALEMDEN AYRI BİR KAYIT: kalem deponun dilini taşıyor, ürün
+    // satışın dilini. Sayfalar da ayrı duruyor ve ayrı menü başlığı
+    // altında.
+    m_urunKategorileri = new ProductCategoryPage(m_api);
+    const int urunKategoriSayfasi = m_pages->addWidget(m_urunKategorileri);
+    m_pageReloaders.insert(urunKategoriSayfasi,
+                           [this] { m_urunKategorileri->yenile(); });
+
+    m_urunFormu = new ProductEditForm(m_api);
+    const int urunFormuSayfasi = m_pages->addWidget(m_urunFormu);
+    // Form HER AÇILIŞTA temiz geliyor: sayfa yığınında kaldığı için
+    // önceki ürünün alanları içinde duruyordu.
+    m_pageReloaders.insert(urunFormuSayfasi, [this] {
+        // YARIM KALAN FORM SİLİNMİYOR.
+        //
+        // Kullanıcı ürün girerken başka bir sayfaya geçip dönebiliyor —
+        // sipariş geldi, kalem açması gerekti. Her dönüşte form
+        // sıfırlanınca girilen her şey gidiyordu. Form yalnız
+        // KAYDEDİLDİĞİNDE temizleniyor.
+        if (m_urunFormu->doluMu()) return;
+
+        // DÜZELTME YÜKLENİRKEN ARAYA GİRİLMİYOR.
+        //
+        // "Ürünü Güncelle" önce formu düzeltme kipine alıyor, sonra
+        // sayfayı değiştiriyor. Sayfa değişimi bu kancayı çalıştırıyor
+        // ve kayıt sunucudan henüz gelmediği için form BOŞ görünüyordu:
+        // kanca onu yeni ürün sanıp sıfırlıyor, bir varyant ekliyor ve
+        // ürün kimliğini siliyordu. Sonuç: ekranda bir fazla varyant ve
+        // güncelleme yerine yeni kayıt.
+        if (m_urunFormu->duzeltmeKipinde()) return;
+
+        // MENÜDEN GELİNİYORSA elde satıcı kimliği yok; form onu kendi
+        // çözüyor. Önceki hâlinde bu yolda hiçbir şey yüklenmiyor ve
+        // bütün kutular sessizce boş kalıyordu.
+        if (m_sellerIdForNewItem.isEmpty()) {
+            m_urunFormu->yeniUrun();
+            return;
+        }
+        m_urunFormu->yeniUrun(m_sellerIdForNewItem);
+    });
+
+    auto *cokluUrun = new PendingPage(
+        QString::fromUtf8("Çoklu Ürün Ekle"),
+        QString::fromUtf8("Bu sayfa henüz hazır değil."),
+        QString::fromUtf8(
+            "Birden çok ürünü tek seferde tanımlamak için tasarlanacak. "
+            "Şimdilik ürünler Tekil Ürün Ekle sayfasından açılıyor."));
+    const int cokluUrunSayfasi = m_pages->addWidget(cokluUrun);
+
+    m_urunler = new ProductListPage(m_api);
+    const int anaUrunlerSayfasi = m_pages->addWidget(m_urunler);
+    m_pageReloaders.insert(anaUrunlerSayfasi,
+                           [this] { m_urunler->yenile(); });
+
+    // PAZARYERİ ÜRÜNLERİ SAYFASI ARTIK GERÇEK (change 20 · 8.6).
+    //
+    // Önce açıklamalı bir bekleme sayfasıydı: ilanlar çekilemiyordu.
+    // Artık bağlanmamış ilanlar listeleniyor ve ana ürüne bağlanıyor.
+    //
+    // BAĞLAMA İŞİ ÖNEMLİ: pazaryerindeki ilanların çoğu bizden önce
+    // açılmış durumda ve onları silip yeniden açmak söz konusu değil.
+    // Sipariş geldiğinde stoğun düşebilmesi de bu bağa bakıyor:
+    // sipariş satırı ilana, ilan ürüne, ürün kaleme bağlı.
+    m_pazaryeriUrunleri = new UnlinkedListingsPage(m_api);
+    const int pazaryeriUrunSayfasi = m_pages->addWidget(m_pazaryeriUrunleri);
+    m_pageReloaders.insert(pazaryeriUrunSayfasi,
+                           [this] { m_pazaryeriUrunleri->yenile(); });
+
+    // ── Aktarım Şablonları (change 19) ──
+    //
+    // TEK SAYFA: form alanları kanaldan geliyor ve sayfa hangi kanalı
+    // göstereceğini menüden öğreniyor.
+    m_aktarimSablonlari = new TransferTemplatePage(m_api);
+    const int sablonSayfasi = m_pages->addWidget(m_aktarimSablonlari);
+    m_pageReloaders.insert(sablonSayfasi,
+                           [this] { m_aktarimSablonlari->yenile(); });
+    Q_ASSERT(sablonSayfasi == kAktarimSablonlari);
+    if (sablonSayfasi != kAktarimSablonlari) {
+        qWarning("aktarim sablonlari sayfasinin yeri kaydi: %d",
+                 sablonSayfasi);
+    }
+
+    Q_ASSERT(urunKategoriSayfasi == kUrunKategorileri);
+    Q_ASSERT(urunFormuSayfasi == kTekilUrunEkle);
+    Q_ASSERT(cokluUrunSayfasi == kCokluUrunEkle);
+    Q_ASSERT(anaUrunlerSayfasi == kAnaUrunler);
+    Q_ASSERT(pazaryeriUrunSayfasi == kPazaryeriUrunleri);
+    if (urunKategoriSayfasi != kUrunKategorileri ||
+        urunFormuSayfasi != kTekilUrunEkle ||
+        cokluUrunSayfasi != kCokluUrunEkle ||
+        anaUrunlerSayfasi != kAnaUrunler ||
+        pazaryeriUrunSayfasi != kPazaryeriUrunleri) {
+        qWarning("urun sayfalarinin yeri kaydi: kategori=%d tekil=%d "
+                 "coklu=%d ana=%d pazaryeri=%d",
+                 urunKategoriSayfasi, urunFormuSayfasi, cokluUrunSayfasi,
+                 anaUrunlerSayfasi, pazaryeriUrunSayfasi);
+    }
+
+    // Ürün listesinden forma geçişler.
+    connect(m_urunler, &ProductListPage::yeniUrunIstendi, this,
+            [this](const QString &sellerId) {
+        m_sellerIdForNewItem = sellerId;
+        m_urunFormu->yeniUrun(sellerId);
+        m_pages->setCurrentIndex(kTekilUrunEkle);
+    });
+    connect(m_urunler, &ProductListPage::urunDuzeltmeIstendi, this,
+            [this](const QString &sellerId, const QString &productId) {
+        m_sellerIdForNewItem = sellerId;
+        m_urunFormu->urunuDuzelt(sellerId, productId);
+        m_pages->setCurrentIndex(kTekilUrunEkle);
+    });
+    // "DETAYA GİT" ÜRÜNÜ DETAY KİPİNDE AÇIYOR.
+    //
+    // Aynı form ama ürün artık yayında: kategori, sistem kodu, barkod
+    // ve satıcı kodu kilitli, pazaryeri kurulum kutusu yok, üstte iki
+    // sekme var.
+    connect(m_urunler, &ProductListPage::urunDetayiIstendi, this,
+            [this](const QString &sellerId, const QString &productId) {
+        m_sellerIdForNewItem = sellerId;
+        m_urunFormu->urunDetayiniAc(sellerId, productId);
+        m_pages->setCurrentIndex(kTekilUrunEkle);
+    });
+    // Kaydettikten sonra listeye dönülüyor: kullanıcı eklediği ürünü
+    // listede görmek zorunda.
+    connect(m_urunFormu, &ProductEditForm::kaydedildi, this, [this] {
+        m_urunler->yenile();
+        m_pages->setCurrentIndex(kAnaUrunler);
+    });
+    connect(m_urunFormu, &ProductEditForm::vazgecildi, this, [this] {
+        m_pages->setCurrentIndex(kAnaUrunler);
+    });
+    // ŞABLONSUZ SATICI KISA YOLU: kullanıcı formu terk edip menüde
+    // şablon ekranını aramak zorunda kalıyordu.
+    connect(m_urunFormu, &ProductEditForm::aktarimSablonlariIstendi, this,
+            [this] { navigateTo(kAktarimSablonlari); });
+    connect(m_urunFormu, &ProductEditForm::yeniKalemIstendi, this,
+            [this](const QString &sellerId) {
+        m_kalemFormuDonus = kTekilUrunEkle;
+        kalemFormunuAc(sellerId, QString());
+    });
+
+    aktarimSablonMenusunuYukle();
+
+    // Menüdeki sabit sayıyla gerçek yer AYNI OLMAK ZORUNDA. Kaydığında
+    // menü sessizce başka bir sayfayı açar; burada yüksek sesle söylüyor.
+    Q_ASSERT(uretimRaporuSayfasi == kUretimRaporu);
+    Q_ASSERT(tedarikRaporuSayfasi == kTedarikRaporu);
+    if (uretimRaporuSayfasi != kUretimRaporu ||
+        tedarikRaporuSayfasi != kTedarikRaporu) {
+        qWarning("rapor sayfalarinin yeri kaydi: uretim=%d (beklenen %d), "
+                 "tedarik=%d (beklenen %d)",
+                 uretimRaporuSayfasi, kUretimRaporu,
+                 tedarikRaporuSayfasi, kTedarikRaporu);
+    }
+
+    // Hareket yazıldı: kullanıcı o kalemin düzeltme sayfasına gidiyor.
+    //
+    // Girdiği tedarikçi, marka, maliyet ve KDV oranı kalemin üstünde son
+    // kullanılan değer olarak duruyor; kullanıcı bunu kendi gözüyle
+    // görüyor. Hareket geçmişi de o sayfada, yeni satır listede.
+    connect(m_itemMovement, &ItemMovementPage::kaydedildi, this,
+            [this](const QString &itemId, const QString &sellerId) {
+        m_kalemFormuDonus = 2;
+        kalemFormunuAc(sellerId, itemId);
+        if (m_itemList) m_itemList->yenile();
+        if (m_itemGroups) m_itemGroups->yenile();
+    });
+
+    // Kalem listesindeki "Düzelt" düğmesinden forma geçiş.
+    connect(m_itemList, &ItemListPage::kalemDuzenlemeIstendi, this,
+            [this](const QString &sellerId, const QString &itemId) {
+        m_kalemFormuDonus = 2;
+        kalemFormunuAc(sellerId, itemId);
+    });
+
+    // Kalem listesindeki "+ Yeni Kalem" düğmesinden forma geçiş. Satıcı
+    // listede seçili olduğu için forma veriliyor ve satıcı satırı çıkmıyor.
+    connect(m_itemList, &ItemListPage::yeniKalemIstendi, this,
+            [this](const QString &sellerId) {
+        m_kalemFormuDonus = 2;
+        kalemFormunuAc(sellerId, QString());
+    });
+}
+
+// aktarimSablonMenusunuYukle, Aktarım Şablonları alt menüsünü BAĞLI
+// KANALLARDAN kurar.
+//
+// KANAL ADI KODA YAZILMIYOR: satırlar sunucunun döndüğü platform
+// listesinden üretiliyor. Beşinci kanal bağlandığında bu kod
+// değişmiyor.
+void MainWindow::aktarimSablonMenusunuYukle()
+{
+    if (!m_sablonMenuLay) return;
+
+    m_api->listPlatforms([this](bool ok, QJsonArray platformlar) {
+        if (!m_sablonMenuLay) return;
+
+        // Bekleme satırı ve önceki satırlar siliniyor.
+        while (QLayoutItem *p = m_sablonMenuLay->takeAt(0)) {
+            if (QWidget *w = p->widget()) {
+                w->hide();
+                w->deleteLater();
+            }
+            delete p;
+        }
+
+        int eklenen = 0;
+        if (ok) {
+            for (const auto &v : platformlar) {
+                const QJsonObject pl = v.toObject();
+                if (!pl["can_connect"].toBool()) continue;
+                const QString kod = pl["key"].toString();
+                const QString ad = pl["label"].toString().isEmpty()
+                                       ? kod : pl["label"].toString();
+
+                auto *btn = new QPushButton;
+                btn->setObjectName("menuBtn");
+                auto *bLay = new QHBoxLayout(btn);
+                bLay->setContentsMargins(14, 0, 12, 0);
+                bLay->setSpacing(0);
+
+                auto *yazi = new QLabel(ad);
+                yazi->setObjectName("leafText");
+                yazi->setStyleSheet(
+                    "color: #CFD8DC; background: transparent;"
+                    "font-size: 13px; font-weight: 500;");
+                yazi->setAttribute(Qt::WA_TransparentForMouseEvents);
+                bLay->addWidget(yazi);
+                bLay->addStretch();
+
+                connect(btn, &QPushButton::clicked, this,
+                        [this, kod, ad] {
+                    m_aktarimSablonlari->kanaliAc(
+                        kod, ad, m_sellerIdForNewItem);
+                    navigateTo(kAktarimSablonlari);
+                });
+
+                m_sablonMenuLay->addWidget(btn);
+                ++eklenen;
+            }
+        }
+
+        if (eklenen == 0) {
+            // BOŞ LİSTE YAZIYLA SÖYLENİYOR: boş bir alt menü "menü
+            // bozuk" diye okunuyor.
+            auto *bos = new QLabel(QString::fromUtf8(
+                "   bağlı kanal yok"));
+            bos->setStyleSheet(
+                "color: rgba(255,255,255,0.45); background: transparent;"
+                "font-size: 12px; padding: 6px 0px;");
+            m_sablonMenuLay->addWidget(bos);
+        }
+    });
+}
+
+// kalemFormunuAc, kalem formu sayfasını kurup o sayfaya geçer.
+//
+// Form her açılışta YENİDEN kuruluyor: eski form siliniyor, kabın içine
+// temizi konuyor. Böylece yarım kalmış bir kayıt bir sonraki açılışa
+// sızmıyor ve "formu sıfırla" diye hataya açık bir iş yazılmıyor.
+// tekilUrunFormunuAc, menüden "Tekil Ürün Ekle" seçildiğinde çalışıyor.
+//
+// DÜZELTME KİPİNDEN ÇIKARIYOR. Form sayfa yığınında TEK bir örnek
+// olarak duruyor: "Ürünü Güncelle" onu düzeltme kipine alıyor ve
+// kullanıcı başka bir sayfaya gidip menüden "Tekil Ürün Ekle" dediğinde
+// o kip olduğu gibi duruyordu — ekranda bir önceki ürünün bilgileri ve
+// "Sistemde Güncelle" düğmeleri açılıyordu.
+//
+// YARIM KALAN YENİ ÜRÜN SİLİNMİYOR. Kullanıcı ürün girerken sipariş
+// gelip başka sayfaya geçebiliyor; dönüşte girdiği her şeyin gitmesi
+// kabul edilemez. Bu yüzden yalnız DÜZELTME kipi sıfırlanıyor, yarım
+// kalan yeni ürün formu olduğu gibi kalıyor.
+void MainWindow::tekilUrunFormunuAc()
+{
+    if (m_urunFormu && m_urunFormu->duzeltmeKipinde()) {
+        // SATICI KİMLİĞİ DE TEMİZLENİYOR: düzeltilen ürünün satıcısı
+        // elde kalırsa yeni ürün o satıcıya kilitli açılıyor.
+        m_sellerIdForNewItem.clear();
+        m_urunFormu->yeniUrun();
+    }
+    navigateTo(kTekilUrunEkle);
+}
+
+void MainWindow::kalemFormunuAc(const QString &sellerId, const QString &itemId)
+{
+    if (!m_kalemFormuKabi) return;
+
+    if (m_kalemFormu) {
+        m_kalemFormuLayout->removeWidget(m_kalemFormu);
+        m_kalemFormu->deleteLater();
+        m_kalemFormu = nullptr;
+    }
+
+    m_kalemFormu = itemId.isEmpty()
+        ? new ItemEditForm(m_api, sellerId)
+        : ItemEditForm::duzelt(m_api, sellerId, itemId);
+    m_kalemFormuLayout->addWidget(m_kalemFormu);
+
+    // Kaydedilince listeye dönülüyor ve liste tazeleniyor: kullanıcı
+    // kaydettiği kalemi görmek istiyor.
+    // KAYDETTİKTEN SONRA SAYFADAN ÇIKILMIYOR.
+    //
+    // Önceden listeye dönülüyordu: kullanıcı bir alanı düzeltip
+    // kaydettiğinde form kapanıyor, bir şey daha düzeltmek için aynı
+    // kalemi baştan açması gerekiyordu. Başarı haberi de düğmenin
+    // üstünde veriliyor; sayfanın kapanmasına gerek yok.
+    //
+    // Listeler yine de tazeleniyor: arkadaki sayfa bayat kalmıyor.
+    connect(m_kalemFormu, &ItemEditForm::kaydedildi, this,
+            [this](const QJsonObject &kalem) {
+        if (m_itemList) m_itemList->yenile();
+        if (m_itemGroups) m_itemGroups->yenile();
+        if (m_itemGroupDetail) m_itemGroupDetail->yenile();
+
+        // ÜRÜN FORMUNDAN GELİNDİYSE açılan kalem ürüne BAĞLANIYOR.
+        // Kullanıcı kalemi zaten bağlamak için açmıştı; dönüşte onu
+        // bir de elle aratmak boşuna iş.
+        if (m_kalemFormuDonus == kTekilUrunEkle && m_urunFormu) {
+            m_urunFormu->yeniAcilanKalemiBagla(kalem);
+        }
+    });
+
+    // İçerik kutusunda satır değişti: arkadaki listeler bayatlamasın.
+    connect(m_kalemFormu, &ItemEditForm::icerikDegisti, this, [this] {
+        if (m_itemList) m_itemList->yenile();
+        if (m_itemGroups) m_itemGroups->yenile();
+        if (m_itemGroupDetail) m_itemGroupDetail->yenile();
+    });
+
+    // Vazgeçilince hiçbir şey tazelenmiyor, yalnız geri dönülüyor.
+    connect(m_kalemFormu, &ItemEditForm::vazgecildi, this,
+            [this] { navigateTo(m_kalemFormuDonus); });
+
+    navigateTo(19);
 }
 
 QWidget *MainWindow::makePlaceholder(const QString &title,
@@ -2165,4 +2867,13 @@ void MainWindow::onSessionExpired()
     login->show();
     this->close();
     this->deleteLater();
+}
+
+void MainWindow::geriGit()
+{
+    if (m_gezintiGecmisi.isEmpty()) return;
+    const int hedef = m_gezintiGecmisi.takeLast();
+    m_geriGidiyor = true;
+    m_pages->setCurrentIndex(hedef);
+    if (m_geriBtn) m_geriBtn->setVisible(!m_gezintiGecmisi.isEmpty());
 }

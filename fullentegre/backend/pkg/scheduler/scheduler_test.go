@@ -20,7 +20,7 @@ func logger() *zap.Logger {
 }
 
 // Açılışta bir kez hemen çalışmalı: kullanıcı ilk turu beklememeli.
-func TestAcilistaHemenCalisiyor(t *testing.T) {
+func TestRunsImmediatelyOnStart(t *testing.T) {
 	var n atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -39,7 +39,7 @@ func TestAcilistaHemenCalisiyor(t *testing.T) {
 
 // Bir turdaki PANİK zamanlayıcıyı düşürmemeli; düşerse sipariş çekme
 // sessizce durur ve panel bayatlar.
-func TestPanikZamanlayiciyiDusurmuyor(t *testing.T) {
+func TestPanicDoesNotStopScheduler(t *testing.T) {
 	var n atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -59,7 +59,7 @@ func TestPanikZamanlayiciyiDusurmuyor(t *testing.T) {
 }
 
 // Hata turu durdurmamalı; sonraki turda devam edilmeli.
-func TestHataTuruDurdurmuyor(t *testing.T) {
+func TestErrorDoesNotStopScheduler(t *testing.T) {
 	var n atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -78,22 +78,22 @@ func TestHataTuruDurdurmuyor(t *testing.T) {
 	}
 }
 
-func TestContextKapanincaDuruyor(t *testing.T) {
+func TestStopsWhenContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // baştan kapalı
 
-	bitti := make(chan struct{})
+	done := make(chan struct{})
 	s := scheduler.New("test", time.Millisecond, func(context.Context) error {
 		return nil
 	}, logger())
 
 	go func() {
 		s.Run(ctx)
-		close(bitti)
+		close(done)
 	}()
 
 	select {
-	case <-bitti:
+	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Error("context kapandığında zamanlayıcı durmalı")
 	}

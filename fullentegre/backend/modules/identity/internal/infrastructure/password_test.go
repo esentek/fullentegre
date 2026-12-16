@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestHashDogrula(t *testing.T) {
+func TestHashAndVerify(t *testing.T) {
 	h := Pbkdf2Hasher{}
 
 	cred, err := h.Hash("gizli-sifre")
@@ -29,7 +29,7 @@ func TestHashDogrula(t *testing.T) {
 }
 
 // Aynı şifre iki kez özütlendiğinde tuz farklı olduğu için özüt de farklı olmalı.
-func TestAyniSifreFarkliOzut(t *testing.T) {
+func TestSamePasswordProducesDifferentHash(t *testing.T) {
 	h := Pbkdf2Hasher{}
 
 	a, _ := h.Hash("ayni-sifre")
@@ -49,7 +49,7 @@ func TestAyniSifreFarkliOzut(t *testing.T) {
 }
 
 // Düz metin şifre Credential'da hiçbir biçimde tutulmamalı.
-func TestDuzMetinSaklanmaz(t *testing.T) {
+func TestStoresNoPlaintextPassword(t *testing.T) {
 	h := Pbkdf2Hasher{}
 	cred, _ := h.Hash("acik-sifre-123")
 

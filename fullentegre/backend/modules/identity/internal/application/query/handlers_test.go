@@ -96,7 +96,7 @@ func seedUser(t *testing.T, users *mockUsers, id, firstName, lastName string, ro
 func TestListUsers(t *testing.T) {
 	users := newMockUsers()
 	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleAdmin, nil)
-	seedUser(t, users, "u2", "Ayse", "Yilmaz", domain.RoleDepo, nil)
+	seedUser(t, users, "u2", "Ayse", "Yilmaz", domain.RoleWarehouse, nil)
 
 	h := NewListUsersHandler(users)
 
@@ -227,7 +227,7 @@ func TestCheckPermissionAdminSkipsRepo(t *testing.T) {
 	if _, err := h.Handle(context.Background(), &CheckPermissionRequest{
 		UserID: "yok-boyle-bir-kullanici",
 		Role:   domain.RoleAdmin,
-		Want:   domain.PanelAyarlar,
+		Want:   domain.PanelSettings,
 	}); err != nil {
 		t.Errorf("admin her panele erişmeli: %v", err)
 	}
@@ -235,13 +235,13 @@ func TestCheckPermissionAdminSkipsRepo(t *testing.T) {
 
 func TestCheckPermissionGranted(t *testing.T) {
 	users := newMockUsers()
-	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleDepo,
-		[]domain.Permission{domain.PanelUrun, domain.PanelSiparisler})
+	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleWarehouse,
+		[]domain.Permission{domain.PanelCatalog, domain.PanelOrders})
 
 	h := NewCheckPermissionHandler(users)
 
 	if _, err := h.Handle(context.Background(), &CheckPermissionRequest{
-		UserID: "u1", Role: domain.RoleDepo, Want: domain.PanelUrun,
+		UserID: "u1", Role: domain.RoleWarehouse, Want: domain.PanelCatalog,
 	}); err != nil {
 		t.Errorf("izin verilmiş panele erişilememeli: %v", err)
 	}
@@ -249,13 +249,13 @@ func TestCheckPermissionGranted(t *testing.T) {
 
 func TestCheckPermissionDenied(t *testing.T) {
 	users := newMockUsers()
-	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleDepo,
-		[]domain.Permission{domain.PanelUrun})
+	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleWarehouse,
+		[]domain.Permission{domain.PanelCatalog})
 
 	h := NewCheckPermissionHandler(users)
 
 	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
-		UserID: "u1", Role: domain.RoleDepo, Want: domain.PanelAyarlar,
+		UserID: "u1", Role: domain.RoleWarehouse, Want: domain.PanelSettings,
 	})
 	if !apperr.IsForbidden(err) {
 		t.Errorf("izinsiz panel KindForbidden döndürmeli: %v", err)
@@ -266,7 +266,7 @@ func TestCheckPermissionUserGone(t *testing.T) {
 	h := NewCheckPermissionHandler(newMockUsers())
 
 	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
-		UserID: "yok", Role: domain.RoleDepo, Want: domain.PanelUrun,
+		UserID: "yok", Role: domain.RoleWarehouse, Want: domain.PanelCatalog,
 	})
 	if !apperr.IsForbidden(err) {
 		t.Errorf("silinmiş kullanıcı KindForbidden döndürmeli: %v", err)

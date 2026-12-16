@@ -123,25 +123,25 @@ func (s *Server) Test(req *http.Request, timeout ...int) (*http.Response, error)
 //   - Açık isteklere shutdownTimeout kadar süre veriliyor
 //   - Süre dolarsa zorla kapatılıyor
 func (s *Server) Run(ctx context.Context) error {
-	// hata kanalı: arka plandaki sunucu hata döndürürse buraya yazıyor.
-	hata := make(chan error, 1)
+	// errCh kanalı: arka plandaki sunucu hata döndürürse buraya yazıyor.
+	errCh := make(chan error, 1)
 
 	// Sunucuyu arka planda başlat. go func() yeni bir goroutine (hafif iş
 	// parçacığı) açıyor — böylece Run fonksiyonu bloklanmıyor.
 	go func() {
-		adres := fmt.Sprintf(":%d", s.port)
-		s.log.Info("HTTP sunucusu başlıyor", zap.String("adres", adres))
-		if err := s.app.Listen(adres); err != nil {
-			hata <- err
+		addr := fmt.Sprintf(":%d", s.port)
+		s.log.Info("HTTP sunucusu başlıyor", zap.String("adres", addr))
+		if err := s.app.Listen(addr); err != nil {
+			errCh <- err
 			return
 		}
-		hata <- nil
+		errCh <- nil
 	}()
 
 	// İki olaydan hangisi önce gelirse ona göre davran.
 	select {
 	// Sunucu kendi kendine hata verdiyse (port zaten kullanılıyorsa mesela):
-	case err := <-hata:
+	case err := <-errCh:
 		if err != nil {
 			return fmt.Errorf("HTTP sunucusu başlatılamadı: %w", err)
 		}
@@ -164,28 +164,58 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
-// errorHandler, bir istek hata döndürdüğünde kullanıcıya ne döneceğini belirliyor.
-// 500 ve üstü hatalar log'a yazılıyor (sunucu hatası).
-// Kullanıcıya detay verilmiyor, sadece "beklenmeyen bir hata oluştu" mesajı dönüyor.
+// errorHandler, bir istek hata döndürdüğünde kullanıcıya ne döneceğini
+// belirliyor.
+//
+// BURAYA YALNIZ ÇERÇEVENİN kendi hataları düşüyor: olmayan bir yol (404),
+// yanlış yöntem (405), çözülemeyen gövde (400) ve beklenmeyen çökmeler
+// (500). Uygulamanın kendi hataları (apperr) buraya gelmiyor; onların
+// kendi kodu ve Türkçe mesajı var.
+//
+// HEPSİ LOG'A YAZILIYOR, yalnız 500'ler değil. Önceden 4xx sessizce
+// geçiyordu ve kullanıcı "beklenmeyen bir hata oluştu" görüp sunucuda
+// hiçbir iz bulunamıyordu: olmayan bir uca yapılan istekle gerçek bir
+// çökme ayırt edilemiyordu.
 func errorHandler(log *zap.Logger) fiber.ErrorHandler {
 	return func(c *fiber.Ctx, err error) error {
-		kod := fiber.StatusInternalServerError
+		status := fiber.StatusInternalServerError
 		var fe *fiber.Error
 		if errors.As(err, &fe) {
-			kod = fe.Code
+			status = fe.Code
 		}
 
-		if kod >= 500 {
-			log.Error("istek başarısız",
-				zap.String("yol", c.Path()),
-				zap.String("yontem", c.Method()),
-				zap.Int("durum", kod),
-				zap.Error(err))
+		fields := []zap.Field{
+			zap.String("yol", c.Path()),
+			zap.String("yontem", c.Method()),
+			zap.Int("durum", status),
+			zap.Error(err),
+		}
+		if status >= 500 {
+			log.Error("istek başarısız", fields...)
+		} else {
+			// Uyarı seviyesi: sunucu çökmedi ama istek de işlenmedi.
+			log.Warn("istek işlenemedi", fields...)
 		}
 
-		return c.Status(kod).JSON(fiber.Map{
-			"code":    "internal_error",
-			"message": "beklenmeyen bir hata oluştu",
+		// MESAJ DURUMA GÖRE. "Beklenmeyen bir hata oluştu" yalnız gerçek
+		// bir çökmede doğru; olmayan bir uca yapılan istekte kullanıcıyı
+		// da bizi de yanlış yere bakmaya gönderiyordu.
+		codeName, message := "internal_error", "beklenmeyen bir hata oluştu"
+		switch status {
+		case fiber.StatusNotFound:
+			codeName, message = "not_found", "istenen uç bulunamadı"
+		case fiber.StatusMethodNotAllowed:
+			codeName, message = "method_not_allowed",
+				"bu uç bu yöntemle çağrılamıyor"
+		case fiber.StatusBadRequest:
+			codeName, message = "bad_request", "istek okunamadı"
+		case fiber.StatusRequestEntityTooLarge:
+			codeName, message = "payload_too_large", "istek gövdesi çok büyük"
+		}
+
+		return c.Status(status).JSON(fiber.Map{
+			"code":    codeName,
+			"message": message,
 		})
 	}
 }

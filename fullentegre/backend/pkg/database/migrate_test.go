@@ -14,7 +14,7 @@ import (
 )
 
 // Senaryo: uygulanacak adım yok -> hata değil.
-func TestMigrateSifirModulBasarili(t *testing.T) {
+func TestMigrateWithNoModulesSucceeds(t *testing.T) {
 	res, err := Migrate("postgres://kullanilmiyor", nil)
 	if err != nil {
 		t.Fatalf("sıfır modül hata vermemeli, verdi: %v", err)
@@ -27,7 +27,7 @@ func TestMigrateSifirModulBasarili(t *testing.T) {
 	}
 }
 
-func TestMigrateBosDilimBasarili(t *testing.T) {
+func TestMigrateWithEmptySliceSucceeds(t *testing.T) {
 	res, err := Migrate("postgres://kullanilmiyor", []ModuleMigrations{})
 	if err != nil {
 		t.Fatalf("boş dilim hata vermemeli, verdi: %v", err)
@@ -37,7 +37,7 @@ func TestMigrateBosDilimBasarili(t *testing.T) {
 	}
 }
 
-func TestMigrateModulAdiBos(t *testing.T) {
+func TestMigrateRejectsEmptyModuleName(t *testing.T) {
 	_, err := Migrate("postgres://kullanilmiyor", []ModuleMigrations{
 		{Module: "", Files: fstest.MapFS{}},
 	})
@@ -46,7 +46,7 @@ func TestMigrateModulAdiBos(t *testing.T) {
 	}
 }
 
-func TestMigrateDosyaSistemiNil(t *testing.T) {
+func TestMigrateRejectsNilFileSystem(t *testing.T) {
 	_, err := Migrate("postgres://kullanilmiyor", []ModuleMigrations{
 		{Module: "order", Files: nil},
 	})
@@ -59,9 +59,9 @@ func TestMigrateDosyaSistemiNil(t *testing.T) {
 }
 
 // Hata mesajı bağlantı dizesindeki şifreyi içermemeli (ADR-0036).
-func TestMigrateHataSifreIcermiyor(t *testing.T) {
-	const sifre = "cok-gizli-sifre-98765"
-	url := "postgres://kullanici:" + sifre + "@olmayan-sunucu:5432/veritabani"
+func TestMigrateErrorHidesPassword(t *testing.T) {
+	const password = "cok-gizli-sifre-98765"
+	url := "postgres://kullanici:" + password + "@olmayan-sunucu:5432/veritabani"
 
 	_, err := Migrate(url, []ModuleMigrations{
 		{Module: "order", Files: fstest.MapFS{
@@ -72,7 +72,7 @@ func TestMigrateHataSifreIcermiyor(t *testing.T) {
 	if err == nil {
 		t.Skip("bağlantı beklenmedik şekilde kuruldu; bu test bağlantısız ortam için")
 	}
-	if strings.Contains(err.Error(), sifre) {
+	if strings.Contains(err.Error(), password) {
 		t.Errorf("hata mesajı şifreyi içeriyor: %v", err)
 	}
 	if strings.Contains(err.Error(), url) {
@@ -80,15 +80,15 @@ func TestMigrateHataSifreIcermiyor(t *testing.T) {
 	}
 }
 
-func TestGizle(t *testing.T) {
-	const sifre = "gizli123"
-	url := "postgres://user:" + sifre + "@host:5432/db"
+func TestRedact(t *testing.T) {
+	const password = "gizli123"
+	url := "postgres://user:" + password + "@host:5432/db"
 
-	err := gizle(errors.New("baglanti hatasi: "+url+" erisilemedi"), url)
+	err := redact(errors.New("baglanti hatasi: "+url+" erisilemedi"), url)
 	if err == nil {
 		t.Fatal("nil döndü, hata bekleniyordu")
 	}
-	if strings.Contains(err.Error(), sifre) {
+	if strings.Contains(err.Error(), password) {
 		t.Errorf("şifre maskelenmedi: %v", err)
 	}
 	if !strings.Contains(err.Error(), "****") {
@@ -96,8 +96,8 @@ func TestGizle(t *testing.T) {
 	}
 }
 
-func TestGizleNil(t *testing.T) {
-	if err := gizle(nil, "postgres://a:b@c/d"); err != nil {
+func TestRedactNilError(t *testing.T) {
+	if err := redact(nil, "postgres://a:b@c/d"); err != nil {
 		t.Errorf("nil hata nil dönmeli, aldığım: %v", err)
 	}
 }

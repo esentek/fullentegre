@@ -60,17 +60,17 @@ type SyncOrdersResult struct {
 	MissingSkipped bool
 }
 
-// ilkBaglantiPenceresi, pazaryeri geçmiş sınırını beyan etmediğinde
+// firstConnectWindow, pazaryeri geçmiş sınırını beyan etmediğinde
 // kullanılan öntanımlı. Kısa tutuluyor: beyan etmeyen adapter'da geniş
 // pencere istemek ilk açılışta gereksiz yük.
-const ilkBaglantiPenceresi = 7 * 24 * time.Hour
+const firstConnectWindow = 7 * 24 * time.Hour
 
-// cakismaPayi, pencere başının geriye çekildiği pay.
+// overlapMargin, pencere başının geriye çekildiği pay.
 //
 // Niçin var: imleç yazıldığı an ile pazaryerinin o siparişi listeye
 // koyduğu an aynı değil. Pay olmazsa tam sınırda duran sipariş iki turun
 // arasına düşüp hiç görünmüyor. Tekrar işlemek zararsız (ADR-0019).
-const cakismaPayi = 5 * time.Minute
+const overlapMargin = 5 * time.Minute
 
 // SyncOrdersHandler, bir çekme turunu yürütür.
 type SyncOrdersHandler struct {
@@ -142,7 +142,7 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 
 	// Kapalı SİPARİŞ listesi yalnız açık siparişimiz varken soruluyor;
 	// yoksa sorulacak bir şey yok.
-	siparisSorulacak := !req.ClosedOnly || !oldest.IsZero()
+	fetchOrders := !req.ClosedOnly || !oldest.IsZero()
 
 	// İADE TALEBİ AÇIK SİPARİŞTEN BAĞIMSIZ.
 	//
@@ -151,10 +151,10 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 	// siparişin yoksa sorma" kuralı buraya uygulanırsa o talepler hiç
 	// görünmez. Bu yüzden iadenin kendi imleci ve kendi penceresi var
 	// (design.md bölüm 8).
-	_, iadeVar := h.claims[req.Marketplace]
-	iadeSorulacak := iadeVar && req.ClosedOnly
+	_, hasClaimFetcher := h.claims[req.Marketplace]
+	fetchClaims := hasClaimFetcher && req.ClosedOnly
 
-	if !siparisSorulacak && !iadeSorulacak {
+	if !fetchOrders && !fetchClaims {
 		// Hiçbir iş yok; kimlik bilgisi bile çözülmüyor.
 		return &SyncOrdersResult{Skipped: true}, nil
 	}
@@ -165,14 +165,14 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 	}
 
 	var claimErr error
-	var claimYazilan int
-	if iadeSorulacak {
-		claimYazilan, claimErr = h.syncClaims(ctx, req, creds)
+	var claimsApplied int
+	if fetchClaims {
+		claimsApplied, claimErr = h.syncClaims(ctx, req, creds)
 	}
 
-	if !siparisSorulacak {
+	if !fetchOrders {
 		// Yalnız iade soruldu; sipariş listesi için sorulacak bir şey yok.
-		return &SyncOrdersResult{Fetched: claimYazilan, Skipped: true}, claimErr
+		return &SyncOrdersResult{Fetched: claimsApplied, Skipped: true}, claimErr
 	}
 
 	caps := fetcher.Capabilities()
@@ -186,15 +186,15 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 
 	// Siparişler tek tek yazılıyor: biri patlarsa diğerleri yazılmış kalsın.
 	// Aynı sipariş tekrar geldiğinde çoğalmıyor (depo idempotent).
-	yazilan := 0
-	var basarisiz []string
+	saved := 0
+	var failed []string
 	for _, o := range res.Orders {
 		if err := h.repo.Upsert(ctx, o); err != nil {
 			// Bir siparişin yazılamaması turu durdurmuyor.
-			basarisiz = append(basarisiz, o.MarketplaceOrderNo())
+			failed = append(failed, o.MarketplaceOrderNo())
 			continue
 		}
-		yazilan++
+		saved++
 	}
 
 	// KAYIP PAKET TESPİTİ — yalnız TUR TEMİZ BİTTİYSE.
@@ -230,7 +230,7 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 		if res.CoveredSince.IsZero() {
 			missingSkipped = true
 		} else if _, err := h.repo.MarkMissing(ctx, req.SellerID, req.Marketplace,
-			gorulenPaketler(res.Orders, res.Reports),
+			seenPackages(res.Orders, res.Reports),
 			res.CoveredSince, time.Now().UTC()); err != nil {
 			return nil, err
 		}
@@ -242,18 +242,18 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 	if claimErr != nil && fetchErr == nil {
 		fetchErr = claimErr
 	}
-	yazilan += claimYazilan
+	saved += claimsApplied
 
 	// Kalemsiz durum bildirimleri siparişlerden SONRA uygulanıyor: aynı
 	// turda hem yeni paket gelip hem onun durumu bildirilmiş olabilir ve
 	// bildirimin var olan kaydı bulması gerekiyor.
 	if len(res.Reports) > 0 {
-		degisen, err := h.repo.ApplyStatusReports(ctx,
+		changed, err := h.repo.ApplyStatusReports(ctx,
 			req.SellerID, req.Marketplace, res.Reports)
 		if err != nil {
 			return nil, err
 		}
-		yazilan += degisen
+		saved += changed
 	}
 
 	// Kalemsiz paketlerin ürün bilgisi tamamlanıyor.
@@ -291,7 +291,7 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 	}
 
 	out := &SyncOrdersResult{
-		Fetched: yazilan, Failed: basarisiz, HasMore: res.HasMore,
+		Fetched: saved, Failed: failed, HasMore: res.HasMore,
 		MissingSkipped: missingSkipped,
 	}
 	if fetchErr != nil {
@@ -303,7 +303,7 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 	return out, nil
 }
 
-// gorulenPaketler, bir turda pazaryerinden DÖNEN paket numaralarını
+// seenPackages, bir turda pazaryerinden DÖNEN paket numaralarını
 // toplar.
 //
 // İki kaynaktan: tam gövdeli siparişlerin paketleri ve kalemsiz durum
@@ -311,13 +311,13 @@ func (h *SyncOrdersHandler) Handle(ctx context.Context, req *SyncOrdersRequest) 
 //
 // Numarası olmayan paket listeye girmiyor; kayıp tespiti zaten onları
 // aday saymıyor.
-func gorulenPaketler(orders []*domain.Order,
+func seenPackages(orders []*domain.Order,
 	reports []application.PackageStatusReport) []string {
 	out := make([]string, 0, len(orders)+len(reports))
 	for _, o := range orders {
 		for _, p := range o.Packages() {
-			if no := p.MarketplacePackageID(); no != "" {
-				out = append(out, no)
+			if pkgNo := p.MarketplacePackageID(); pkgNo != "" {
+				out = append(out, pkgNo)
 			}
 		}
 	}
@@ -329,17 +329,17 @@ func gorulenPaketler(orders []*domain.Order,
 	return out
 }
 
-// iadeIsi, iade talebi turunun imleç defterindeki adı. Kapalı sipariş
+// claimsJob, iade talebi turunun imleç defterindeki adı. Kapalı sipariş
 // turundan AYRI bir defter: ikisi aynı imleci paylaşsa, sipariş turunun
 // ilerlemesi iadenin penceresini kapatırdı.
-const iadeIsi = "claims"
+const claimsJob = "claims"
 
-// iadeIlkPencere, iade imleci hiç yazılmamışken geriye bakılan süre.
+// claimsFirstWindow, iade imleci hiç yazılmamışken geriye bakılan süre.
 //
 // Niçin sipariş turundan kısa: iade talebinin ömrü günlerle ölçülüyor
 // (Trendyol'da 48 saatte otomatik kabul). Aylar öncesine bakmanın faydası
 // yok; ilk bağlantıda bir aylık geçmiş yeterli.
-const iadeIlkPencere = 30 * 24 * time.Hour
+const claimsFirstWindow = 30 * 24 * time.Hour
 
 // syncClaims, iade taleplerini KENDİ penceresiyle çeker ve uygular.
 //
@@ -356,7 +356,7 @@ func (h *SyncOrdersHandler) syncClaims(
 		return 0, nil
 	}
 
-	cursor, err := h.repo.LoadCursor(ctx, req.SellerID, req.Marketplace, iadeIsi)
+	cursor, err := h.repo.LoadCursor(ctx, req.SellerID, req.Marketplace, claimsJob)
 	if err != nil {
 		return 0, err
 	}
@@ -364,9 +364,9 @@ func (h *SyncOrdersHandler) syncClaims(
 	now := time.Now().UTC()
 	since := cursor.LastSynced
 	if since.IsZero() {
-		since = now.Add(-iadeIlkPencere)
+		since = now.Add(-claimsFirstWindow)
 	} else {
-		since = since.Add(-cakismaPayi)
+		since = since.Add(-overlapMargin)
 	}
 
 	reports, fetchErr := cf.FetchClaims(ctx, req.SellerID, creds,
@@ -374,9 +374,9 @@ func (h *SyncOrdersHandler) syncClaims(
 
 	// Hata olsa bile eldeki bildirimler uygulanıyor: uç sayfaların bir
 	// kısmını vermiş olabilir.
-	degisen := 0
+	changed := 0
 	if len(reports) > 0 {
-		degisen, err = h.repo.ApplyStatusReports(ctx,
+		changed, err = h.repo.ApplyStatusReports(ctx,
 			req.SellerID, req.Marketplace, reports)
 		if err != nil {
 			return 0, err
@@ -386,35 +386,35 @@ func (h *SyncOrdersHandler) syncClaims(
 	// İmleç YALNIZ tur tamamlandıysa ilerliyor. Yarıda kalan tur imleci
 	// ilerletirse atlanan talepler bir daha hiç sorulmaz (ADR-0023).
 	if fetchErr == nil {
-		if err := h.repo.SaveCursor(ctx, req.SellerID, req.Marketplace, iadeIsi,
+		if err := h.repo.SaveCursor(ctx, req.SellerID, req.Marketplace, claimsJob,
 			application.SyncCursor{LastSynced: now}); err != nil {
-			return degisen, err
+			return changed, err
 		}
 	}
-	return degisen, fetchErr
+	return changed, fetchErr
 }
 
-// kalemTamamlamaBoyu, bir turda kalemi tamamlanmaya çalışılan sipariş
+// lineFillBatchSize, bir turda kalemi tamamlanmaya çalışılan sipariş
 // sayısı.
 //
 // Niçin sınırlı: her eksik sipariş AYRI bir istek. Yüzlerce eksik varsa
 // hepsini tek turda denemek pazaryerinin hız sınırını yiyor ve asıl çekme
 // turunu geciktiriyor. Eksikler turlara yayılıyor; tamamlanan bir daha
 // sorulmadığı için iş kendiliğinden bitiyor.
-const kalemTamamlamaBoyu = 10
+const lineFillBatchSize = 10
 
 // fillMissingLines, kalemsiz paketlerin ürün bilgisini tamamlar.
 func (h *SyncOrdersHandler) fillMissingLines(
 	ctx context.Context, req *SyncOrdersRequest,
 	creds map[string]string, filler application.LineFiller,
 ) error {
-	eksik, err := h.repo.LineLessOrderNos(ctx,
-		req.SellerID, req.Marketplace, kalemTamamlamaBoyu)
-	if err != nil || len(eksik) == 0 {
+	missing, err := h.repo.LineLessOrderNos(ctx,
+		req.SellerID, req.Marketplace, lineFillBatchSize)
+	if err != nil || len(missing) == 0 {
 		return err
 	}
 
-	fills, fillErr := filler.FillLines(ctx, req.SellerID, creds, eksik)
+	fills, fillErr := filler.FillLines(ctx, req.SellerID, creds, missing)
 
 	// Hata olsa bile gelenler yazılıyor: uçların bir kısmı cevap vermiş
 	// olabilir.
@@ -450,21 +450,21 @@ func (h *SyncOrdersHandler) window(
 		since = oldest
 	}
 
-	gecmis := caps.MaxHistory
-	if gecmis <= 0 {
-		gecmis = ilkBaglantiPenceresi
+	history := caps.MaxHistory
+	if history <= 0 {
+		history = firstConnectWindow
 	}
-	taban := now.Add(-gecmis)
+	floor := now.Add(-history)
 
 	switch {
 	case since.IsZero():
 		// İlk bağlantı: ne imleç ne açık sipariş var.
-		since = taban
-	case since.Before(taban):
+		since = floor
+	case since.Before(floor):
 		// Pazaryerinin izin verdiğinden eski istenemez.
-		since = taban
+		since = floor
 	default:
-		since = since.Add(-cakismaPayi)
+		since = since.Add(-overlapMargin)
 	}
 
 	return application.SyncWindow{Since: since, Until: now, State: cursor.State}

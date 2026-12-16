@@ -17,6 +17,15 @@ type ConnectionRepository interface {
 	Create(ctx context.Context, c *domain.PlatformConnection) error
 	FindByID(ctx context.Context, id domain.ConnectionID) (*domain.PlatformConnection, error)
 	FindByBusinessPartnerID(ctx context.Context, businessPartnerID string) ([]*domain.PlatformConnection, error)
+
+	// FindConnectedByPlatform, bir pazaryerine bağlı ve DOĞRULANMIŞ
+	// bağlantıları verir.
+	//
+	// SATICIDAN BAĞIMSIZ: kategori ağacı gibi kurulum geneli veriler
+	// çekilirken "hangi satıcı" sorusunun cevabı yok — ağaç pazaryerinin
+	// kendi ağacı ve her satıcı için aynı (ADR-0047 §2).
+	FindConnectedByPlatform(ctx context.Context, platform string) (
+		[]*domain.PlatformConnection, error)
 	Update(ctx context.Context, c *domain.PlatformConnection) error
 	Delete(ctx context.Context, id domain.ConnectionID) error
 }

@@ -56,12 +56,23 @@ type PlatformField struct {
 // yetkilendirme akışı yazılmadı). Kullanıcıya söylenecek şey üçünde farklı,
 // o yüzden tek bir "yakında" bayrağı yetmiyor.
 type PlatformInfo struct {
-	Key          string          `json:"key"`
-	Label        string          `json:"label"`
-	Availability string          `json:"availability"`
-	CanConnect   bool            `json:"can_connect"`
-	Guide        string          `json:"guide,omitempty"`
-	Fields       []PlatformField `json:"fields,omitempty"`
+	Key          string `json:"key"`
+	Label        string `json:"label"`
+	Availability string `json:"availability"`
+	CanConnect   bool   `json:"can_connect"`
+
+	// SalesChannel, platforma ÜRÜN açılıp açılamayacağı. Kargo
+	// entegrasyonu satış kanalı değil: oraya ürün gönderilmiyor.
+	SalesChannel bool `json:"sales_channel"`
+
+	// ProductUpload, ürün gönderiminin YAZILMIŞ olup olmadığı. Satış
+	// kanalı olmak yetmiyor: Amazon da satış kanalı ama gönderimi yok.
+	ProductUpload bool `json:"product_upload"`
+
+	// ProductUploadNote, gönderimi olmayan pazaryerinin sebebi.
+	ProductUploadNote string          `json:"product_upload_note,omitempty"`
+	Guide             string          `json:"guide,omitempty"`
+	Fields            []PlatformField `json:"fields,omitempty"`
 }
 
 // PlatformList, platform listesi yanıtı.

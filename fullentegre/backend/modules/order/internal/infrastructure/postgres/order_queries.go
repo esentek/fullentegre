@@ -495,7 +495,7 @@ func (r *OrderRepo) LoadCursor(ctx context.Context, sellerID string, mp domain.M
 // bütün siparişleri kayıp gösterir.
 func (r *OrderRepo) MarkMissing(
 	ctx context.Context, sellerID string, mp domain.Marketplace,
-	seen []string, kapsananEnEski, now time.Time,
+	seen []string, coveredSince, now time.Time,
 ) (int, error) {
 	if err := requireSeller(sellerID); err != nil {
 		return 0, err
@@ -505,7 +505,7 @@ func (r *OrderRepo) MarkMissing(
 	// "sınır yok" demek olur ve o sınır tam da yanlış iptali engelleyen
 	// şey. Çağıranın atlamaması gereken koşul burada ikinci kez
 	// kontrol ediliyor çünkü bedeli canlı bir siparişin ölmesi.
-	if kapsananEnEski.IsZero() {
+	if coveredSince.IsZero() {
 		return 0, fmt.Errorf(
 			"kayıp tespiti kapsanan aralık olmadan çalıştırılamaz")
 	}
@@ -516,7 +516,7 @@ func (r *OrderRepo) MarkMissing(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	acik := statusStrings(openStatuses())
+	open := statusStrings(openStatuses())
 
 	// 1 · Turda GÖRÜLEN paketlerin adaylığı siliniyor.
 	if len(seen) > 0 {
@@ -539,7 +539,7 @@ func (r *OrderRepo) MarkMissing(
 	// Paket numarası olmayan satır aday OLMUYOR: eşleştirilecek kimliği
 	// yok, her turda "görülmedi" sayılır ve haksız yere iptal olurdu.
 	//
-	// ordered_at >= kapsananEnEski: turun sormadığı tarihteki paket aday
+	// ordered_at >= coveredSince: turun sormadığı tarihteki paket aday
 	// olamaz. Bir kez olmadı ve canlı sipariş iptal edildi — Hepsiburada
 	// açık listesi sessizce 24 saatle sınırlıyken 25 saatlik paket
 	// "görülmedi" sayıldı.
@@ -550,7 +550,7 @@ func (r *OrderRepo) MarkMissing(
 	// coalesce($5, '{}'): seen NIL geçilirse pgx onu NULL yazıyor,
 	// "x = ANY(NULL)" NULL dönüyor, "NOT NULL" da NULL — hiçbir satır
 	// eşleşmiyor ve tespit SESSİZCE kapanıyor. Bugünkü çağıran hep boş
-	// dilim veriyor (gorulenPaketler make ile kuruyor), yani üretimde
+	// dilim veriyor (seenPackages make ile kuruyor), yani üretimde
 	// oluşmuyor; ama sessizce kapanan bir güvenlik mekanizması kabul
 	// edilemez. Boş dilim ile nil artık aynı şeyi yapıyor.
 	if _, err := tx.Exec(ctx, `
@@ -566,8 +566,8 @@ func (r *OrderRepo) MarkMissing(
 		   AND p.marketplace_package_id <> ''
 		   AND o.ordered_at >= $6
 		   AND NOT (p.marketplace_package_id = ANY(coalesce($5::text[], '{}'::text[])))`,
-		sellerID, string(mp), acik, now.UTC(), seen,
-		kapsananEnEski.UTC()); err != nil {
+		sellerID, string(mp), open, now.UTC(), seen,
+		coveredSince.UTC()); err != nil {
 		return 0, fmt.Errorf("kayıp adayı işaretlenemedi: %w", err)
 	}
 
@@ -579,7 +579,7 @@ func (r *OrderRepo) MarkMissing(
 	// konmuş bir adaylık, o tarihi artık sormayan bir turla iptale
 	// çevrilmemeli. İki adımdan yalnız birini sınırlamak kapıyı açık
 	// bırakırdı.
-	sinir := now.UTC().Add(-domain.KayipBeklemeSuresi)
+	cutoff := now.UTC().Add(-domain.MissingGracePeriod)
 	tag, err := tx.Exec(ctx, `
 		UPDATE orders.packages p
 		   SET local_status  = $4,
@@ -593,8 +593,8 @@ func (r *OrderRepo) MarkMissing(
 		   AND p.missing_since IS NOT NULL
 		   AND p.missing_since <= $5
 		   AND o.ordered_at >= $6`,
-		sellerID, string(mp), acik, string(domain.StatusCancelled), sinir,
-		kapsananEnEski.UTC())
+		sellerID, string(mp), open, string(domain.StatusCancelled), cutoff,
+		coveredSince.UTC())
 	if err != nil {
 		return 0, fmt.Errorf("kayıp paket kapatılamadı: %w", err)
 	}
@@ -610,7 +610,7 @@ func (r *OrderRepo) MarkMissing(
 func openStatuses() []domain.LocalStatus {
 	out := make([]domain.LocalStatus, 0, len(domain.AllStatuses))
 	for _, s := range domain.AllStatuses {
-		if s.KayipSayilabilir() {
+		if s.CanBeMissing() {
 			out = append(out, s)
 		}
 	}
@@ -662,12 +662,12 @@ func (r *OrderRepo) LineLessOrderNos(
 
 	var out []string
 	for rows.Next() {
-		var no string
-		var son time.Time
-		if err := rows.Scan(&no, &son); err != nil {
+		var orderNo string
+		var lastOrderedAt time.Time
+		if err := rows.Scan(&orderNo, &lastOrderedAt); err != nil {
 			return nil, err
 		}
-		out = append(out, no)
+		out = append(out, orderNo)
 	}
 	return out, rows.Err()
 }
@@ -700,7 +700,7 @@ func (r *OrderRepo) FillPackageLines(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	dolan := 0
+	filled := 0
 	for _, f := range fills {
 		if f.MarketplaceOrderNo == "" {
 			continue
@@ -749,7 +749,7 @@ func (r *OrderRepo) FillPackageLines(
 		}
 
 		if pkgID == nil || len(f.Lines) == 0 {
-			dolan++
+			filled++
 			continue // kalemsiz paketi kalmamış; tarih yine de düzeldi
 		}
 
@@ -784,13 +784,13 @@ func (r *OrderRepo) FillPackageLines(
 				return 0, fmt.Errorf("müşteri bilgisi yazılamadı: %w", err)
 			}
 		}
-		dolan++
+		filled++
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("kalemler kaydedilemedi: %w", err)
 	}
-	return dolan, nil
+	return filled, nil
 }
 
 // ApplyStatusReports, kalemsiz durum bildirimlerini var olan paketlere
@@ -828,42 +828,44 @@ func (r *OrderRepo) ApplyStatusReports(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	degisen := 0
+	changed := 0
 	for _, rep := range reports {
 		if rep.MarketplacePackageID == "" {
 			continue
 		}
 
-		// Paket SATICI VE PAZARYERİYLE BİRLİKTE aranıyor; yalnız paket
-		// numarasıyla değil (ADR-0036). Aynı numara iki satıcıda
-		// çakışabilir.
-		var pkgID, mevcut, hamDurum string
-		err := tx.QueryRow(ctx, `
-			SELECT p.id, p.local_status, p.channel_status
-			  FROM orders.packages p
-			  JOIN orders.orders o ON o.id = p.order_id
-			 WHERE o.seller_id = $1
-			   AND o.marketplace = $2
-			   AND p.marketplace_package_id = $3
-			 LIMIT 1`,
-			sellerID, string(mp), rep.MarketplacePackageID).
-			Scan(&pkgID, &mevcut, &hamDurum)
+		// SATIR ARAMA ORTAK KURALA BAĞLI. Çekilen paketle durum bildirimi
+		// aynı soruyu soruyor: "bu bizde hangi satır". İki yerde iki ayrı
+		// kural kümesi tutulduğunda biri düzeltilip öteki unutuldu ve
+		// canlıda paket çoğaldı; kural artık tek yerde.
+		//
+		// Bildirim KALEM TAŞIMIYOR (durum uçları ürün göndermiyor), bu
+		// yüzden kanıt olarak yalnız sipariş ve paket numarası veriliyor.
+		cur, found, err := resolvePackage(ctx, tx, packageClaim{
+			sellerID:    sellerID,
+			marketplace: mp,
+			orderNo:     rep.MarketplaceOrderNo,
+			packageNo:   rep.MarketplacePackageID,
+		})
 		if err != nil {
+			return 0, err
+		}
+		if !found {
 			// Paket bizim defterimizde yok.
 			if !rep.CreateIfMissing {
 				continue
 			}
-			kuruldu, kErr := r.createFromReport(ctx, tx, sellerID, mp, rep)
-			if kErr != nil {
-				return 0, kErr
+			created, createErr := r.createFromReport(ctx, tx, sellerID, mp, rep)
+			if createErr != nil {
+				return 0, createErr
 			}
-			if kuruldu {
-				degisen++
+			if created {
+				changed++
 			}
 			continue
 		}
 
-		sonraki := domain.NextLocalStatus(domain.LocalStatus(mevcut),
+		next := domain.NextLocalStatus(domain.LocalStatus(cur.localStatus),
 			domain.MarketplaceView{
 				Reported: rep.ChannelStatus,
 				Target:   rep.Target,
@@ -873,7 +875,14 @@ func (r *OrderRepo) ApplyStatusReports(
 
 		// Hiçbir şey değişmiyorsa yazma: her 10 saniyede 107 satırı
 		// boşuna güncellemenin anlamı yok.
-		if sonraki == domain.LocalStatus(mevcut) && hamDurum == rep.ChannelStatus {
+		// Yer tutucu satır eşleştiyse paket numarası da yazılıyor; bundan
+		// sonraki bildirimler birinci kuralda eşleşiyor.
+		writePackageNo := cur.packageNo == ""
+
+		// Hiçbir şey değişmiyorsa yazma: her 10 saniyede 107 satırı
+		// boşuna güncellemenin anlamı yok.
+		if !writePackageNo && next == domain.LocalStatus(cur.localStatus) &&
+			cur.channelStatus == rep.ChannelStatus {
 			continue
 		}
 
@@ -888,19 +897,23 @@ func (r *OrderRepo) ApplyStatusReports(
 			       -- Durum bildirimlerinin çoğu süre taşımıyor; taşımayan
 			       -- bildirim var olan süreyi silmemeli.
 			       claim_deadline = COALESCE($5, claim_deadline),
+			       -- Paket numarası YALNIZ boşsa yazılıyor: dolu bir
+			       -- numaranın üstüne yazmak başka bir paketi ezmek olur.
+			       marketplace_package_id =
+			           COALESCE(marketplace_package_id, NULLIF($6, '')),
 			       updated_at     = now()
 			 WHERE id = $1`,
-			pkgID, string(sonraki), rep.ChannelStatus, rep.CargoCode,
-			nullIfZeroTime(rep.ClaimDeadline)); err != nil {
+			cur.id, string(next), rep.ChannelStatus, rep.CargoCode,
+			nullIfZeroTime(rep.ClaimDeadline), rep.MarketplacePackageID); err != nil {
 			return 0, fmt.Errorf("durum bildirimi yazılamadı: %w", err)
 		}
-		degisen++
+		changed++
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("durum bildirimleri kaydedilemedi: %w", err)
 	}
-	return degisen, nil
+	return changed, nil
 }
 
 // createFromReport, bildirimden KALEMSİZ paket kurar.

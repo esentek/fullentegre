@@ -30,12 +30,12 @@ type Pool struct {
 
 // Open, veritabanına bağlantı havuzunu açıyor.
 // url: bağlantı adresi (postgres://user:pass@host:port/db) — şifre içerdiği
-// için hata mesajlarına yazılmıyor, gizle() fonksiyonu şifreyi sansürlüyor.
+// için hata mesajlarına yazılmıyor, redact() fonksiyonu şifreyi sansürlüyor.
 func Open(ctx context.Context, url string, maxConns int) (*Pool, error) {
 	// Bağlantı dizesini ayrıştır (parse et). Geçersizse hata döndür.
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("veritabanı bağlantı dizesi geçersiz: %w", gizle(err, url))
+		return nil, fmt.Errorf("veritabanı bağlantı dizesi geçersiz: %w", redact(err, url))
 	}
 
 	// Havuz ayarları:
@@ -55,14 +55,14 @@ func Open(ctx context.Context, url string, maxConns int) (*Pool, error) {
 	// bağlantı açma işi yarıda kalabiliyor.
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("veritabanı havuzu açılamadı: %w", gizle(err, url))
+		return nil, fmt.Errorf("veritabanı havuzu açılamadı: %w", redact(err, url))
 	}
 
 	// Ping: veritabanına "orada mısın?" diye sor. Cevap gelmezse havuzu
 	// kapat ve hata döndür — program veritabanı olmadan açılmasın.
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("veritabanına ulaşılamadı: %w", gizle(err, url))
+		return nil, fmt.Errorf("veritabanına ulaşılamadı: %w", redact(err, url))
 	}
 
 	return &Pool{Pool: pool}, nil

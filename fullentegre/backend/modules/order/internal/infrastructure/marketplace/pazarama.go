@@ -168,17 +168,17 @@ type pzProduct struct {
 
 // Pazarama çekme sınırları.
 const (
-	// pzDilim, tek istekte sorulabilen en uzun aralık. Belge kuralı: tarih
+	// pzSliceSize, tek istekte sorulabilen en uzun aralık. Belge kuralı: tarih
 	// aralığı 1 ayı geçemiyor.
-	pzDilim = 30 * 24 * time.Hour
+	pzSliceSize = 30 * 24 * time.Hour
 
-	// pzSayfaBoyu, sayfa başına istenen kayıt.
-	pzSayfaBoyu = 200
+	// pzPageSize, sayfa başına istenen kayıt.
+	pzPageSize = 200
 
-	// pzSayfaTavan, tek dilimde dönülebilecek en çok sayfa. 200 × 200 =
+	// pzMaxPages, tek dilimde dönülebilecek en çok sayfa. 200 × 200 =
 	// 40.000 kayıt; bir aylık dilim için fazlasıyla yeterli. Tavan sonsuz
 	// döngüye karşı: sunucu her sayfada dolu yanıt verirse döngü durmazdı.
-	pzSayfaTavan = 200
+	pzMaxPages = 200
 
 	// pzMaxHistory, pencerenin inebileceği en eski nokta. Dilimleme
 	// olduğu için tek isteğin 1 aylık sınırından bağımsız.
@@ -206,31 +206,31 @@ func (p *Pazarama) Fetch(
 		return application.FetchResult{}, err
 	}
 
-	defter := yeniTekSiparis()
-	var tamamlanan time.Time
+	ledger := newUniqueOrders()
+	var completed time.Time
 
-	dilimler := dilimle(w, pzDilim)
-	for i, d := range dilimler {
-		ham, err := p.fetchRange(ctx, sellerID, creds, d)
+	parts := splitWindow(w, pzSliceSize)
+	for i, d := range parts {
+		raw, err := p.fetchRange(ctx, sellerID, creds, d)
 
 		// Hata olsa bile o dilimden dönen sayfalar işleniyor.
-		for _, src := range ham {
-			defter.ekle(p.convert(sellerID, src))
+		for _, src := range raw {
+			ledger.add(p.convert(sellerID, src))
 		}
 
 		if err != nil {
 			return application.FetchResult{
-				Orders:  defter.tumu(),
-				Cursor:  application.SyncCursor{LastSynced: tamamlanan, State: w.State},
+				Orders:  ledger.all(),
+				Cursor:  application.SyncCursor{LastSynced: completed, State: w.State},
 				HasMore: true,
-			}, fmt.Errorf("pazarama: %d/%d. dilim: %w", i+1, len(dilimler), err)
+			}, fmt.Errorf("pazarama: %d/%d. dilim: %w", i+1, len(parts), err)
 		}
-		tamamlanan = d.Until
+		completed = d.Until
 	}
 
 	return application.FetchResult{
-		Orders: defter.tumu(),
-		Cursor: application.SyncCursor{LastSynced: tamamlanan, State: w.State},
+		Orders: ledger.all(),
+		Cursor: application.SyncCursor{LastSynced: completed, State: w.State},
 	}, nil
 }
 
@@ -242,28 +242,28 @@ func (p *Pazarama) fetchRange(
 	ctx context.Context, sellerID string, creds map[string]string,
 	d application.SyncWindow,
 ) ([]pzOrder, error) {
-	var hepsi []pzOrder
+	var all []pzOrder
 
-	for sayfa := 0; ; sayfa++ {
-		if sayfa >= pzSayfaTavan {
+	for page := 0; ; page++ {
+		if page >= pzMaxPages {
 			// SESSİZ GEÇİLMİYOR: tavana çarpmak "veri kalmış olabilir"
 			// demek. Hata dönüyor ki imleç ilerlemesin ve aralık yeniden
 			// istensin.
-			return hepsi, fmt.Errorf(
+			return all, fmt.Errorf(
 				"sayfa tavanı (%d) aşıldı, aralık %s – %s; veri kalmış olabilir",
-				pzSayfaTavan,
+				pzMaxPages,
 				d.Since.In(istanbul).Format("2006-01-02 15:04"),
 				d.Until.In(istanbul).Format("2006-01-02 15:04"))
 		}
 
-		resp, err := p.page(ctx, sellerID, creds, d, sayfa)
+		resp, err := p.page(ctx, sellerID, creds, d, page)
 		if err != nil {
-			return hepsi, err
+			return all, err
 		}
-		hepsi = append(hepsi, resp.Data...)
+		all = append(all, resp.Data...)
 
-		if len(resp.Data) < pzSayfaBoyu {
-			return hepsi, nil
+		if len(resp.Data) < pzPageSize {
+			return all, nil
 		}
 	}
 }
@@ -271,13 +271,13 @@ func (p *Pazarama) fetchRange(
 // page, tek sayfayı ister.
 func (p *Pazarama) page(
 	ctx context.Context, sellerID string, creds map[string]string,
-	d application.SyncWindow, sayfa int,
+	d application.SyncWindow, page int,
 ) (pzResponse, error) {
 	body := map[string]any{
 		"startDate": d.Since.In(istanbul).Format("2006-01-02T15:04"),
 		"endDate":   d.Until.In(istanbul).Format("2006-01-02T15:04"),
-		"pageSize":  pzSayfaBoyu,
-		"page":      sayfa,
+		"pageSize":  pzPageSize,
+		"page":      page,
 	}
 
 	req, err := jsonRequest(ctx, http.MethodPost, p.baseURL+"/order/getOrdersForApi", body)
@@ -329,13 +329,13 @@ func (p *Pazarama) convert(sellerID string, src pzOrder) *domain.Order {
 	}
 
 	// Kalemler paket kimliğine göre gruplanıyor.
-	type grup struct {
+	type group struct {
 		lines    []domain.OrderLine
 		status   string
 		cargo    pzCargo
 		deadline string
 	}
-	groups := map[string]*grup{}
+	groups := map[string]*group{}
 
 	for _, it := range src.Items {
 		pkgKey := ""
@@ -351,13 +351,13 @@ func (p *Pazarama) convert(sellerID string, src pzOrder) *domain.Order {
 
 		g, ok := groups[pkgKey]
 		if !ok {
-			g = &grup{status: it.Status, cargo: it.Cargo, deadline: it.EstimatedShippingDate}
+			g = &group{status: it.Status, cargo: it.Cargo, deadline: it.EstimatedShippingDate}
 			groups[pkgKey] = g
 		}
 
 		line, err := domain.NewOrderLine(
 			it.OrderItemID, it.Product.Name, it.Product.Code, it.Product.StockCode,
-			it.Quantity, toKurus(it.SalePrice.Amount), it.SalePrice.Currency,
+			it.Quantity, toMinorUnits(it.SalePrice.Amount), it.SalePrice.Currency,
 			it.Product.ImageURL)
 		if err != nil {
 			continue
@@ -496,23 +496,23 @@ func (p *Pazarama) AvailableCarriers(
 		return nil, err
 	}
 
-	mevcut := strings.TrimSpace(pkg.CargoCarrier())
-	gorulen := map[string]bool{}
+	current := strings.TrimSpace(pkg.CargoCarrier())
+	seen := map[string]bool{}
 	out := make([]application.CargoCarrier, 0, len(resp.Data))
 	for _, d := range resp.Data {
-		kod := strings.TrimSpace(d.CargoCompanyID)
-		if kod == "" || gorulen[kod] {
+		code := strings.TrimSpace(d.CargoCompanyID)
+		if code == "" || seen[code] {
 			continue // aynı firma birden çok teslimat tipinde olabiliyor
 		}
-		gorulen[kod] = true
+		seen[code] = true
 
-		ad := strings.TrimSpace(d.CargoCompanyName)
-		if ad == "" {
-			ad = kod
+		name := strings.TrimSpace(d.CargoCompanyName)
+		if name == "" {
+			name = code
 		}
 		out = append(out, application.CargoCarrier{
-			Code: kod, Name: ad,
-			Current: mevcut != "" && strings.EqualFold(ad, mevcut),
+			Code: code, Name: name,
+			Current: current != "" && strings.EqualFold(name, current),
 		})
 	}
 	return out, nil
@@ -572,10 +572,10 @@ func (p *Pazarama) ChangeCarrier(
 	// bir numarayla kalır ve sonraki işlemler eşleşmez.
 	//
 	// Pazarama soğuma süresi bildirmiyor.
-	var resp pzPaketYaniti
-	if err := requestDurumluJSON(ctx, p.client, key(domain.Pazarama, o.SellerID()),
+	var resp pzPackageResponse
+	if err := requestWithStatusJSON(ctx, p.client, key(domain.Pazarama, o.SellerID()),
 		req, nil, &resp); err != nil {
-		return kargoHatasi(err, "Pazarama", 0)
+		return carrierChangeError(err, "Pazarama", 0)
 	}
 
 	for _, d := range resp.Data.ShipmentPackageDtos {
@@ -587,8 +587,8 @@ func (p *Pazarama) ChangeCarrier(
 	return nil
 }
 
-// pzPaketYaniti, update-packages yanıtı. Yeni paket numarasını taşıyor.
-type pzPaketYaniti struct {
+// pzPackageResponse, update-packages yanıtı. Yeni paket numarasını taşıyor.
+type pzPackageResponse struct {
 	Data struct {
 		ShipmentPackageDtos []struct {
 			PackageNumber    string `json:"packageNumber"`

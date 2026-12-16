@@ -7,7 +7,7 @@ package domain
 
 import "time"
 
-// KayipBeklemeSuresi, bir paketin listelerden kaybolduktan sonra iptal
+// MissingGracePeriod, bir paketin listelerden kaybolduktan sonra iptal
 // sayılması için geçmesi gereken süre.
 //
 // NİÇİN HEMEN İPTAL EDİLMİYOR: pazaryerleri paketi geçici olarak bütün
@@ -19,41 +19,41 @@ import "time"
 //
 // NİÇİN TEK SABİT: pazaryerine göre ayrışması için bugün bir kanıt yok.
 // Ayrışması gerekirse yetenek beyanına taşınır; beyanın yeri hazır.
-const KayipBeklemeSuresi = 3 * time.Minute
+const MissingGracePeriod = 3 * time.Minute
 
-// KayipDurumu, bir paketin kayıp adaylığının hangi aşamada olduğu.
-type KayipDurumu int
+// MissingState, bir paketin kayıp adaylığının hangi aşamada olduğu.
+type MissingState int
 
 const (
-	// KayipDegil, paket son turda görüldü.
-	KayipDegil KayipDurumu = iota
-	// KayipAdayi, paket görünmüyor ama bekleme süresi dolmadı.
-	KayipAdayi
-	// KayipKesin, bekleme süresi doldu; paket iptal sayılır.
-	KayipKesin
+	// NotMissing, paket son turda görüldü.
+	NotMissing MissingState = iota
+	// MissingCandidate, paket görünmüyor ama bekleme süresi dolmadı.
+	MissingCandidate
+	// MissingConfirmed, bekleme süresi doldu; paket iptal sayılır.
+	MissingConfirmed
 )
 
-// KayipAsamasi, paketin kayıp adaylığının aşamasını söyler.
+// MissingStage, paketin kayıp adaylığının aşamasını söyler.
 //
-// ilkKayip: paketin ilk kez görünmediği an. Sıfırsa paket daha önce hiç
+// firstMissingAt: paketin ilk kez görünmediği an. Sıfırsa paket daha önce hiç
 // kaybolmamış demektir.
 //
 // Zaman DIŞARIDAN veriliyor: domain saat okumaz, karar test edilebilir
 // kalır.
-func KayipAsamasi(ilkKayip, now time.Time) KayipDurumu {
-	if ilkKayip.IsZero() {
-		return KayipDegil
+func MissingStage(firstMissingAt, now time.Time) MissingState {
+	if firstMissingAt.IsZero() {
+		return NotMissing
 	}
-	if now.Sub(ilkKayip) < KayipBeklemeSuresi {
-		return KayipAdayi
+	if now.Sub(firstMissingAt) < MissingGracePeriod {
+		return MissingCandidate
 	}
-	return KayipKesin
+	return MissingConfirmed
 }
 
-// KayipSayilabilir, paketin kayıp tespitine girip giremeyeceğini söyler.
+// CanBeMissing, paketin kayıp tespitine girip giremeyeceğini söyler.
 //
 // Yalnız AÇIK paketler aday olur: zaten kapanmış paketin listelerde
 // görünmemesi normaldir, kapalı uçlar her şeyi döndürmüyor.
-func (s LocalStatus) KayipSayilabilir() bool {
+func (s LocalStatus) CanBeMissing() bool {
 	return s.Open()
 }

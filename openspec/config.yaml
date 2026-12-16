@@ -28,9 +28,10 @@ context: |
 
   DOMAIN DESIGN
   Stratejik DDD tasarımı docs/01-domain-design/ altında.
-  10 bounded context: Kimlik, Hesap Bağlantıları, Katalog, Listeleme,
-  Sipariş, Stok, Kargo, Stoksuz Tedarik, İş Ortakları, Faturalandırma.
-  Yazılmış üç modül: identity, partners, account.
+  9 bounded context: Kimlik, Hesap Bağlantıları, Katalog, Listeleme,
+  Sipariş, Kargo, Stoksuz Tedarik, İş Ortakları, Faturalandırma.
+  Stok ve Üretim ayrı context değil; ikisi de Katalog'un içinde (ADR-0041).
+  Yazılmış beş modül: identity, partners, account, order, catalog.
   Context arası ilişkiler ve dış sistem temas yüzeyleri:
   docs/01-domain-design/04-context-map/04-context-map.md
   Terim sözlüğü: docs/01-domain-design/05-sozluk/05-sozluk.md

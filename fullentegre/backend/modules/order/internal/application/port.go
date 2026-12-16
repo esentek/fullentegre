@@ -112,7 +112,7 @@ type OrderRepository interface {
 	// seen: o turda pazaryerinden dönen paket numaraları. Turda görülen
 	// paketin adaylığı silinir.
 	//
-	// kapsananEnEski: turun GERÇEKTEN sorduğu en eski sipariş tarihi,
+	// coveredSince: turun GERÇEKTEN sorduğu en eski sipariş tarihi,
 	// yani FetchResult.CoveredSince. Bundan önce sipariş edilmiş paket
 	// kayıp sayılmaz; tur onu hiç sormadığı için listede olmaması bir
 	// şey kanıtlamıyor. Sınır imzada çünkü bu bir güvenlik koşulu:
@@ -121,13 +121,13 @@ type OrderRepository interface {
 	// ÇAĞIRAN SORUMLULUĞU: tur hatayla bittiyse bu metot ÇAĞRILMAZ.
 	// Eksik liste ile çağrılırsa bütün siparişler kayıp sayılır. Kural
 	// burada değil çağıranda, çünkü turun eksik bitip bitmediğini yalnız
-	// o biliyor. Aynı sebeple kapsananEnEski SIFIR ise de çağrılmaz —
+	// o biliyor. Aynı sebeple coveredSince SIFIR ise de çağrılmaz —
 	// sıfır "sınır yok" demek olur ve koşul işlevsiz kalır.
 	//
 	// Dönen sayı: iptale geçirilen paket adedi. sellerID zorunlu
 	// (ADR-0036).
 	MarkMissing(ctx context.Context, sellerID string, mp domain.Marketplace,
-		seen []string, kapsananEnEski, now time.Time) (int, error)
+		seen []string, coveredSince, now time.Time) (int, error)
 
 	// LineLessOrderNos, kalemi olmayan paketlerin SİPARİŞ NUMARALARINI
 	// verir.

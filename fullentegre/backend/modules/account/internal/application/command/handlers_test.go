@@ -44,6 +44,20 @@ func (m *mockRepo) FindByID(_ context.Context, id domain.ConnectionID) (*domain.
 	return c, nil
 }
 
+// FindConnectedByPlatform, pazaryerine bağlı DOĞRULANMIŞ bağlantıları
+// verir (ADR-0047 §2).
+func (m *mockRepo) FindConnectedByPlatform(_ context.Context,
+	platform string) ([]*domain.PlatformConnection, error) {
+
+	var out []*domain.PlatformConnection
+	for _, c := range m.conns {
+		if string(c.Platform()) == platform && c.IsConnected() {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 func (m *mockRepo) FindByBusinessPartnerID(_ context.Context, businessPartnerID string) ([]*domain.PlatformConnection, error) {
 	var result []*domain.PlatformConnection
 	for _, c := range m.conns {
@@ -143,8 +157,8 @@ func (m *mockVerifier) Verify(
 	return application.VerifyResult{Outcome: m.outcome, Detail: "sahte sonuç"}, nil
 }
 
-// yeniBaglanti, depoya bir bağlantı koyup kimliğini döndürür.
-func yeniBaglanti(t *testing.T, repo *mockRepo, platform domain.Platform, creds map[string]string) string {
+// seedConnection, depoya bir bağlantı koyup kimliğini döndürür.
+func seedConnection(t *testing.T, repo *mockRepo, platform domain.Platform, creds map[string]string) string {
 	t.Helper()
 
 	create := NewCreateConnectionHandler(repo, mockEncryptor{})
@@ -344,10 +358,10 @@ func TestDeleteMissingConnection(t *testing.T) {
 // Doğrulamanın dört sonucu da durum alanına doğru yazılmalı. Başarılı olan
 // "ok", kalan üçü "failed" — ama kullanıcıya dönen yanıt sonucu olduğu gibi
 // taşıyor ki istemci doğru mesajı gösterebilsin.
-func TestTestConnectionDortSonuc(t *testing.T) {
-	durumlar := []struct {
+func TestTestConnectionStoresEachOutcome(t *testing.T) {
+	cases := []struct {
 		outcome    application.VerifyOutcome
-		beklenenDB domain.ConnectionStatus
+		wantStored domain.ConnectionStatus
 	}{
 		{application.VerifyOK, domain.StatusOK},
 		{application.VerifyBadCredentials, domain.StatusFailed},
@@ -355,10 +369,10 @@ func TestTestConnectionDortSonuc(t *testing.T) {
 		{application.VerifyPendingAuthorization, domain.StatusFailed},
 	}
 
-	for _, d := range durumlar {
+	for _, d := range cases {
 		t.Run(string(d.outcome), func(t *testing.T) {
 			repo := newMockRepo()
-			id := yeniBaglanti(t, repo, domain.PlatformKargonomi,
+			id := seedConnection(t, repo, domain.PlatformKargonomi,
 				credsFor(domain.PlatformKargonomi))
 
 			test := NewTestConnectionHandler(repo, mockEncryptor{},
@@ -373,18 +387,18 @@ func TestTestConnectionDortSonuc(t *testing.T) {
 			}
 
 			conn, _ := repo.FindByID(context.Background(), domain.ConnectionID(id))
-			if conn.Status() != d.beklenenDB {
-				t.Errorf("kayıt %s olmalı, %s geldi", d.beklenenDB, conn.Status())
+			if conn.Status() != d.wantStored {
+				t.Errorf("kayıt %s olmalı, %s geldi", d.wantStored, conn.Status())
 			}
 		})
 	}
 }
 
 // Doğrulayıcıya çözülmüş kimlik bilgisi ve doğru platform gitmeli.
-func TestTestConnectionDogrulayiciyaCozulmusBilgiGider(t *testing.T) {
+func TestTestConnectionSendsDecryptedCredentialsToVerifier(t *testing.T) {
 	repo := newMockRepo()
 	creds := credsFor(domain.PlatformN11)
-	id := yeniBaglanti(t, repo, domain.PlatformN11, creds)
+	id := seedConnection(t, repo, domain.PlatformN11, creds)
 
 	ver := &mockVerifier{outcome: application.VerifyOK}
 	test := NewTestConnectionHandler(repo, mockEncryptor{}, ver)
@@ -410,9 +424,9 @@ func TestTestConnectionDogrulayiciyaCozulmusBilgiGider(t *testing.T) {
 
 // Kayıtlı veri çözülemezse (anahtar değişmiş) doğrulayıcıya hiç gidilmemeli;
 // kullanıcıya bilgileri yeniden girmesi söylenir.
-func TestTestConnectionCozulemeyenKayit(t *testing.T) {
+func TestTestConnectionSkipsVerifierWhenDecryptFails(t *testing.T) {
 	repo := newMockRepo()
-	id := yeniBaglanti(t, repo, domain.PlatformHepsiburada,
+	id := seedConnection(t, repo, domain.PlatformHepsiburada,
 		credsFor(domain.PlatformHepsiburada))
 
 	ver := &mockVerifier{outcome: application.VerifyOK}
@@ -437,9 +451,9 @@ func TestTestConnectionCozulemeyenKayit(t *testing.T) {
 
 // --- Bağlantıyı kesme ---
 
-func TestDisconnectKimlikBilgisiniSilmez(t *testing.T) {
+func TestDisconnectKeepsStoredCredentials(t *testing.T) {
 	repo := newMockRepo()
-	id := yeniBaglanti(t, repo, domain.PlatformTrendyol, sampleCreds())
+	id := seedConnection(t, repo, domain.PlatformTrendyol, sampleCreds())
 	ctx := context.Background()
 
 	// Önce doğrula.
@@ -470,9 +484,9 @@ func TestDisconnectKimlikBilgisiniSilmez(t *testing.T) {
 
 // Kesilmiş bağlantı saklı bilgilerle yeniden doğrulanabilmeli: kullanıcı
 // anahtarları baştan girmek zorunda kalmamalı.
-func TestKesilmisBaglantiYenidenDogrulanabilir(t *testing.T) {
+func TestDisconnectedConnectionCanBeReverified(t *testing.T) {
 	repo := newMockRepo()
-	id := yeniBaglanti(t, repo, domain.PlatformPazarama,
+	id := seedConnection(t, repo, domain.PlatformPazarama,
 		credsFor(domain.PlatformPazarama))
 	ctx := context.Background()
 
@@ -497,7 +511,7 @@ func TestKesilmisBaglantiYenidenDogrulanabilir(t *testing.T) {
 	}
 }
 
-func TestDisconnectOlmayanBaglanti(t *testing.T) {
+func TestDisconnectMissingConnection(t *testing.T) {
 	h := NewDisconnectConnectionHandler(newMockRepo())
 
 	if _, err := h.Handle(context.Background(),
@@ -511,10 +525,10 @@ func TestDisconnectOlmayanBaglanti(t *testing.T) {
 // Kullanıcı formda dokunmadığı alanı maskeli hâliyle geri gönderiyor; o alan
 // değiştirilmemiş sayılmalı ve saklı değer korunmalı. Düz metin anahtar
 // sunucudan hiç çıkmadığı için güncelleme ancak böyle çalışabiliyor.
-func TestUpdateDokunulmayanAlanKorunur(t *testing.T) {
+func TestUpdateKeepsMaskedFieldUnchanged(t *testing.T) {
 	repo := newMockRepo()
 	creds := sampleCreds()
-	id := yeniBaglanti(t, repo, domain.PlatformTrendyol, creds)
+	id := seedConnection(t, repo, domain.PlatformTrendyol, creds)
 	ctx := context.Background()
 
 	update := NewUpdateConnectionHandler(repo, mockEncryptor{})
@@ -531,17 +545,17 @@ func TestUpdateDokunulmayanAlanKorunur(t *testing.T) {
 		t.Fatalf("güncellenemedi: %v", err)
 	}
 
-	saklanan := cozulmusCreds(t, repo, id)
+	stored := storedCreds(t, repo, id)
 
-	if saklanan["api_key"] != creds["api_key"] {
+	if stored["api_key"] != creds["api_key"] {
 		t.Errorf("dokunulmayan alan bozuldu: %q (beklenen %q)",
-			saklanan["api_key"], creds["api_key"])
+			stored["api_key"], creds["api_key"])
 	}
-	if saklanan["api_secret"] != "yenigizlianahtar" {
-		t.Errorf("yazılan alan değişmedi: %q", saklanan["api_secret"])
+	if stored["api_secret"] != "yenigizlianahtar" {
+		t.Errorf("yazılan alan değişmedi: %q", stored["api_secret"])
 	}
 	// Maskeli metin asla saklanmamalı.
-	for k, v := range saklanan {
+	for k, v := range stored {
 		if strings.HasPrefix(v, "****") {
 			t.Errorf("%s alanına maskeli metin yazılmış: %q", k, v)
 		}
@@ -549,10 +563,10 @@ func TestUpdateDokunulmayanAlanKorunur(t *testing.T) {
 }
 
 // Hiç gönderilmeyen alan da korunmalı.
-func TestUpdateGonderilmeyenAlanKorunur(t *testing.T) {
+func TestUpdateKeepsOmittedField(t *testing.T) {
 	repo := newMockRepo()
 	creds := sampleCreds()
-	id := yeniBaglanti(t, repo, domain.PlatformTrendyol, creds)
+	id := seedConnection(t, repo, domain.PlatformTrendyol, creds)
 
 	update := NewUpdateConnectionHandler(repo, mockEncryptor{})
 
@@ -564,16 +578,16 @@ func TestUpdateGonderilmeyenAlanKorunur(t *testing.T) {
 		t.Fatalf("güncellenemedi: %v", err)
 	}
 
-	saklanan := cozulmusCreds(t, repo, id)
-	if saklanan["supplier_id"] != creds["supplier_id"] || saklanan["api_key"] != creds["api_key"] {
-		t.Errorf("gönderilmeyen alanlar korunmadı: %v", saklanan)
+	stored := storedCreds(t, repo, id)
+	if stored["supplier_id"] != creds["supplier_id"] || stored["api_key"] != creds["api_key"] {
+		t.Errorf("gönderilmeyen alanlar korunmadı: %v", stored)
 	}
 }
 
 // Zorunlu alan boşaltılırsa güncelleme reddedilmeli.
-func TestUpdateZorunluAlanBosaltilamaz(t *testing.T) {
+func TestUpdateRejectsEmptiedRequiredField(t *testing.T) {
 	repo := newMockRepo()
-	id := yeniBaglanti(t, repo, domain.PlatformTrendyol, sampleCreds())
+	id := seedConnection(t, repo, domain.PlatformTrendyol, sampleCreds())
 
 	update := NewUpdateConnectionHandler(repo, mockEncryptor{})
 
@@ -588,7 +602,7 @@ func TestUpdateZorunluAlanBosaltilamaz(t *testing.T) {
 
 // --- Oluşturmada zorunlu alan ve devre dışı platform ---
 
-func TestCreateZorunluAlanEksik(t *testing.T) {
+func TestCreateRejectsMissingRequiredField(t *testing.T) {
 	h := NewCreateConnectionHandler(newMockRepo(), mockEncryptor{})
 
 	// api_secret eksik.
@@ -603,7 +617,7 @@ func TestCreateZorunluAlanEksik(t *testing.T) {
 }
 
 // Entegratör adı zorunlu değil: boş bırakılabilmeli.
-func TestCreateEntegratorAdiBosBirakilabilir(t *testing.T) {
+func TestCreateAllowsEmptyIntegratorName(t *testing.T) {
 	repo := newMockRepo()
 	h := NewCreateConnectionHandler(repo, mockEncryptor{})
 
@@ -616,7 +630,7 @@ func TestCreateEntegratorAdiBosBirakilabilir(t *testing.T) {
 	}
 }
 
-func TestCreateErtelenmisPlatformReddedilir(t *testing.T) {
+func TestCreateRejectsDeferredPlatform(t *testing.T) {
 	h := NewCreateConnectionHandler(newMockRepo(), mockEncryptor{})
 
 	_, err := h.Handle(context.Background(), &CreateConnectionRequest{
@@ -631,8 +645,8 @@ func TestCreateErtelenmisPlatformReddedilir(t *testing.T) {
 	}
 }
 
-// cozulmusCreds, depodaki kaydın kimlik bilgisini çözüp döndürür.
-func cozulmusCreds(t *testing.T, repo *mockRepo, id string) map[string]string {
+// storedCreds, depodaki kaydın kimlik bilgisini çözüp döndürür.
+func storedCreds(t *testing.T, repo *mockRepo, id string) map[string]string {
 	t.Helper()
 
 	conn, err := repo.FindByID(context.Background(), domain.ConnectionID(id))

@@ -43,8 +43,12 @@ func (h *ListPlatformsHandler) Handle(_ context.Context, _ *ListPlatformsRequest
 			Label:        platformLabel(p),
 			Availability: string(p.Availability()),
 			CanConnect:   p.CanConnect(),
-			Guide:        p.CredentialGuide(),
-			Fields:       outFields,
+			SalesChannel: p.IsSalesChannel(),
+
+			ProductUpload:     p.SupportsProductUpload(),
+			ProductUploadNote: p.ProductUploadNote(),
+			Guide:             p.CredentialGuide(),
+			Fields:            outFields,
 		}
 	}
 	return &out, nil
@@ -61,7 +65,7 @@ func platformLabel(p domain.Platform) string {
 		domain.PlatformAmazon:      "Amazon",
 		domain.PlatformIdefix:      "İdefix",
 		domain.PlatformPttAVM:      "PttAVM",
-		domain.PlatformIdeaSoft:    "IdeaSoft",
+		domain.PlatformIdeaSoft:    "İdeaSoft",
 		domain.PlatformKargonomi:   "Kargonomi",
 	}
 	if l, ok := labels[p]; ok {

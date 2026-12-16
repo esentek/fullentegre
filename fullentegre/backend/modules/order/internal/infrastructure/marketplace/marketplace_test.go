@@ -23,26 +23,26 @@ import (
 	"fullentegre/pkg/httpclient"
 )
 
-// dogrudan, pkg/httpclient'ı atlayıp isteği doğrudan atan sahte istemci.
+// directClient, pkg/httpclient'ı atlayıp isteği doğrudan atan sahte istemci.
 // Dayanıklılık katmanı ayrıca sınanıyor; burada adapter'ın kendisi ölçülüyor.
-type dogrudan struct{ c *http.Client }
+type directClient struct{ c *http.Client }
 
-func (d dogrudan) Do(ctx context.Context, _ httpclient.Key, req *http.Request) (*http.Response, error) {
+func (d directClient) Do(ctx context.Context, _ httpclient.Key, req *http.Request) (*http.Response, error) {
 	return d.c.Do(req)
 }
 
-func sunucu(t *testing.T, h http.HandlerFunc) (*httptest.Server, dogrudan) {
+func newServer(t *testing.T, h http.HandlerFunc) (*httptest.Server, directClient) {
 	t.Helper()
 	s := httptest.NewServer(h)
 	t.Cleanup(s.Close)
-	return s, dogrudan{c: s.Client()}
+	return s, directClient{c: s.Client()}
 }
 
 // --- Durum eşlemesi ---
 
 // Aynı ad iki pazaryerinde ZIT anlama geliyor. Ortak bir canonical set bu
 // kararı süremez; bu yüzden eşleme adapter'a ait.
-func TestUnpackedZitAnlamlar(t *testing.T) {
+func TestUnpackedHasOppositeMeaningPerMarketplace(t *testing.T) {
 	ty, ok := tyStatus("UnPacked")
 	if !ok || ty != domain.StatusCancelled {
 		t.Errorf("Trendyol UnPacked ölü paket olmalı (iptal), %v geldi", ty)
@@ -63,12 +63,12 @@ func TestUnpackedZitAnlamlar(t *testing.T) {
 	}
 }
 
-func TestDurumEslemeleri(t *testing.T) {
-	durumlar := []struct {
-		ad       string
-		mapper   statusMapper
-		raw      string
-		beklenen domain.LocalStatus
+func TestMapsMarketplaceStatuses(t *testing.T) {
+	cases := []struct {
+		name   string
+		mapper statusMapper
+		raw    string
+		want   domain.LocalStatus
 	}{
 		{"trendyol yeni", tyStatus, "Created", domain.StatusNew},
 		{"trendyol işleme alındı", tyStatus, "Picking", domain.StatusNew},
@@ -93,14 +93,14 @@ func TestDurumEslemeleri(t *testing.T) {
 		{"pazarama teslim", pzStatus, "11", domain.StatusDelivered},
 		{"pazarama iade", pzStatus, "8", domain.StatusReturned},
 	}
-	for _, d := range durumlar {
-		t.Run(d.ad, func(t *testing.T) {
+	for _, d := range cases {
+		t.Run(d.name, func(t *testing.T) {
 			got, ok := d.mapper(d.raw)
 			if !ok {
 				t.Fatalf("%q eşlenemedi", d.raw)
 			}
-			if got != d.beklenen {
-				t.Errorf("%s beklendi, %s geldi", d.beklenen, got)
+			if got != d.want {
+				t.Errorf("%s beklendi, %s geldi", d.want, got)
 			}
 		})
 	}
@@ -108,7 +108,7 @@ func TestDurumEslemeleri(t *testing.T) {
 
 // Pazaryerinin "gönderime hazır" demesi bizi oraya taşımamalı: gönderime
 // hazır BİZİM kaydımız.
-func TestPazaryeriHazirDesIleBileYeniKaliyor(t *testing.T) {
+func TestStaysNewEvenWhenMarketplaceSaysReady(t *testing.T) {
 	if s, _ := tyStatus("ReadyToShip"); s != domain.StatusNew {
 		t.Error("Trendyol ReadyToShip bizde Yeni kalmalı")
 	}
@@ -123,7 +123,7 @@ func TestPazaryeriHazirDesIleBileYeniKaliyor(t *testing.T) {
 // --- Yetenek beyanları ---
 
 // Beyan iki şeyi birden sürüyor: arayüzdeki düğmeyi ve senkronun bağlılığını.
-func TestYetenekBeyanlari(t *testing.T) {
+func TestDeclaresCapabilities(t *testing.T) {
 	ty := NewTrendyol(nil).Capabilities()
 	if ty.PreparePushes {
 		t.Error("Trendyol'da hazırlık bildirilmemeli; kargo kodu zaten var")
@@ -170,11 +170,11 @@ func TestYetenekBeyanlari(t *testing.T) {
 
 // Teslimat noktası siparişleri statü filtresinden kaçıyor. İkinci, STATÜSÜZ
 // pencere olmadan o siparişler hiç görünmez.
-func TestTrendyolTeslimatNoktasiIkinciPencere(t *testing.T) {
-	var sorgular []string
+func TestTrendyolAsksSecondWindowForCollectionPoint(t *testing.T) {
+	var queries []string
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		sorgular = append(sorgular, r.URL.RawQuery)
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
 		_, _ = w.Write([]byte(`{"hasMore":false,"size":2,"content":[
 			{"orderNumber":"PUDO-1","shipmentPackageId":77,
 			 "status":"Created","orderDate":1767225600000,
@@ -193,7 +193,7 @@ func TestTrendyolTeslimatNoktasiIkinciPencere(t *testing.T) {
 
 	res, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "1234", "api_key": "k", "api_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -207,9 +207,9 @@ func TestTrendyolTeslimatNoktasiIkinciPencere(t *testing.T) {
 	// çağrının gerçekte sakladığı sorun, statü listesinin eksik olmasıydı.
 	//
 	// Filtre tamamen kalktı; artık tek çağrı her statüyü getiriyor.
-	if len(sorgular) != 1 {
+	if len(queries) != 1 {
 		t.Fatalf("dilim başına tek çağrı beklenir, %d geldi: %v",
-			len(sorgular), sorgular)
+			len(queries), queries)
 	}
 	if len(res.Orders) != 2 {
 		t.Fatalf("teslimat noktası siparişleri kaybedildi; %d sipariş geldi",
@@ -217,26 +217,26 @@ func TestTrendyolTeslimatNoktasiIkinciPencere(t *testing.T) {
 	}
 
 	// Hem hazırlanmayı bekleyen hem noktaya ulaşmış PUDO siparişi gelmeli.
-	bulunan := map[string]domain.LocalStatus{}
+	found := map[string]domain.LocalStatus{}
 	for _, o := range res.Orders {
-		bulunan[o.MarketplaceOrderNo()] = o.Packages()[0].LocalStatus()
+		found[o.MarketplaceOrderNo()] = o.Packages()[0].LocalStatus()
 	}
-	if bulunan["PUDO-1"] != domain.StatusNew {
-		t.Errorf("PUDO-1 yeni olmalı, %v geldi", bulunan["PUDO-1"])
+	if found["PUDO-1"] != domain.StatusNew {
+		t.Errorf("PUDO-1 yeni olmalı, %v geldi", found["PUDO-1"])
 	}
-	if bulunan["PUDO-2"] != domain.StatusInTransit {
+	if found["PUDO-2"] != domain.StatusInTransit {
 		t.Errorf("teslimat noktasındaki paket kargoda sayılmalı, %v geldi",
-			bulunan["PUDO-2"])
+			found["PUDO-2"])
 	}
 }
 
 // Trendyol'un zorunlu User-Agent başlığı: eksikse istek 403 alıyor.
-func TestTrendyolIstemciKimligiBasligi(t *testing.T) {
-	var gorulen string
+func TestTrendyolSendsUserAgentHeader(t *testing.T) {
+	var agent string
 	var basic bool
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		gorulen = r.Header.Get("User-Agent")
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		agent = r.Header.Get("User-Agent")
 		_, _, basic = r.BasicAuth()
 		_, _ = w.Write([]byte(`{"content":[]}`))
 	})
@@ -245,10 +245,10 @@ func TestTrendyolIstemciKimligiBasligi(t *testing.T) {
 	ty.SetBaseURL(s.URL)
 	_, _ = ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "1234", "api_key": "k", "api_secret": "s",
-	}, testPencere())
+	}, testWindow())
 
-	if gorulen != "1234 - SelfIntegration" {
-		t.Errorf("User-Agent %q beklenir, %q geldi", "1234 - SelfIntegration", gorulen)
+	if agent != "1234 - SelfIntegration" {
+		t.Errorf("User-Agent %q beklenir, %q geldi", "1234 - SelfIntegration", agent)
 	}
 	if !basic {
 		t.Error("Basic kimlik gönderilmemiş")
@@ -265,15 +265,15 @@ func TestTrendyolIstemciKimligiBasligi(t *testing.T) {
 // timespan verilince sonuç son 7 güne kısılıyor ve daha eski paketler
 // kayboluyordu. timespan'in verilmediğini ayrıca
 // TestHepsiburadaTimespanVerilmiyor ölçüyor.
-func TestHepsiburadaSayfalamaIkilisi(t *testing.T) {
-	var paketSorgusu string
+func TestHepsiburadaSendsLimitAndOffset(t *testing.T) {
+	var packageQuery string
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		if hbTanimsizPaketUcu(w, r) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if hbUnknownPackageEndpoint(w, r) {
 			return
 		}
 		if r.URL.Path == "/packages/merchantid/M1" {
-			paketSorgusu = r.URL.RawQuery
+			packageQuery = r.URL.RawQuery
 		}
 		if contains(r.URL.Path, "/packages/") {
 			_, _ = w.Write([]byte(`[]`))
@@ -286,21 +286,21 @@ func TestHepsiburadaSayfalamaIkilisi(t *testing.T) {
 	hb.SetBaseURL(s.URL)
 	_, _ = hb.Fetch(context.Background(), "satici-1", map[string]string{
 		"store_id": "M1", "username": "u", "password": "p",
-	}, testPencere())
+	}, testWindow())
 
 	for _, param := range []string{"limit=10", "offset=0"} {
-		if !contains(paketSorgusu, param) {
+		if !contains(packageQuery, param) {
 			t.Errorf("%s eksik; sayfalanmayan uç eski paketleri kaybediyor. Sorgu: %s",
-				param, paketSorgusu)
+				param, packageQuery)
 		}
 	}
 }
 
 // Hepsiburada'da paket, hazırlanmadan önce pazaryerinde YOK. Kalem ucundan
 // gelen sipariş paket numarasız bir satır olarak kurulmalı.
-func TestHepsiburadaPaketsizSatir(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		if hbTanimsizPaketUcu(w, r) {
+func TestHepsiburadaBuildsRowWithoutPackageNumber(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if hbUnknownPackageEndpoint(w, r) {
 			return
 		}
 		if r.URL.Path == "/packages/merchantid/M1" {
@@ -322,7 +322,7 @@ func TestHepsiburadaPaketsizSatir(t *testing.T) {
 	hb.SetBaseURL(s.URL)
 	res, err := hb.Fetch(context.Background(), "satici-1", map[string]string{
 		"store_id": "M1", "username": "u", "password": "p",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -358,9 +358,9 @@ func TestHepsiburadaPaketsizSatir(t *testing.T) {
 // ürün adı "productName", tutar "price", adres düz alanlar. Üstelik pakette
 // sipariş numarası yok — numara kalemin üzerinde. Yanlış adlarla okunan
 // paketin kalemleri boş kalıyor ve paket sessizce düşüyordu.
-func TestHepsiburadaPaketUcuAlanAdlari(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		if hbTanimsizPaketUcu(w, r) {
+func TestHepsiburadaReadsPackageEndpointFieldNames(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if hbUnknownPackageEndpoint(w, r) {
 			return
 		}
 		if r.URL.Path == "/packages/merchantid/M1" {
@@ -383,7 +383,7 @@ func TestHepsiburadaPaketUcuAlanAdlari(t *testing.T) {
 	hb.SetBaseURL(s.URL)
 	res, err := hb.Fetch(context.Background(), "satici-1", map[string]string{
 		"store_id": "M1", "username": "u", "password": "p",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -426,11 +426,11 @@ func TestHepsiburadaPaketUcuAlanAdlari(t *testing.T) {
 // Paketleme gövdesinin alan adı "lineItemRequests"; "items" değil. Yanlış
 // adla gönderilen gövdeyi Hepsiburada boş sanıp isteği reddediyor ve
 // kullanıcı panelde sebepsiz bir hata görüyordu.
-func TestHepsiburadaPaketlemeGovdesi(t *testing.T) {
-	var govde string
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaSendsLineItemRequestsBody(t *testing.T) {
+	var body string
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		govde = string(b)
+		body = string(b)
 		_, _ = w.Write([]byte(`{"packageNumber":"PKT-7","barcode":"BRK-7",
 			"cargoCompany":"hepsiJET"}`))
 	})
@@ -459,11 +459,11 @@ func TestHepsiburadaPaketlemeGovdesi(t *testing.T) {
 	if err != nil {
 		t.Fatalf("paketleme hatası: %v", err)
 	}
-	if !contains(govde, `"lineItemRequests"`) {
-		t.Errorf("gövde lineItemRequests taşımalı: %s", govde)
+	if !contains(body, `"lineItemRequests"`) {
+		t.Errorf("gövde lineItemRequests taşımalı: %s", body)
 	}
-	if !contains(govde, `"id":"LI-7"`) {
-		t.Errorf("kalem kimliği \"id\" alanıyla gitmeli: %s", govde)
+	if !contains(body, `"id":"LI-7"`) {
+		t.Errorf("kalem kimliği \"id\" alanıyla gitmeli: %s", body)
 	}
 	if res.MarketplacePackageID != "PKT-7" || res.CargoCode != "BRK-7" {
 		t.Errorf("paket numarası ve kargo kodu okunmalı: %+v", res)
@@ -474,8 +474,8 @@ func TestHepsiburadaPaketlemeGovdesi(t *testing.T) {
 
 // packageNumber 0 geldiğinde kargo takip numarası paket kimliği olmalı.
 // Olmazsa satır durumu boş bir pakete yapışıp panelde donuyor.
-func TestPazaramaPaketKimligiKurali(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestPazaramaUsesTrackingNumberAsPackageId(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"success":true,"data":[{
 			"orderNumber":"SIP-1","orderDate":"2026-03-01T10:00:00+03:00",
 			"customer":{"fullName":"Ali","city":"İstanbul"},
@@ -496,7 +496,7 @@ func TestPazaramaPaketKimligiKurali(t *testing.T) {
 	pz.SetBaseURL(s.URL)
 	res, err := pz.Fetch(context.Background(), "satici-1", map[string]string{
 		"client_id": "c", "client_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -522,14 +522,14 @@ func TestPazaramaPaketKimligiKurali(t *testing.T) {
 
 // SOAP statüsüz sorulursa kargodaki sipariş kayboluyor. Her turda TEK statü
 // soruluyor ve imleç sıradakine ilerliyor.
-func TestN11StatuTuru(t *testing.T) {
-	var sorulanlar []string
+func TestN11AsksOneStatusPerRound(t *testing.T) {
+	var asked []string
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ws/orderService" {
 			body := make([]byte, r.ContentLength)
 			_, _ = r.Body.Read(body)
-			sorulanlar = append(sorulanlar, string(body))
+			asked = append(asked, string(body))
 			_, _ = w.Write([]byte(`<?xml version="1.0"?><Envelope><Body>
 				<DetailedOrderListResponse><result><status>success</status></result>
 				<orderList></orderList><pagingData><pageCount>0</pageCount>
@@ -545,33 +545,33 @@ func TestN11StatuTuru(t *testing.T) {
 	n.SetBaseURL(s.URL)
 	creds := map[string]string{"app_key": "k", "app_secret": "s"}
 
-	pencere := testPencere()
+	window := testWindow()
 	for i := 0; i < len(n11SearchStatuses); i++ {
-		res, err := n.Fetch(context.Background(), "satici-1", creds, pencere)
+		res, err := n.Fetch(context.Background(), "satici-1", creds, window)
 		if err != nil {
 			t.Fatalf("%d. tur hatası: %v", i+1, err)
 		}
-		pencere.State = res.Cursor.State
+		window.State = res.Cursor.State
 
-		sonTur := i == len(n11SearchStatuses)-1
-		if res.HasMore == sonTur {
+		lastRound := i == len(n11SearchStatuses)-1
+		if res.HasMore == lastRound {
 			t.Errorf("%d. turda HasMore %v olmamalıydı", i+1, res.HasMore)
 		}
 	}
 
-	if len(sorulanlar) != len(n11SearchStatuses) {
+	if len(asked) != len(n11SearchStatuses) {
 		t.Fatalf("%d statü sorulmalıydı, %d soruldu",
-			len(n11SearchStatuses), len(sorulanlar))
+			len(n11SearchStatuses), len(asked))
 	}
 	for _, st := range n11SearchStatuses {
-		bulundu := false
-		for _, g := range sorulanlar {
+		found := false
+		for _, g := range asked {
 			if contains(g, "<status>"+st+"</status>") {
-				bulundu = true
+				found = true
 				break
 			}
 		}
-		if !bulundu {
+		if !found {
 			t.Errorf("%q statüsü hiç sorulmadı; statüsüz sorgu kargodaki "+
 				"siparişi kaybettirir", st)
 		}
@@ -580,8 +580,8 @@ func TestN11StatuTuru(t *testing.T) {
 
 // Satırın kaynağı SOAP: panelde görünen paket numarası (campaignNumber)
 // yalnız orada.
-func TestN11PaketNumarasiSOAPtan(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestN11ReadsPackageNumberFromSoap(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ws/orderService" {
 			_, _ = w.Write([]byte(`<?xml version="1.0"?><Envelope><Body>
 			<DetailedOrderListResponse><result><status>success</status></result>
@@ -608,7 +608,7 @@ func TestN11PaketNumarasiSOAPtan(t *testing.T) {
 	n.soapGap = 0 // statü turu sınanıyor; hız sınırı ayrı testte
 	n.SetBaseURL(s.URL)
 	res, err := n.Fetch(context.Background(), "satici-1",
-		map[string]string{"app_key": "k", "app_secret": "s"}, testPencere())
+		map[string]string{"app_key": "k", "app_secret": "s"}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -626,9 +626,9 @@ func TestN11PaketNumarasiSOAPtan(t *testing.T) {
 
 	// Tarih BELGEDEKİ biçimde (gün/ay/yıl). ISO varsayılsaydı sipariş sıfır
 	// tarihle kaydedilirdi. 2026-03-01 10:00 İstanbul = 07:00 UTC.
-	beklenen := time.Date(2026, 3, 1, 7, 0, 0, 0, time.UTC)
-	if got := res.Orders[0].OrderedAt(); !got.Equal(beklenen) {
-		t.Errorf("sipariş tarihi %v beklendi, %v geldi", beklenen, got)
+	want := time.Date(2026, 3, 1, 7, 0, 0, 0, time.UTC)
+	if got := res.Orders[0].OrderedAt(); !got.Equal(want) {
+		t.Errorf("sipariş tarihi %v beklendi, %v geldi", want, got)
 	}
 	if pkgs[0].Total() != 15050 {
 		t.Errorf("toplam 15050 kuruş beklendi, %d geldi", pkgs[0].Total())
@@ -636,7 +636,7 @@ func TestN11PaketNumarasiSOAPtan(t *testing.T) {
 }
 
 // Desteklenmeyen işlem API'ye doğrudan gelirse reddedilmeli.
-func TestDesteklenmeyenBozmaReddediliyor(t *testing.T) {
+func TestRejectsUnsupportedUnpack(t *testing.T) {
 	o, _ := domain.NewOrder("o1", "s1", domain.ChannelMarketplace,
 		domain.N11, "SIP-1", domain.Customer{}, time.Now())
 	l, _ := domain.NewOrderLine("l", "Ü", "", "", 1, 100, "TRY", "")
@@ -668,23 +668,23 @@ func contains(s, sub string) bool {
 // Saat dilimsiz bir metni yerel saat sanmak üç saatlik kaymaya yol açıyor;
 // termin süresi yanlış görünüyor.
 
-func TestZamanDilimiCevrimleri(t *testing.T) {
+func TestConvertsMarketplaceTimestamps(t *testing.T) {
 	// 2026-03-01 10:00 İstanbul = 2026-03-01 07:00 UTC
-	beklenen := time.Date(2026, 3, 1, 7, 0, 0, 0, time.UTC)
+	want := time.Date(2026, 3, 1, 7, 0, 0, 0, time.UTC)
 
 	t.Run("Trendyol orderDate GMT+3", func(t *testing.T) {
 		// Pazaryeri yerel saatten ürettiği için üç saat kayma içeriyor.
-		ms := beklenen.Add(3 * time.Hour).UnixMilli()
-		if got := epochMillisLocal(ms); !got.Equal(beklenen) {
-			t.Errorf("%v beklendi, %v geldi", beklenen, got)
+		ms := want.Add(3 * time.Hour).UnixMilli()
+		if got := epochMillisLocal(ms); !got.Equal(want) {
+			t.Errorf("%v beklendi, %v geldi", want, got)
 		}
 	})
 
 	t.Run("Trendyol createdDate GMT", func(t *testing.T) {
 		// AYNI YANITTA ikinci bir alan, farklı dilimde. Trendyol belgesi
 		// bunu açıkça yazıyor; ikisini aynı sanmak üç saat kaydırır.
-		if got := epochMillisUTC(beklenen.UnixMilli()); !got.Equal(beklenen) {
-			t.Errorf("%v beklendi, %v geldi", beklenen, got)
+		if got := epochMillisUTC(want.UnixMilli()); !got.Equal(want) {
+			t.Errorf("%v beklendi, %v geldi", want, got)
 		}
 	})
 
@@ -693,9 +693,9 @@ func TestZamanDilimiCevrimleri(t *testing.T) {
 		if err != nil {
 			t.Fatalf("çözümlenemedi: %v", err)
 		}
-		if !got.Equal(beklenen) {
+		if !got.Equal(want) {
 			t.Errorf("%v beklendi, %v geldi — saat dilimsiz metin "+
-				"Türkiye yerel saati varsayılıyor", beklenen, got)
+				"Türkiye yerel saati varsayılıyor", want, got)
 		}
 	})
 
@@ -704,27 +704,27 @@ func TestZamanDilimiCevrimleri(t *testing.T) {
 		if err != nil {
 			t.Fatalf("çözümlenemedi: %v", err)
 		}
-		if !got.Equal(beklenen) {
-			t.Errorf("%v beklendi, %v geldi", beklenen, got)
+		if !got.Equal(want) {
+			t.Errorf("%v beklendi, %v geldi", want, got)
 		}
 	})
 }
 
 // Trendyol'un iki alanı aynı sayıdan ÜÇ SAAT farklı zaman üretmeli; bu fark
 // kaybolursa tuzağa düşülmüş demektir.
-func TestTrendyolIkiAlanUcSaatFarkli(t *testing.T) {
+func TestTrendyolFieldsDifferByThreeHours(t *testing.T) {
 	const ms = int64(1772352000000)
 	utc := epochMillisUTC(ms)
 	local := epochMillisLocal(ms)
 
-	if fark := utc.Sub(local); fark != 3*time.Hour {
+	if diff := utc.Sub(local); diff != 3*time.Hour {
 		t.Errorf("iki alan arasında 3 saat fark olmalı, %v geldi — "+
-			"ikisi aynı çevrildiyse termin yanlış görünür", fark)
+			"ikisi aynı çevrildiyse termin yanlış görünür", diff)
 	}
 }
 
 // Boş tarih sıfır zaman olmalı; "1970" göstermemeli.
-func TestBosTarihSifirZaman(t *testing.T) {
+func TestEmptyDateYieldsZeroTime(t *testing.T) {
 	if !epochMillisLocal(0).IsZero() {
 		t.Error("boş epoch sıfır zaman olmalı")
 	}
@@ -734,17 +734,17 @@ func TestBosTarihSifirZaman(t *testing.T) {
 	}
 }
 
-func TestGecersizTarihHataDonuyor(t *testing.T) {
+func TestInvalidDateReturnsError(t *testing.T) {
 	if _, err := isoNoZone("bu bir tarih değil"); err == nil {
 		t.Error("geçersiz tarih sessizce sıfır dönmemeli")
 	}
 }
 
 // Para kuruş cinsinden tam sayı; kayan sayı yuvarlama hatası birikiyor.
-func TestKurusCevrimi(t *testing.T) {
-	durumlar := []struct {
-		girdi    float64
-		beklenen int64
+func TestConvertsToMinorUnits(t *testing.T) {
+	cases := []struct {
+		input float64
+		want  int64
 	}{
 		{100, 10000},
 		{150.5, 15050},
@@ -752,9 +752,9 @@ func TestKurusCevrimi(t *testing.T) {
 		{0.1, 10},
 		{19.99, 1999},
 	}
-	for _, d := range durumlar {
-		if got := toKurus(d.girdi); got != d.beklenen {
-			t.Errorf("%.2f -> %d beklendi, %d geldi", d.girdi, d.beklenen, got)
+	for _, d := range cases {
+		if got := toMinorUnits(d.input); got != d.want {
+			t.Errorf("%.2f -> %d beklendi, %d geldi", d.input, d.want, got)
 		}
 	}
 }
@@ -763,11 +763,11 @@ func TestKurusCevrimi(t *testing.T) {
 // güncellenebilir" hatası veriyor ve BÜTÜN tur reddediliyor (canlıda
 // görüldü). Adapter kendi aralığını koruyor; çok erken gelen tur sessizce
 // atlanıyor ve imleç ilerlemiyor.
-func TestN11SOAPHizSiniri(t *testing.T) {
-	var cagri int
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestN11ThrottlesSoapCalls(t *testing.T) {
+	var calls int
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ws/orderService" {
-			cagri++
+			calls++
 			_, _ = w.Write([]byte(`<?xml version="1.0"?><Envelope><Body>
 				<DetailedOrderListResponse><result><status>success</status></result>
 				<orderList></orderList><pagingData><pageCount>0</pageCount>
@@ -782,25 +782,25 @@ func TestN11SOAPHizSiniri(t *testing.T) {
 	n.SetBaseURL(s.URL)
 	creds := map[string]string{"app_key": "k", "app_secret": "s"}
 
-	pencere := testPencere()
-	res, err := n.Fetch(context.Background(), "satici-1", creds, pencere)
+	window := testWindow()
+	res, err := n.Fetch(context.Background(), "satici-1", creds, window)
 	if err != nil {
 		t.Fatalf("ilk tur hatası: %v", err)
 	}
-	if cagri != 1 {
-		t.Fatalf("ilk tur SOAP'a gitmeliydi, %d çağrı", cagri)
+	if calls != 1 {
+		t.Fatalf("ilk tur SOAP'a gitmeliydi, %d çağrı", calls)
 	}
 
 	// Hemen ardından gelen tur atlanmalı. İmleçteki statü pencerede
 	// taşınıyor: handler bunu böyle veriyor.
-	ikinci := testPencere()
-	ikinci.State = res.Cursor.State
-	res2, err := n.Fetch(context.Background(), "satici-1", creds, ikinci)
+	second := testWindow()
+	second.State = res.Cursor.State
+	res2, err := n.Fetch(context.Background(), "satici-1", creds, second)
 	if err != nil {
 		t.Fatalf("ikinci tur hata döndürmemeli: %v", err)
 	}
-	if cagri != 1 {
-		t.Errorf("çok erken gelen tur SOAP'a gitmemeliydi, %d çağrı", cagri)
+	if calls != 1 {
+		t.Errorf("çok erken gelen tur SOAP'a gitmemeliydi, %d çağrı", calls)
 	}
 	if !res2.HasMore {
 		t.Error("atlanan tur HasMore true dönmeli; iş bitmedi")
@@ -819,44 +819,44 @@ func TestN11SOAPHizSiniri(t *testing.T) {
 // kalemleri bir süre daha "Open" diye listelemeye devam ediyor. "Open"
 // yalnız "henüz paketlenmedi" demek; bizim hazırlık kaydımızı bozamaz.
 // Pazaryerinin paketlemeyi geri aldığını söylediği tek ad "Unpacked".
-func TestHepsiburadaOpenHazirligiBozmuyor(t *testing.T) {
-	ucGovde := func(durum string) string {
+func TestHepsiburadaOpenDoesNotRevertReadiness(t *testing.T) {
+	itemsBody := func(status string) string {
 		return `{"items":[{
 			"id":"LI-1","orderNumber":"SIP-1","orderDate":"2026-03-01T10:00:00",
-			"status":"` + durum + `","quantity":1,
+			"status":"` + status + `","quantity":1,
 			"unitPrice":{"amount":10,"currency":"TRY"},
 			"merchantSKU":"SKU-1","name":"Ürün","customerName":"Ali Veli",
 			"shippingAddress":{"city":"İstanbul"}}]}`
 	}
 
-	cek := func(durum string) domain.MarketplaceView {
+	fetch := func(status string) domain.MarketplaceView {
 		t.Helper()
-		s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-			if hbTanimsizPaketUcu(w, r) {
+		s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if hbUnknownPackageEndpoint(w, r) {
 				return
 			}
 			if r.URL.Path == "/packages/merchantid/M1" {
 				_, _ = w.Write([]byte(`[]`))
 				return
 			}
-			_, _ = w.Write([]byte(ucGovde(durum)))
+			_, _ = w.Write([]byte(itemsBody(status)))
 		})
 		hb := NewHepsiburada(c)
 		hb.SetBaseURL(s.URL)
 		res, err := hb.Fetch(context.Background(), "satici-1", map[string]string{
 			"store_id": "M1", "username": "u", "password": "p",
-		}, testPencere())
+		}, testWindow())
 		if err != nil {
 			t.Fatalf("çekme hatası: %v", err)
 		}
 		return res.Orders[0].Packages()[0].MarketplaceView()
 	}
 
-	if v := cek("Open"); v.Coupled {
+	if v := fetch("Open"); v.Coupled {
 		t.Error(`"Open" yalnız "henüz paketlenmedi" demek; bağlı sayılırsa ` +
 			"kendi hazırlık isteğimizden sonra satır Yeni'ye geri düşer")
 	}
-	if v := cek(hbUnpacked); !v.Coupled {
+	if v := fetch(hbUnpacked); !v.Coupled {
 		t.Error(`"Unpacked" pazaryerinin paketlemeyi geri aldığıdır; ` +
 			"bizim hazırlık kaydımız da düşmeli")
 	}
@@ -865,9 +865,9 @@ func TestHepsiburadaOpenHazirligiBozmuyor(t *testing.T) {
 // İki uç aynı kalemi aynı turda döndürebiliyor: paketleme isteğimizden sonra
 // kalem hem /packages'ta (paketlenmiş) hem /orders'ta (hâlâ Open) görünüyor.
 // Elenmezse aynı paket panelde iki satır oluyor.
-func TestHepsiburadaAyniKalemIkiUctaTekPaket(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		if hbTanimsizPaketUcu(w, r) {
+func TestHepsiburadaBuildsOnePackageWhenLineAppearsTwice(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if hbUnknownPackageEndpoint(w, r) {
 			return
 		}
 		if r.URL.Path == "/packages/merchantid/M1" {
@@ -891,7 +891,7 @@ func TestHepsiburadaAyniKalemIkiUctaTekPaket(t *testing.T) {
 	hb.SetBaseURL(s.URL)
 	res, err := hb.Fetch(context.Background(), "satici-1", map[string]string{
 		"store_id": "M1", "username": "u", "password": "p",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -907,9 +907,9 @@ func TestHepsiburadaAyniKalemIkiUctaTekPaket(t *testing.T) {
 
 // Bölünmüş siparişte eleme KALEM bazlı: paketlenen yarı düşerken
 // paketlenmemiş yarı kayda girmeye devam ediyor.
-func TestHepsiburadaBolunmusSiparisteKalanKalemDusmuyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		if hbTanimsizPaketUcu(w, r) {
+func TestHepsiburadaKeepsUnpackedLineOfSplitOrder(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if hbUnknownPackageEndpoint(w, r) {
 			return
 		}
 		if r.URL.Path == "/packages/merchantid/M1" {
@@ -934,7 +934,7 @@ func TestHepsiburadaBolunmusSiparisteKalanKalemDusmuyor(t *testing.T) {
 	hb.SetBaseURL(s.URL)
 	res, err := hb.Fetch(context.Background(), "satici-1", map[string]string{
 		"store_id": "M1", "username": "u", "password": "p",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -955,7 +955,7 @@ func TestHepsiburadaBolunmusSiparisteKalanKalemDusmuyor(t *testing.T) {
 // Bozma ucu olmayan pazaryeri bize "paketlemeni geri aldım" diyemez; bağlı
 // sayılırsa kendi hazırlık isteğimizden sonra gelen durum satırı Yeni'ye
 // geri çeker.
-func TestBozmasiOlmayanPazaryeriBagliDegil(t *testing.T) {
+func TestMarketplaceWithoutUnpackIsNotBound(t *testing.T) {
 	for _, f := range []application.OrderFetcher{
 		NewN11(nil), NewPazarama(nil), NewTrendyol(nil),
 	} {
@@ -976,12 +976,12 @@ func TestBozmasiOlmayanPazaryeriBagliDegil(t *testing.T) {
 // belgelerinden birebir alındı. Önceki testler uydurma biçimlerle
 // yazıldığı için Pazarama'nın saniyesiz tarihini ve N11'in gün/ay/yıl
 // biçimini kimse yakalamamıştı: ikisi de sessizce SIFIR tarih üretiyordu.
-func TestSiparisTarihiBelgedekiBicimler(t *testing.T) {
+func TestParsesDocumentedOrderDateFormats(t *testing.T) {
 	// 2026-02-17 17:23 İstanbul = 2026-02-17 14:23 UTC
-	testler := []struct {
-		ad     string
-		metin  string
-		beklen time.Time
+	cases := []struct {
+		name string
+		text string
+		want time.Time
 	}{
 		{
 			"Pazarama sipariş tarihi — offsetsiz, SANİYESİZ",
@@ -1010,14 +1010,14 @@ func TestSiparisTarihiBelgedekiBicimler(t *testing.T) {
 		},
 	}
 
-	for _, tt := range testler {
-		t.Run(tt.ad, func(t *testing.T) {
-			got, err := isoWithZone(tt.metin)
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := isoWithZone(tt.text)
 			if err != nil {
-				t.Fatalf("%q çözümlenemedi: %v", tt.metin, err)
+				t.Fatalf("%q çözümlenemedi: %v", tt.text, err)
 			}
-			if !got.Equal(tt.beklen) {
-				t.Errorf("%q: %v beklendi, %v geldi", tt.metin, tt.beklen, got)
+			if !got.Equal(tt.want) {
+				t.Errorf("%q: %v beklendi, %v geldi", tt.text, tt.want, got)
 			}
 		})
 	}
@@ -1025,7 +1025,7 @@ func TestSiparisTarihiBelgedekiBicimler(t *testing.T) {
 
 // Tanınmayan biçim SESSİZCE sıfır tarih üretmemeli: hata dönmeli ki
 // çağıran ne yapacağına karar verebilsin.
-func TestTaninmayanTarihHataDonuyor(t *testing.T) {
+func TestUnrecognizedDateReturnsError(t *testing.T) {
 	if _, err := isoNoZone("6 Ekim 2021 14:53"); err == nil {
 		t.Error("Türkçe uzun tarih biçimi için hata beklenirdi")
 	}
@@ -1043,8 +1043,8 @@ func TestTaninmayanTarihHataDonuyor(t *testing.T) {
 // sipariş tarihi dolu gelmeli. Bu test yazılmadan önce Pazarama'nın
 // saniyesiz tarihi hiçbir biçime uymuyor ve her sipariş sıfır tarihle
 // kaydediliyordu.
-func TestPazaramaSiparisTarihiDoluyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestPazaramaFillsOrderDate(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		// orderDate belgedeki gerçek biçimde: offsetsiz ve SANİYESİZ.
 		_, _ = w.Write([]byte(`{"success":true,"data":[{
 			"orderNumber":"SIP-1","orderDate":"2026-02-17 17:23",
@@ -1061,7 +1061,7 @@ func TestPazaramaSiparisTarihiDoluyor(t *testing.T) {
 	pz.SetBaseURL(s.URL)
 	res, err := pz.Fetch(context.Background(), "satici-1", map[string]string{
 		"client_id": "c", "client_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -1070,36 +1070,36 @@ func TestPazaramaSiparisTarihiDoluyor(t *testing.T) {
 	}
 
 	// 2026-02-17 17:23 İstanbul = 14:23 UTC
-	beklenen := time.Date(2026, 2, 17, 14, 23, 0, 0, time.UTC)
-	if got := res.Orders[0].OrderedAt(); !got.Equal(beklenen) {
+	want := time.Date(2026, 2, 17, 14, 23, 0, 0, time.UTC)
+	if got := res.Orders[0].OrderedAt(); !got.Equal(want) {
 		t.Errorf("sipariş tarihi %v beklendi, %v geldi — "+
-			"sıfır tarih panelde \"—\" olarak görünür", beklenen, got)
+			"sıfır tarih panelde \"—\" olarak görünür", want, got)
 	}
 }
 
 // --- Pencere yardımcıları ---
 
-// testPencere, tek dilime sığan sağlam bir pencere. Dilimleme kuralı ayrı
+// testWindow, tek dilime sığan sağlam bir pencere. Dilimleme kuralı ayrı
 // testlerde sınanıyor; buradaki testler çekme davranışına bakıyor.
-func testPencere() application.SyncWindow {
-	son := time.Now().UTC()
-	return application.SyncWindow{Since: son.Add(-6 * time.Hour), Until: son}
+func testWindow() application.SyncWindow {
+	now := time.Now().UTC()
+	return application.SyncWindow{Since: now.Add(-6 * time.Hour), Until: now}
 }
 
-// pencereAralik, verilen uzunlukta pencere kurar.
-func pencereAralik(d time.Duration) application.SyncWindow {
-	son := time.Now().UTC()
-	return application.SyncWindow{Since: son.Add(-d), Until: son}
+// windowOf, verilen uzunlukta pencere kurar.
+func windowOf(d time.Duration) application.SyncWindow {
+	now := time.Now().UTC()
+	return application.SyncWindow{Since: now.Add(-d), Until: now}
 }
 
-// hbTanimsizPaketUcu, bu dosyadaki sahte sunucuların tanımadığı paket
+// hbUnknownPackageEndpoint, bu dosyadaki sahte sunucuların tanımadığı paket
 // uçlarına boş liste yazar.
 //
 // Niçin gerekti: adapter artık DÖRT paket ucu çağırıyor (gönderime hazır,
 // kargoda, teslim, teslim edilemedi). Eski testlerin sunucuları yalnız
 // birincisini tanıyordu ve geri kalanına sipariş gövdesi (nesne) dönüyordu;
 // paket listesi (dizi) bekleyen çözümleyici hata veriyordu.
-func hbTanimsizPaketUcu(w http.ResponseWriter, r *http.Request) bool {
+func hbUnknownPackageEndpoint(w http.ResponseWriter, r *http.Request) bool {
 	if contains(r.URL.Path, "/packages/") && r.URL.Path != "/packages/merchantid/M1" {
 		_, _ = w.Write([]byte(`[]`))
 		return true
@@ -1117,8 +1117,8 @@ func hbTanimsizPaketUcu(w http.ResponseWriter, r *http.Request) bool {
 // tersi yapıldı: "API Open diyor, biz Packaged yazıyoruz, hata" diye
 // düzeltildi ve panel bozuldu — gönderime hazır paket "Paketlenecek"
 // göründü, pazaryerinin verdiği bilgi kayboldu.
-func TestHepsiburadaPaketDurumuUctanGeliyor(t *testing.T) {
-	govde := `[{"id":"ID-1","packageNumber":"PK-1","status":"Open",
+func TestHepsiburadaPackageStatusDependsOnEndpoint(t *testing.T) {
+	body := `[{"id":"ID-1","packageNumber":"PK-1","status":"Open",
 		"orderDate":"2026-12-03T11:15:00","dueDate":"2026-12-04T18:30:00",
 		"barcode":"BRK-1","cargoCompany":"hepsiJET","customerName":"Ali",
 		"shippingCity":"İstanbul",
@@ -1126,10 +1126,10 @@ func TestHepsiburadaPaketDurumuUctanGeliyor(t *testing.T) {
 		  "productName":"Ürün","merchantSku":"S1","hbSku":"H1",
 		  "quantity":1,"price":{"amount":100,"currency":"TRY"}}]}]`
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/packages/merchantid/magaza-1" &&
 			r.URL.Query().Get("offset") == "0" {
-			_, _ = w.Write([]byte(govde))
+			_, _ = w.Write([]byte(body))
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/packages") {
@@ -1141,7 +1141,7 @@ func TestHepsiburadaPaketDurumuUctanGeliyor(t *testing.T) {
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}

@@ -59,7 +59,7 @@ func F() { fmt.Println(pool.Pool{}) }
 	}
 }
 
-func TestImportsOfBozukDosya(t *testing.T) {
+func TestImportsOfMalformedFile(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "bozuk.go", "bu Go değil {{{")
 
@@ -68,7 +68,7 @@ func TestImportsOfBozukDosya(t *testing.T) {
 	}
 }
 
-func TestScanDirIhlalBuluyor(t *testing.T) {
+func TestScanDirFindsViolations(t *testing.T) {
 	root := t.TempDir()
 
 	// İhlal: domain/ içinde üçüncü parti import
@@ -121,13 +121,13 @@ type Module struct{ L *zap.Logger }
 	}
 }
 
-func TestScanDirTemizAgac(t *testing.T) {
+func TestScanDirCleanTree(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "order/internal/domain/order.go", `package domain
 
 import "errors"
 
-var ErrBos = errors.New("boş")
+var ErrEmpty = errors.New("boş")
 `)
 
 	res, err := ScanDir(root)
@@ -142,7 +142,7 @@ var ErrBos = errors.New("boş")
 	}
 }
 
-func TestScanDirTestDosyasiniAtliyor(t *testing.T) {
+func TestScanDirSkipsTestFiles(t *testing.T) {
 	root := t.TempDir()
 	// Bir domain testinin yardımcı kütüphane kullanması ihlal değil.
 	write(t, root, "order/internal/domain/order_test.go", `package domain
@@ -164,7 +164,7 @@ var _ = uuid.New
 	}
 }
 
-func TestScanDirTestdataAtliyor(t *testing.T) {
+func TestScanDirSkipsTestdata(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "order/internal/domain/testdata/ornek.go", `package domain
 
@@ -182,7 +182,7 @@ var _ = uuid.New
 	}
 }
 
-func TestScanDirBosKlasor(t *testing.T) {
+func TestScanDirEmptyDir(t *testing.T) {
 	res, err := ScanDir(t.TempDir())
 	if err != nil {
 		t.Fatalf("beklenmeyen hata: %v", err)
@@ -192,7 +192,7 @@ func TestScanDirBosKlasor(t *testing.T) {
 	}
 }
 
-func TestScanDirOlmayanKlasor(t *testing.T) {
+func TestScanDirMissingDir(t *testing.T) {
 	res, err := ScanDir(filepath.Join(t.TempDir(), "hic-yok"))
 	if err != nil {
 		t.Fatalf("olmayan klasör hata vermemeli, verdi: %v", err)

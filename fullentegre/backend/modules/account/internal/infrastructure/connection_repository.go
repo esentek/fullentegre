@@ -82,6 +82,47 @@ func (r *ConnectionRepo) FindByBusinessPartnerID(ctx context.Context, businessPa
 	return conns, rows.Err()
 }
 
+// FindConnectedByPlatform, bir pazaryerine bağlı ve DOĞRULANMIŞ
+// bağlantıları verir.
+//
+// SATICIYA GÖRE SÜZÜLMÜYOR ve bu bilinçli: kategori ağacı gibi kurulum
+// geneli referans verileri çekilirken hangi satıcının kimliğiyle gidildiği
+// sonucu değiştirmiyor (ADR-0047 §2). Satıcıya AİT kayıtların kuralı
+// değişmedi; ADR-0036 onlar için yürürlükte.
+//
+// YALNIZ DOĞRULANMIŞ BAĞLANTI: doğrulanmamış kimlikle pazaryerine gitmek
+// zaten yetkisiz dönecek bir istek atmak demek.
+func (r *ConnectionRepo) FindConnectedByPlatform(ctx context.Context,
+	platform string) ([]*domain.PlatformConnection, error) {
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, business_partner_id, platform, credentials, status
+		  FROM account.platform_connections
+		 WHERE platform = $1 AND status = $2
+		 ORDER BY created_at`,
+		platform, string(domain.StatusOK))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var conns []*domain.PlatformConnection
+	for rows.Next() {
+		var (
+			id, pid, plat, status string
+			creds                 []byte
+		)
+		if err := rows.Scan(&id, &pid, &plat, &creds, &status); err != nil {
+			return nil, err
+		}
+		conns = append(conns, domain.RehydrateConnection(
+			domain.ConnectionID(id), pid,
+			domain.Platform(plat), creds,
+			domain.ConnectionStatus(status)))
+	}
+	return conns, rows.Err()
+}
+
 func (r *ConnectionRepo) Update(ctx context.Context, c *domain.PlatformConnection) error {
 	_, err := r.pool.Exec(ctx, `
 		UPDATE account.platform_connections

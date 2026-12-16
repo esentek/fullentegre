@@ -136,6 +136,46 @@ func (m *Module) ListConnectedPlatforms(ctx context.Context, businessPartnerIDs 
 // Düz metin yalnız bu çağrının dönüşünde var olur; hiçbir yere yazılmaz,
 // loglanmaz (ADR-0036). Sipariş modülü onu pazaryerine istek atmak için
 // kullanıp bırakıyor.
+// AnyConnectedCredentials, bir pazaryerine bağlı HERHANGİ bir doğrulanmış
+// hesabın kimlik bilgilerini çözülmüş olarak döner (ADR-0047 §2).
+//
+// HANGİ SATICI OLDUĞU SONUCU DEĞİŞTİRMİYOR: bu çağrı kategori ağacı gibi
+// kurulum geneli referans verileri çekmek için var ve o ağaç pazaryerinin
+// kendi ağacı, satıcıya göre farklılaşmıyor.
+//
+// HİÇ BAĞLANTI YOKSA AYRI HATA DÖNÜYOR. "Bağlantı yok" ile "çekilemedi"
+// kullanıcıya söylenecek iki ayrı şey; tek hataya indirilirse ekran
+// hangisi olduğunu söyleyemiyor (ADR-0047 §3).
+//
+// Düz metin yalnız bu çağrının dönüşünde var olur; hiçbir yere yazılmaz,
+// loglanmaz (ADR-0036).
+func (m *Module) AnyConnectedCredentials(ctx context.Context,
+	platform string) (map[string]string, error) {
+
+	conns, err := m.repo.FindConnectedByPlatform(ctx, platform)
+	if err != nil {
+		return nil, err
+	}
+	if len(conns) == 0 {
+		return nil, apperr.NotFound("connection.none_for_platform",
+			"bu pazaryeri için doğrulanmış bağlantı yok: "+platform)
+	}
+
+	// İLK BAĞLANTI YETİYOR: hepsi aynı ağacı veriyor. Birden fazlasını
+	// denemek, ilki geçici olarak düşse bile ikincinin çalışacağı
+	// varsayımına dayanırdı; o varsayımın karşılığı yok çünkü düşen şey
+	// genelde pazaryerinin kendisi.
+	plain, err := m.encryptor.Decrypt(conns[0].Credentials())
+	if err != nil {
+		return nil, err
+	}
+	var creds map[string]string
+	if err := json.Unmarshal(plain, &creds); err != nil {
+		return nil, err
+	}
+	return creds, nil
+}
+
 func (m *Module) ResolveCredentials(ctx context.Context, businessPartnerID, platform string) (map[string]string, error) {
 	conns, err := m.repo.FindByBusinessPartnerID(ctx, businessPartnerID)
 	if err != nil {

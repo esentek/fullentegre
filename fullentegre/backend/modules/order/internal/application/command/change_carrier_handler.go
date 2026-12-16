@@ -82,7 +82,7 @@ func (h *ChangeCarrierHandler) Handle(ctx context.Context, req *ChangeCarrierReq
 	// Pazaryeri kabul etti: taşıyıcı adı bir sonraki tur beklenmeden
 	// yazılıyor. PAKET NUMARASI VE KARGO KODU ELLENMİYOR — belge kuralı:
 	// "Kargo değişikliğinde paket numarası ve barkod değişmez."
-	p.SetCarrier(carrierGorunenAd(req))
+	p.SetCarrier(carrierDisplayName(req))
 
 	if err := h.repo.Upsert(ctx, o); err != nil {
 		return nil, err
@@ -92,9 +92,9 @@ func (h *ChangeCarrierHandler) Handle(ctx context.Context, req *ChangeCarrierReq
 	return &resp, nil
 }
 
-// carrierGorunenAd, panelde gösterilecek taşıyıcı adı. Ad gelmediyse kod
+// carrierDisplayName, panelde gösterilecek taşıyıcı adı. Ad gelmediyse kod
 // yazılıyor; boş bırakmak satırı kimliksiz bırakırdı.
-func carrierGorunenAd(req *ChangeCarrierRequest) string {
+func carrierDisplayName(req *ChangeCarrierRequest) string {
 	if req.CarrierName != "" {
 		return req.CarrierName
 	}
@@ -107,24 +107,24 @@ func loadForCarrierCmd(
 	capsTable map[domain.Marketplace]application.CapabilityRegistry,
 	sellerID, packageID string,
 ) (*domain.Order, *domain.Package, application.Capabilities, error) {
-	var bos application.Capabilities
+	var empty application.Capabilities
 	if sellerID == "" {
-		return nil, nil, bos, apperr.Invalid("package.seller_required",
+		return nil, nil, empty, apperr.Invalid("package.seller_required",
 			"satıcı kimliği boş olamaz")
 	}
 
 	o, err := repo.FindOrderByPackage(ctx, sellerID, domain.PackageID(packageID))
 	if err != nil {
-		return nil, nil, bos, err
+		return nil, nil, empty, err
 	}
 	p, err := o.FindPackage(domain.PackageID(packageID))
 	if err != nil {
-		return nil, nil, bos, err
+		return nil, nil, empty, err
 	}
 
 	reg, ok := capsTable[o.Marketplace()]
 	if !ok {
-		return nil, nil, bos, apperr.Invalid("cargo.unsupported_marketplace",
+		return nil, nil, empty, apperr.Invalid("cargo.unsupported_marketplace",
 			"bu pazaryeri için işlem tanımlı değil")
 	}
 	return o, p, reg.Capabilities(), nil

@@ -29,7 +29,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	return testdb.Start(t, account.Migrations()).Pool
 }
 
-func TestBaglantiOlusturVeBul(t *testing.T) {
+func TestCreateAndFindConnection(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewConnectionRepo(p)
 	ctx := context.Background()
@@ -55,7 +55,7 @@ func TestBaglantiOlusturVeBul(t *testing.T) {
 	}
 }
 
-func TestIsOrtagiPlatformTekil(t *testing.T) {
+func TestBusinessPartnerAndPlatformIsUnique(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewConnectionRepo(p)
 	ctx := context.Background()
@@ -76,7 +76,7 @@ func TestIsOrtagiPlatformTekil(t *testing.T) {
 	}
 }
 
-func TestBaglantiBulunamadiNotFound(t *testing.T) {
+func TestFindMissingConnectionReturnsNotFound(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewConnectionRepo(p)
 	ctx := context.Background()
@@ -87,7 +87,7 @@ func TestBaglantiBulunamadiNotFound(t *testing.T) {
 	}
 }
 
-func TestBaglantiGuncelle(t *testing.T) {
+func TestUpdateStoredConnection(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewConnectionRepo(p)
 	ctx := context.Background()
@@ -113,7 +113,7 @@ func TestBaglantiGuncelle(t *testing.T) {
 	}
 }
 
-func TestBaglantiSil(t *testing.T) {
+func TestDeleteStoredConnection(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewConnectionRepo(p)
 	ctx := context.Background()
@@ -134,7 +134,7 @@ func TestBaglantiSil(t *testing.T) {
 	}
 }
 
-func TestIsOrtagiyaGoreListele(t *testing.T) {
+func TestListStoredConnectionsByBusinessPartner(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewConnectionRepo(p)
 	ctx := context.Background()

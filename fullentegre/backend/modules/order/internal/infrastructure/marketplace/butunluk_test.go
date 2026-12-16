@@ -27,49 +27,49 @@ import (
 
 // --- Dilimleme aritmetiği ---
 
-func TestDilimlemeAraliginTamaminiKapsar(t *testing.T) {
-	son := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
-	w := application.SyncWindow{Since: son.Add(-10 * 24 * time.Hour), Until: son}
+func TestSlicingCoversWholeRange(t *testing.T) {
+	end := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
+	w := application.SyncWindow{Since: end.Add(-10 * 24 * time.Hour), Until: end}
 
-	parcalar := dilimle(w, 24*time.Hour)
-	if len(parcalar) != 10 {
-		t.Fatalf("10 günlük pencere 24 saatlik dilimle 10 parça olmalı, %d oldu", len(parcalar))
+	parts := splitWindow(w, 24*time.Hour)
+	if len(parts) != 10 {
+		t.Fatalf("10 günlük pencere 24 saatlik dilimle 10 parça olmalı, %d oldu", len(parts))
 	}
-	if !parcalar[0].Since.Equal(w.Since) {
-		t.Errorf("ilk parça pencerenin başından başlamalı: %v", parcalar[0].Since)
+	if !parts[0].Since.Equal(w.Since) {
+		t.Errorf("ilk parça pencerenin başından başlamalı: %v", parts[0].Since)
 	}
-	if !parcalar[len(parcalar)-1].Until.Equal(w.Until) {
-		t.Errorf("son parça pencerenin sonunda bitmeli: %v", parcalar[len(parcalar)-1].Until)
+	if !parts[len(parts)-1].Until.Equal(w.Until) {
+		t.Errorf("son parça pencerenin sonunda bitmeli: %v", parts[len(parts)-1].Until)
 	}
 
 	// BOŞLUK OLMAMALI: bir parçanın sonu sonraki parçanın başı. Boşluk
 	// bırakılsa aradaki sipariş hiç istenmemiş olurdu.
-	for i := 1; i < len(parcalar); i++ {
-		if !parcalar[i].Since.Equal(parcalar[i-1].Until) {
+	for i := 1; i < len(parts); i++ {
+		if !parts[i].Since.Equal(parts[i-1].Until) {
 			t.Fatalf("%d. ve %d. parça arasında boşluk var: %v -> %v",
-				i, i+1, parcalar[i-1].Until, parcalar[i].Since)
+				i, i+1, parts[i-1].Until, parts[i].Since)
 		}
 	}
 }
 
-func TestDilimlemeArtanParcayiBirakmaz(t *testing.T) {
-	son := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
+func TestSlicingLeavesNoRemainder(t *testing.T) {
+	end := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
 	// 25 saat, 24 saatlik dilim: 24 + 1 saat.
-	w := application.SyncWindow{Since: son.Add(-25 * time.Hour), Until: son}
+	w := application.SyncWindow{Since: end.Add(-25 * time.Hour), Until: end}
 
-	parcalar := dilimle(w, 24*time.Hour)
-	if len(parcalar) != 2 {
-		t.Fatalf("25 saat 2 parça olmalı, %d oldu", len(parcalar))
+	parts := splitWindow(w, 24*time.Hour)
+	if len(parts) != 2 {
+		t.Fatalf("25 saat 2 parça olmalı, %d oldu", len(parts))
 	}
-	if !parcalar[1].Until.Equal(son) {
-		t.Errorf("artan 1 saat de istenmeli; son parça %v bitiyor", parcalar[1].Until)
+	if !parts[1].Until.Equal(end) {
+		t.Errorf("artan 1 saat de istenmeli; son parça %v bitiyor", parts[1].Until)
 	}
 }
 
-func TestDilimlemeKisaPencereyiBolmez(t *testing.T) {
-	w := pencereAralik(5 * time.Minute)
-	if parcalar := dilimle(w, 24*time.Hour); len(parcalar) != 1 {
-		t.Errorf("dilimden kısa pencere tek parça kalmalı, %d parça oldu", len(parcalar))
+func TestSlicingKeepsShortWindowWhole(t *testing.T) {
+	w := windowOf(5 * time.Minute)
+	if parts := splitWindow(w, 24*time.Hour); len(parts) != 1 {
+		t.Errorf("dilimden kısa pencere tek parça kalmalı, %d parça oldu", len(parts))
 	}
 }
 
@@ -77,19 +77,19 @@ func TestDilimlemeKisaPencereyiBolmez(t *testing.T) {
 
 // pzSayfaliSunucu, verilen sayıda sipariş döndüren sahte Pazarama.
 // İstenen sayfaları ve tarih aralıklarını kaydediyor.
-type pzIstek struct {
-	sayfa     int
-	baslangic string
-	bitis     string
+type pzRequest struct {
+	page      int
+	startDate string
+	endDate   string
 }
 
-func pzSunucu(t *testing.T, toplam int) (*testing.T, []pzIstek, func() []pzIstek, string, dogrudan) {
+func pzServer(t *testing.T, total int) (*testing.T, []pzRequest, func() []pzRequest, string, directClient) {
 	t.Helper()
 
 	var mu sync.Mutex
-	var istekler []pzIstek
+	var requests []pzRequest
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Page      int    `json:"page"`
 			PageSize  int    `json:"pageSize"`
@@ -101,25 +101,25 @@ func pzSunucu(t *testing.T, toplam int) (*testing.T, []pzIstek, func() []pzIstek
 		}
 
 		mu.Lock()
-		istekler = append(istekler, pzIstek{
-			sayfa: body.Page, baslangic: body.StartDate, bitis: body.EndDate,
+		requests = append(requests, pzRequest{
+			page: body.Page, startDate: body.StartDate, endDate: body.EndDate,
 		})
 		mu.Unlock()
 
-		bas := body.Page * body.PageSize
-		if bas >= toplam {
+		start := body.Page * body.PageSize
+		if start >= total {
 			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
 			return
 		}
-		son := bas + body.PageSize
-		if son > toplam {
-			son = toplam
+		end := start + body.PageSize
+		if end > total {
+			end = total
 		}
 
 		var sb strings.Builder
 		sb.WriteString(`{"success":true,"data":[`)
-		for i := bas; i < son; i++ {
-			if i > bas {
+		for i := start; i < end; i++ {
+			if i > start {
 				sb.WriteString(",")
 			}
 			fmt.Fprintf(&sb, `{"orderNumber":"SIP-%d",
@@ -135,114 +135,114 @@ func pzSunucu(t *testing.T, toplam int) (*testing.T, []pzIstek, func() []pzIstek
 		_, _ = w.Write([]byte(sb.String()))
 	})
 
-	return t, istekler, func() []pzIstek {
+	return t, requests, func() []pzRequest {
 		mu.Lock()
 		defer mu.Unlock()
-		out := make([]pzIstek, len(istekler))
-		copy(out, istekler)
+		out := make([]pzRequest, len(requests))
+		copy(out, requests)
 		return out
 	}, s.URL, c
 }
 
 // İKİNCİ SAYFADAKİ SİPARİŞ DE GELMELİ. Eskiden yalnız page=0 isteniyordu ve
 // 200. siparişten sonrası sessizce kayboluyordu.
-func TestPazaramaIkinciSayfaKaybolmuyor(t *testing.T) {
-	const toplam = pzSayfaBoyu + 7 // iki sayfa: 200 + 7
+func TestPazaramaFetchesSecondPage(t *testing.T) {
+	const total = pzPageSize + 7 // iki sayfa: 200 + 7
 
-	_, _, istekler, baseURL, c := pzSunucu(t, toplam)
+	_, _, requests, baseURL, c := pzServer(t, total)
 
 	pz := NewPazarama(c)
 	pz.SetBaseURL(baseURL)
 
 	res, err := pz.Fetch(context.Background(), "satici-1", map[string]string{
 		"client_id": "c", "client_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
-	if len(res.Orders) != toplam {
+	if len(res.Orders) != total {
 		t.Fatalf("%d sipariş beklendi, %d geldi; sayfalama döngüsü eksik",
-			toplam, len(res.Orders))
+			total, len(res.Orders))
 	}
 
 	// Son sayfadaki sipariş gerçekten elimizde mi?
-	son := fmt.Sprintf("SIP-%d", toplam-1)
-	bulundu := false
+	lastNo := fmt.Sprintf("SIP-%d", total-1)
+	found := false
 	for _, o := range res.Orders {
-		if o.MarketplaceOrderNo() == son {
-			bulundu = true
+		if o.MarketplaceOrderNo() == lastNo {
+			found = true
 			break
 		}
 	}
-	if !bulundu {
-		t.Errorf("ikinci sayfadaki %s siparişi gelmedi", son)
+	if !found {
+		t.Errorf("ikinci sayfadaki %s siparişi gelmedi", lastNo)
 	}
 
-	sayfalar := istekler()
-	if len(sayfalar) < 2 {
-		t.Fatalf("en az iki sayfa istenmeliydi, %d istek atıldı", len(sayfalar))
+	pages := requests()
+	if len(pages) < 2 {
+		t.Fatalf("en az iki sayfa istenmeliydi, %d istek atıldı", len(pages))
 	}
-	if sayfalar[0].sayfa != 0 || sayfalar[1].sayfa != 1 {
-		t.Errorf("sayfalar sırayla istenmeli: %v", sayfalar)
+	if pages[0].page != 0 || pages[1].page != 1 {
+		t.Errorf("sayfalar sırayla istenmeli: %v", pages)
 	}
 }
 
 // Dolu olmayan ilk sayfadan sonra istek atılmamalı: boşa giden tur
 // pazaryerinin hız sınırını yiyor.
-func TestPazaramaEksikSayfadaDuruyor(t *testing.T) {
-	_, _, istekler, baseURL, c := pzSunucu(t, 3)
+func TestPazaramaStopsAtPartialPage(t *testing.T) {
+	_, _, requests, baseURL, c := pzServer(t, 3)
 
 	pz := NewPazarama(c)
 	pz.SetBaseURL(baseURL)
 	if _, err := pz.Fetch(context.Background(), "satici-1", map[string]string{
 		"client_id": "c", "client_secret": "s",
-	}, testPencere()); err != nil {
+	}, testWindow()); err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
-	if n := len(istekler()); n != 1 {
+	if n := len(requests()); n != 1 {
 		t.Errorf("tek sayfa yetmeliydi, %d istek atıldı", n)
 	}
 }
 
 // Uzun pencere 1 aylık dilimlere bölünmeli ve HER DİLİM istenmeli.
-func TestPazaramaUzunPencereDilimleniyor(t *testing.T) {
-	_, _, istekler, baseURL, c := pzSunucu(t, 2)
+func TestPazaramaSlicesLongWindow(t *testing.T) {
+	_, _, requests, baseURL, c := pzServer(t, 2)
 
 	pz := NewPazarama(c)
 	pz.SetBaseURL(baseURL)
 
 	// 75 gün: 30 + 30 + 15 = üç dilim.
-	w := pencereAralik(75 * 24 * time.Hour)
+	w := windowOf(75 * 24 * time.Hour)
 	if _, err := pz.Fetch(context.Background(), "satici-1", map[string]string{
 		"client_id": "c", "client_secret": "s",
 	}, w); err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
-	gelen := istekler()
-	if len(gelen) != 3 {
-		t.Fatalf("75 günlük pencere 3 dilim olmalı, %d istek atıldı", len(gelen))
+	got := requests()
+	if len(got) != 3 {
+		t.Fatalf("75 günlük pencere 3 dilim olmalı, %d istek atıldı", len(got))
 	}
 
 	// Aralıklar bitişik olmalı; boşluk kalan sipariş hiç istenmez.
-	for i := 1; i < len(gelen); i++ {
-		if gelen[i].baslangic != gelen[i-1].bitis {
+	for i := 1; i < len(got); i++ {
+		if got[i].startDate != got[i-1].endDate {
 			t.Errorf("%d. dilim %s bitti, %d. dilim %s başladı — boşluk var",
-				i, gelen[i-1].bitis, i+1, gelen[i].baslangic)
+				i, got[i-1].endDate, i+1, got[i].startDate)
 		}
 	}
 }
 
 // Sayfa tavanına çarpınca SESSİZ GEÇİLMEMELİ: hata dönmeli ki imleç
 // ilerlemesin ve aralık yeniden istensin.
-func TestPazaramaSayfaTavaniHataDonuyor(t *testing.T) {
+func TestPazaramaReturnsErrorAtPageLimit(t *testing.T) {
 	// Her sayfada dolu yanıt veren sunucu: döngü kendiliğinden durmaz.
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		var sb strings.Builder
 		sb.WriteString(`{"success":true,"data":[`)
-		for i := 0; i < pzSayfaBoyu; i++ {
+		for i := 0; i < pzPageSize; i++ {
 			if i > 0 {
 				sb.WriteString(",")
 			}
@@ -261,7 +261,7 @@ func TestPazaramaSayfaTavaniHataDonuyor(t *testing.T) {
 
 	res, err := pz.Fetch(context.Background(), "satici-1", map[string]string{
 		"client_id": "c", "client_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err == nil {
 		t.Fatal("sayfa tavanına çarpınca hata dönmeliydi; sessiz geçiş veri kaybı")
 	}
@@ -279,14 +279,14 @@ func TestPazaramaSayfaTavaniHataDonuyor(t *testing.T) {
 
 // Üçüncü dilimde hata olursa imleç İKİNCİ dilimin sonunda kalmalı.
 // Mutasyon kontrolü: imleç "şimdi" ile yazılırsa bu test düşer.
-func TestPazaramaYarimTurImleciIkinciDilimdeBirakiyor(t *testing.T) {
+func TestPazaramaLeavesCursorAtLastCompletedSlice(t *testing.T) {
 	var mu sync.Mutex
-	cagri := 0
+	calls := 0
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		cagri++
-		n := cagri
+		calls++
+		n := calls
 		mu.Unlock()
 
 		// İlk iki dilim (her biri tek sayfa) başarılı, üçüncü patlıyor.
@@ -301,10 +301,10 @@ func TestPazaramaYarimTurImleciIkinciDilimdeBirakiyor(t *testing.T) {
 	pz := NewPazarama(c)
 	pz.SetBaseURL(s.URL)
 
-	w := pencereAralik(75 * 24 * time.Hour) // üç dilim
-	dilimler := dilimle(w, pzDilim)
-	if len(dilimler) != 3 {
-		t.Fatalf("test kurgusu 3 dilim bekliyor, %d", len(dilimler))
+	w := windowOf(75 * 24 * time.Hour) // üç dilim
+	parts := splitWindow(w, pzSliceSize)
+	if len(parts) != 3 {
+		t.Fatalf("test kurgusu 3 dilim bekliyor, %d", len(parts))
 	}
 
 	res, err := pz.Fetch(context.Background(), "satici-1", map[string]string{
@@ -316,30 +316,30 @@ func TestPazaramaYarimTurImleciIkinciDilimdeBirakiyor(t *testing.T) {
 	if !res.HasMore {
 		t.Error("kalan dilim var; HasMore true olmalı")
 	}
-	if !res.Cursor.LastSynced.Equal(dilimler[1].Until) {
+	if !res.Cursor.LastSynced.Equal(parts[1].Until) {
 		t.Errorf("imleç İKİNCİ dilimin sonunda kalmalı.\nbeklenen: %v\ngelen:    %v",
-			dilimler[1].Until, res.Cursor.LastSynced)
+			parts[1].Until, res.Cursor.LastSynced)
 	}
 }
 
 // --- Hepsiburada: kapalı durum uçları ---
 
-// hbSunucu, paket uçlarını ayrı ayrı yanıtlayan sahte Hepsiburada.
-// yol -> paket numarası listesi.
-func hbSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan, func() []string) {
+// hbServer, paket uçlarını ayrı ayrı yanıtlayan sahte Hepsiburada.
+// path -> paket numarası listesi.
+func hbServer(t *testing.T, endpoints map[string][]string) (string, directClient, func() []string) {
 	t.Helper()
 
 	var mu sync.Mutex
-	var yollar []string
+	var paths []string
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		yol := r.URL.Path
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
 		mu.Lock()
-		yollar = append(yollar, yol)
+		paths = append(paths, path)
 		mu.Unlock()
 
 		// Kalem ucu: her zaman boş.
-		if strings.HasPrefix(yol, "/orders/") {
+		if strings.HasPrefix(path, "/orders/") {
 			_, _ = w.Write([]byte(`{"items":[]}`))
 			return
 		}
@@ -351,8 +351,8 @@ func hbSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan, func()
 		}
 
 		// /packages/merchantid/{m}  ya da  .../shipped  gibi.
-		ek := strings.TrimPrefix(yol, "/packages/merchantid/magaza-1")
-		paketler, ok := ucler[ek]
+		suffix := strings.TrimPrefix(path, "/packages/merchantid/magaza-1")
+		packages, ok := endpoints[suffix]
 		if !ok {
 			_, _ = w.Write([]byte(`[]`))
 			return
@@ -360,7 +360,7 @@ func hbSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan, func()
 
 		var sb strings.Builder
 		sb.WriteString("[")
-		for i, no := range paketler {
+		for i, pkgNo := range packages {
 			if i > 0 {
 				sb.WriteString(",")
 			}
@@ -371,7 +371,7 @@ func hbSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan, func()
 				"items":[{"lineItemId":"L-%s","orderNumber":"SIP-%s",
 				  "productName":"Ürün","merchantSku":"S1","hbSku":"H1",
 				  "quantity":1,"price":{"amount":100,"currency":"TRY"}}]}`,
-				no, no, no, no, no)
+				pkgNo, pkgNo, pkgNo, pkgNo, pkgNo)
 		}
 		sb.WriteString("]")
 		_, _ = w.Write([]byte(sb.String()))
@@ -380,8 +380,8 @@ func hbSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan, func()
 	return s.URL, c, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
-		out := make([]string, len(yollar))
-		copy(out, yollar)
+		out := make([]string, len(paths))
+		copy(out, paths)
 		return out
 	}
 }
@@ -395,8 +395,8 @@ func hbCreds() map[string]string {
 
 // Alan adları beklenenden farklıysa SESSİZ KALMAMALI: belge bu uçların alan
 // listesini vermiyor; varsayım yanlışsa panel boş kalmasın, hata görünsün.
-func TestHepsiburadaOkunamayanYanitHataDonuyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaReturnsErrorOnUnreadableResponse(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/orders/") {
 			_, _ = w.Write([]byte(`{"items":[]}`))
 			return
@@ -412,7 +412,7 @@ func TestHepsiburadaOkunamayanYanitHataDonuyor(t *testing.T) {
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
 
-	_, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	_, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err == nil {
 		t.Fatal("okunamayan yanıt hata dönmeliydi; sessiz kalırsa paket kaybolur")
 	}
@@ -432,20 +432,20 @@ func TestHepsiburadaOkunamayanYanitHataDonuyor(t *testing.T) {
 //
 // Eski varsayım yüzünden 25 saatlik açık bir paket listeden düştü ve kayıp
 // tespiti onu iptal etti; pazaryerinde paket hâlâ açıktı.
-func TestHepsiburadaAcikUclaraTimespanGidiyor(t *testing.T) {
+func TestHepsiburadaSendsTimespanToOpenEndpoints(t *testing.T) {
 	var mu sync.Mutex
-	acik := map[string]url.Values{}
-	kapali := map[string]url.Values{}
+	open := map[string]url.Values{}
+	closed := map[string]url.Values{}
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/orders/"):
-			acik["/orders"] = r.URL.Query()
+			open["/orders"] = r.URL.Query()
 		case r.URL.Path == "/packages/merchantid/magaza-1":
-			acik["/packages"] = r.URL.Query()
+			open["/packages"] = r.URL.Query()
 		default:
-			kapali[r.URL.Path] = r.URL.Query()
+			closed[r.URL.Path] = r.URL.Query()
 		}
 		mu.Unlock()
 
@@ -458,70 +458,70 @@ func TestHepsiburadaAcikUclaraTimespanGidiyor(t *testing.T) {
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	if _, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere()); err != nil {
+	if _, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow()); err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
 
-	if len(acik) != 2 {
+	if len(open) != 2 {
 		t.Fatalf("iki açık uç beklenir (/packages, /orders), %d çağrıldı: %v",
-			len(acik), acik)
+			len(open), open)
 	}
-	for ad, q := range acik {
+	for name, q := range open {
 		ts := q.Get("timespan")
 		if ts == "" {
-			t.Errorf("%s ucunda timespan yok; parametresiz çağrı son 24 saati döndürür", ad)
+			t.Errorf("%s ucunda timespan yok; parametresiz çağrı son 24 saati döndürür", name)
 			continue
 		}
-		saat, err := strconv.Atoi(ts)
-		if err != nil || saat < 24 {
-			t.Errorf("%s ucunda timespan=%q geçersiz; asgari 24 olmalı", ad, ts)
+		hours, err := strconv.Atoi(ts)
+		if err != nil || hours < 24 {
+			t.Errorf("%s ucunda timespan=%q geçersiz; asgari 24 olmalı", name, ts)
 		}
 		if q.Get("limit") == "" || q.Get("offset") == "" {
-			t.Errorf("%s ucunda limit+offset ikilisi eksik: %v", ad, q)
+			t.Errorf("%s ucunda limit+offset ikilisi eksik: %v", name, q)
 		}
 	}
 
 	// Kapalı uçlarda timespan YOK: üç değerde de aynı sayı döndüğü
 	// ölçüldü, yani varsayılan pencere uygulamıyorlar.
-	for yol, q := range kapali {
+	for path, q := range closed {
 		if q.Get("timespan") != "" {
 			t.Errorf("%s kapalı ucunda timespan var (%q); gereksiz",
-				yol, q.Get("timespan"))
+				path, q.Get("timespan"))
 		}
 	}
 }
 
 // timespan değeri pencereden türüyor ve iki sınırın arasında kalıyor.
-func TestHbTimespanSinirlariniAsmiyor(t *testing.T) {
-	simdi := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	asgari := int(hbAsgariPencere / time.Hour)
-	azami := int(hbMaxHistory / time.Hour)
+func TestHepsiburadaTimespanStaysWithinBounds(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	minHours := int(hbMinWindow / time.Hour)
+	maxHours := int(hbMaxHistory / time.Hour)
 
-	testler := []struct {
-		ad       string
-		since    time.Time
-		beklenen int
+	cases := []struct {
+		name  string
+		since time.Time
+		want  int
 	}{
-		{"pencere yok", time.Time{}, azami},
-		{"bir saat once", simdi.Add(-1 * time.Hour), asgari},
-		{"tam asgari", simdi.Add(-hbAsgariPencere), asgari},
-		{"uc gun", simdi.Add(-3 * 24 * time.Hour), 72},
-		{"iki hafta", simdi.Add(-14 * 24 * time.Hour), 336},
-		{"azamiden eski", simdi.Add(-2 * hbMaxHistory), azami},
-		{"gelecek tarih", simdi.Add(24 * time.Hour), azami},
+		{"pencere yok", time.Time{}, maxHours},
+		{"bir saat once", now.Add(-1 * time.Hour), minHours},
+		{"tam asgari", now.Add(-hbMinWindow), minHours},
+		{"uc gun", now.Add(-3 * 24 * time.Hour), 72},
+		{"iki hafta", now.Add(-14 * 24 * time.Hour), 336},
+		{"azamiden eski", now.Add(-2 * hbMaxHistory), maxHours},
+		{"gelecek tarih", now.Add(24 * time.Hour), maxHours},
 	}
 
-	for _, tt := range testler {
-		t.Run(tt.ad, func(t *testing.T) {
-			got := hbTimespan(application.SyncWindow{Since: tt.since, Until: simdi}, simdi)
-			if got != tt.beklenen {
-				t.Errorf("timespan %d olmalı, %d oldu", tt.beklenen, got)
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			got := hbTimespan(application.SyncWindow{Since: tt.since, Until: now}, now)
+			if got != tt.want {
+				t.Errorf("timespan %d olmalı, %d oldu", tt.want, got)
 			}
-			if got < asgari || got > azami {
-				t.Errorf("timespan=%d sınırların (%d-%d) dışında", got, asgari, azami)
+			if got < minHours || got > maxHours {
+				t.Errorf("timespan=%d sınırların (%d-%d) dışında", got, minHours, maxHours)
 			}
 		})
 	}
@@ -529,23 +529,23 @@ func TestHbTimespanSinirlariniAsmiyor(t *testing.T) {
 
 // Buçuklu pencere YUKARI yuvarlanıyor: aşağı yuvarlamak pencerenin
 // başındaki siparişi dışarıda bırakırdı.
-func TestHbTimespanYukariYuvarliyor(t *testing.T) {
-	simdi := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	w := application.SyncWindow{Since: simdi.Add(-(72*time.Hour + time.Minute)), Until: simdi}
+func TestHepsiburadaTimespanRoundsUp(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	w := application.SyncWindow{Since: now.Add(-(72*time.Hour + time.Minute)), Until: now}
 
-	if got := hbTimespan(w, simdi); got != 73 {
+	if got := hbTimespan(w, now); got != 73 {
 		t.Errorf("72 saat 1 dakika için 73 beklenir, %d oldu", got)
 	}
 }
 
 // Tur, kapsadığı en eski tarihi bildiriyor. Kayıp tespitinin tabanı bu;
 // sıfır kalırsa tespit hiç çalışmıyor.
-func TestHepsiburadaKapsananTarihBildiriliyor(t *testing.T) {
-	baseURL, c, _ := hbSunucu(t, map[string][]string{})
+func TestHepsiburadaReportsCoveredSince(t *testing.T) {
+	baseURL, c, _ := hbServer(t, map[string][]string{})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(baseURL)
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -559,14 +559,14 @@ func TestHepsiburadaKapsananTarihBildiriliyor(t *testing.T) {
 
 // Yarım tur kapsanan tarih BİLDİRMİYOR: hiçbir aralık eksiksiz
 // sorulmamıştır, kayıp tespiti çalışmamalı.
-func TestHepsiburadaYarimTurKapsananTarihBildirmiyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaPartialRoundReportsNoCoveredSince(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err == nil {
 		t.Fatal("sunucu hata döndürdü, çekme de hata döndürmeli")
 	}
@@ -576,31 +576,31 @@ func TestHepsiburadaYarimTurKapsananTarihBildirmiyor(t *testing.T) {
 }
 
 // Dört paket ucunun hepsi çağrılmalı.
-func TestHepsiburadaDortPaketUcuCagriliyor(t *testing.T) {
-	baseURL, c, yollar := hbSunucu(t, map[string][]string{})
+func TestHepsiburadaCallsAllFourPackageEndpoints(t *testing.T) {
+	baseURL, c, paths := hbServer(t, map[string][]string{})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(baseURL)
-	if _, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere()); err != nil {
+	if _, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow()); err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
-	gelen := yollar()
-	uclar := append(append([]hbPaketUcu{}, hbPaketUclari...), hbDurumUclari...)
-	if len(uclar) != 4 {
-		t.Fatalf("dört paket ucu beklenir, tabloda %d var", len(uclar))
+	got := paths()
+	endpoints := append(append([]hbPackageEndpoint{}, hbPackageEndpoints...), hbStatusEndpoints...)
+	if len(endpoints) != 4 {
+		t.Fatalf("dört paket ucu beklenir, tabloda %d var", len(endpoints))
 	}
-	for _, uc := range uclar {
-		beklenen := "/packages/merchantid/magaza-1" + uc.yol
-		bulundu := false
-		for _, y := range gelen {
-			if y == beklenen {
-				bulundu = true
+	for _, endpoint := range endpoints {
+		want := "/packages/merchantid/magaza-1" + endpoint.path
+		found := false
+		for _, path := range got {
+			if path == want {
+				found = true
 				break
 			}
 		}
-		if !bulundu {
-			t.Errorf("%s ucu çağrılmadı", beklenen)
+		if !found {
+			t.Errorf("%s ucu çağrılmadı", want)
 		}
 	}
 }
@@ -611,11 +611,11 @@ func TestHepsiburadaDortPaketUcuCagriliyor(t *testing.T) {
 // edildi" bilgisini döndürüyor. Kalem, müşteri, adres yok. Bu yüzden
 // sipariş değil BİLDİRİM üretiyorlar; var olan kaydı güncelliyorlar.
 
-// hbDurumSunucu, kapalı durum uçlarını canlıdaki şekille yanıtlayan sunucu.
-func hbDurumSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan) {
+// hbStatusServer, kapalı durum uçlarını canlıdaki şekille yanıtlayan sunucu.
+func hbStatusServer(t *testing.T, endpoints map[string][]string) (string, directClient) {
 	t.Helper()
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/orders/") {
 			_, _ = w.Write([]byte(`{"items":[]}`))
 			return
@@ -625,9 +625,9 @@ func hbDurumSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan) {
 			return
 		}
 
-		ek := strings.TrimPrefix(r.URL.Path, "/packages/merchantid/magaza-1")
-		paketler, ok := ucler[ek]
-		if !ok || len(paketler) == 0 {
+		suffix := strings.TrimPrefix(r.URL.Path, "/packages/merchantid/magaza-1")
+		packages, ok := endpoints[suffix]
+		if !ok || len(packages) == 0 {
 			_, _ = w.Write([]byte(`{"items":[],"totalCount":0}`))
 			return
 		}
@@ -636,7 +636,7 @@ func hbDurumSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan) {
 		// DeliveredDate. Kalem dizisi YOK — uydurma eklenmiyor.
 		var sb strings.Builder
 		sb.WriteString(`{"items":[`)
-		for i, no := range paketler {
+		for i, pkgNo := range packages {
 			if i > 0 {
 				sb.WriteString(",")
 			}
@@ -644,35 +644,35 @@ func hbDurumSunucu(t *testing.T, ucler map[string][]string) (string, dogrudan) {
 				"PackageNumber":"%s","OrderNumber":"SIP-%s",
 				"OrderNumbers":["SIP-%s"],"Barcode":"BRK-%s",
 				"DeliveredDate":"2026-03-05T10:00:00","HasInvoice":true,
-				"EtgbNo":null}`, i+1, no, no, no, no)
+				"EtgbNo":null}`, i+1, pkgNo, pkgNo, pkgNo, pkgNo)
 		}
 		fmt.Fprintf(&sb, `],"limit":10,"offset":0,"pageCount":1,"totalCount":%d}`,
-			len(paketler))
+			len(packages))
 		_, _ = w.Write([]byte(sb.String()))
 	})
 	return s.URL, c
 }
 
-func hbBildirimBul(t *testing.T, rs []application.PackageStatusReport, paketNo string) application.PackageStatusReport {
+func findReport(t *testing.T, rs []application.PackageStatusReport, packageNo string) application.PackageStatusReport {
 	t.Helper()
 	for _, r := range rs {
-		if r.MarketplacePackageID == paketNo {
+		if r.MarketplacePackageID == packageNo {
 			return r
 		}
 	}
-	t.Fatalf("%s paketi için bildirim gelmedi (%d bildirim var)", paketNo, len(rs))
+	t.Fatalf("%s paketi için bildirim gelmedi (%d bildirim var)", packageNo, len(rs))
 	return application.PackageStatusReport{}
 }
 
 // KARGODAKİ PAKET BİLDİRİLMELİ. Bütün satıcılarda "Kargoda" sekmesinin 0
 // görünmesinin sebebi bu ucun hiç çağrılmamasıydı.
-func TestHepsiburadaKargoUcuBildirimUretiyor(t *testing.T) {
-	baseURL, c := hbDurumSunucu(t, map[string][]string{"/shipped": {"100"}})
+func TestHepsiburadaShippedEndpointYieldsStatusReport(t *testing.T) {
+	baseURL, c := hbStatusServer(t, map[string][]string{"/shipped": {"100"}})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(baseURL)
 
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -682,7 +682,7 @@ func TestHepsiburadaKargoUcuBildirimUretiyor(t *testing.T) {
 		t.Errorf("kalemsiz uçtan sipariş üretilmemeli, %d sipariş geldi", len(res.Orders))
 	}
 
-	r := hbBildirimBul(t, res.Reports, "100")
+	r := findReport(t, res.Reports, "100")
 	if r.Target != domain.StatusInTransit {
 		t.Errorf("kargo ucu kargoda hedefi vermeli, %v geldi", r.Target)
 	}
@@ -694,32 +694,32 @@ func TestHepsiburadaKargoUcuBildirimUretiyor(t *testing.T) {
 	}
 }
 
-func TestHepsiburadaTeslimUcuBildirimUretiyor(t *testing.T) {
-	baseURL, c := hbDurumSunucu(t, map[string][]string{"/delivered": {"200"}})
+func TestHepsiburadaDeliveredEndpointYieldsStatusReport(t *testing.T) {
+	baseURL, c := hbStatusServer(t, map[string][]string{"/delivered": {"200"}})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(baseURL)
 
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
-	if r := hbBildirimBul(t, res.Reports, "200"); r.Target != domain.StatusDelivered {
+	if r := findReport(t, res.Reports, "200"); r.Target != domain.StatusDelivered {
 		t.Errorf("teslim ucu teslim hedefi vermeli, %v geldi", r.Target)
 	}
 }
 
-func TestHepsiburadaTeslimEdilemeyenUcuBildirimUretiyor(t *testing.T) {
-	baseURL, c := hbDurumSunucu(t, map[string][]string{"/undelivered": {"300"}})
+func TestHepsiburadaUndeliveredEndpointYieldsStatusReport(t *testing.T) {
+	baseURL, c := hbStatusServer(t, map[string][]string{"/undelivered": {"300"}})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(baseURL)
 
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
-	if r := hbBildirimBul(t, res.Reports, "300"); r.Target != domain.StatusReturned {
+	if r := findReport(t, res.Reports, "300"); r.Target != domain.StatusReturned {
 		t.Errorf("teslim edilemeyen paket iade hedefi vermeli, %v geldi", r.Target)
 	}
 }
@@ -727,8 +727,8 @@ func TestHepsiburadaTeslimEdilemeyenUcuBildirimUretiyor(t *testing.T) {
 // AYNI PAKET İKİ UÇTAN DÖNERSE iki bildirim geliyor ve sıra ileri durumu
 // sonda bırakıyor. Hangisinin uygulanacağına NextLocalStatus karar veriyor;
 // adapter yalnız "pazaryeri şunu dedi" diyor.
-func TestHepsiburadaAyniPaketIkiDurumUcundan(t *testing.T) {
-	baseURL, c := hbDurumSunucu(t, map[string][]string{
+func TestHepsiburadaYieldsTwoReportsForSamePackage(t *testing.T) {
+	baseURL, c := hbStatusServer(t, map[string][]string{
 		"/shipped":   {"400"},
 		"/delivered": {"400"},
 	})
@@ -736,22 +736,22 @@ func TestHepsiburadaAyniPaketIkiDurumUcundan(t *testing.T) {
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(baseURL)
 
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
-	var hedefler []domain.LocalStatus
+	var targets []domain.LocalStatus
 	for _, r := range res.Reports {
 		if r.MarketplacePackageID == "400" {
-			hedefler = append(hedefler, r.Target)
+			targets = append(targets, r.Target)
 		}
 	}
-	if len(hedefler) != 2 {
-		t.Fatalf("iki uçtan iki bildirim beklenir, %d geldi", len(hedefler))
+	if len(targets) != 2 {
+		t.Fatalf("iki uçtan iki bildirim beklenir, %d geldi", len(targets))
 	}
-	if hedefler[len(hedefler)-1] != domain.StatusDelivered {
-		t.Errorf("ileri durum sonda olmalı, son bildirim %v", hedefler[len(hedefler)-1])
+	if targets[len(targets)-1] != domain.StatusDelivered {
+		t.Errorf("ileri durum sonda olmalı, son bildirim %v", targets[len(targets)-1])
 	}
 
 	// Geçiş kuralı: kargodaki paket teslim olabilir, tersi olamaz.
@@ -764,8 +764,8 @@ func TestHepsiburadaAyniPaketIkiDurumUcundan(t *testing.T) {
 }
 
 // Paket numarası taşımayan kayıt eşlenemez: hata dönmeli, sessiz kalmamalı.
-func TestHepsiburadaPaketNumarasizDurumKaydiHataDonuyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaReturnsErrorForStatusRecordWithoutPackageNumber(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/orders/") {
 			_, _ = w.Write([]byte(`{"items":[]}`))
 			return
@@ -781,20 +781,20 @@ func TestHepsiburadaPaketNumarasizDurumKaydiHataDonuyor(t *testing.T) {
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
 
-	if _, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere()); err == nil {
+	if _, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow()); err == nil {
 		t.Fatal("eşlenemeyen kayıtlar hata dönmeliydi; sessiz kalırsa durum hiç güncellenmez")
 	}
 }
 
 // Tur tamamlanınca imleç yazılmalı. Hepsiburada eskiden imleci HİÇ
 // yazmıyordu: kapalı kaldıktan sonra nereden devam edeceği bilinmiyordu.
-func TestHepsiburadaImlecYaziliyor(t *testing.T) {
-	baseURL, c, _ := hbSunucu(t, map[string][]string{})
+func TestHepsiburadaWritesCursor(t *testing.T) {
+	baseURL, c, _ := hbServer(t, map[string][]string{})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(baseURL)
 
-	w := testPencere()
+	w := testWindow()
 	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), w)
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
@@ -809,8 +809,8 @@ func TestHepsiburadaImlecYaziliyor(t *testing.T) {
 }
 
 // Bir uç patlarsa imleç İLERLEMEMELİ.
-func TestHepsiburadaYarimTurImleciIlerletmiyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaPartialRoundKeepsCursor(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/delivered") {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -825,7 +825,7 @@ func TestHepsiburadaYarimTurImleciIlerletmiyor(t *testing.T) {
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
 
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err == nil {
 		t.Fatal("uç patladı, hata dönmeliydi")
 	}
@@ -841,13 +841,13 @@ func TestHepsiburadaYarimTurImleciIlerletmiyor(t *testing.T) {
 
 // HER ÇAĞRIYA TARİH PENCERESİ verilmeli. Eskiden verilmiyordu
 // ve Trendyol kendiliğinden son 2 haftayla sınırlıyordu.
-func TestTrendyolCagrisinaTarihVeriliyor(t *testing.T) {
+func TestTrendyolSendsDateWindowOnEveryCall(t *testing.T) {
 	var mu sync.Mutex
-	var sorgular []url.Values
+	var queries []url.Values
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		sorgular = append(sorgular, r.URL.Query())
+		queries = append(queries, r.URL.Query())
 		mu.Unlock()
 		_, _ = w.Write([]byte(`{"content":[],"totalElements":0}`))
 	})
@@ -856,7 +856,7 @@ func TestTrendyolCagrisinaTarihVeriliyor(t *testing.T) {
 	ty.SetBaseURL(s.URL)
 	if _, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere()); err != nil {
+	}, testWindow()); err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
@@ -866,20 +866,20 @@ func TestTrendyolCagrisinaTarihVeriliyor(t *testing.T) {
 	// HER ÇAĞRIDA pencere olmalı — statülü olsun olmasın. Parametre adları
 	// iki uçta farklı: eski uç startDate/endDate, akış ucu
 	// lastModifiedStartDate/lastModifiedEndDate.
-	if len(sorgular) == 0 {
+	if len(queries) == 0 {
 		t.Fatal("hiç çağrı yapılmadı")
 	}
-	for i, q := range sorgular {
-		bas, son := tyPencereParam(q)
-		if bas == "" || son == "" {
+	for i, q := range queries {
+		start, end := tyWindowParams(q)
+		if start == "" || end == "" {
 			t.Errorf("%d. çağrıda tarih penceresi yok: %v", i+1, q)
 		}
 	}
 
 }
 
-// tyPencereParam, iki ucun tarih parametrelerini tek yerden okur.
-func tyPencereParam(q url.Values) (bas, son string) {
+// tyWindowParams, iki ucun tarih parametrelerini tek yerden okur.
+func tyWindowParams(q url.Values) (start, end string) {
 	if v := q.Get("lastModifiedStartDate"); v != "" {
 		return v, q.Get("lastModifiedEndDate")
 	}
@@ -895,13 +895,13 @@ func tyPencereParam(q url.Values) (bas, son string) {
 //
 // Tek statüsüz çağrı her statüyü kapsıyor. Bu test filtrenin geri
 // gelmesini engelliyor.
-func TestTrendyolStatuFiltresiGonderilmiyor(t *testing.T) {
+func TestTrendyolSendsNoStatusFilter(t *testing.T) {
 	var mu sync.Mutex
-	var sorgular []url.Values
+	var queries []url.Values
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		sorgular = append(sorgular, r.URL.Query())
+		queries = append(queries, r.URL.Query())
 		mu.Unlock()
 		_, _ = w.Write([]byte(`{"hasMore":false,"size":0,"content":[]}`))
 	})
@@ -910,32 +910,32 @@ func TestTrendyolStatuFiltresiGonderilmiyor(t *testing.T) {
 	ty.SetBaseURL(s.URL)
 	if _, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere()); err != nil {
+	}, testWindow()); err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sorgular) != 1 {
-		t.Fatalf("dilim başına TEK çağrı beklenir, %d atıldı", len(sorgular))
+	if len(queries) != 1 {
+		t.Fatalf("dilim başına TEK çağrı beklenir, %d atıldı", len(queries))
 	}
-	for _, ad := range []string{"packageItemStatuses", "status"} {
-		if sorgular[0].Get(ad) != "" {
+	for _, name := range []string{"packageItemStatuses", "status"} {
+		if queries[0].Get(name) != "" {
 			t.Errorf("%s gönderilmiş (%q); unutulan statü sessizce kaybolur",
-				ad, sorgular[0].Get(ad))
+				name, queries[0].Get(name))
 		}
 	}
 }
 
 // Uzun pencere 14 günlük dilimlere bölünmeli.
-func TestTrendyolUzunPencereDilimleniyor(t *testing.T) {
+func TestTrendyolSlicesLongWindow(t *testing.T) {
 	var mu sync.Mutex
-	araliklar := map[string]bool{}
+	ranges := map[string]bool{}
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		bas, son := tyPencereParam(r.URL.Query())
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		start, end := tyWindowParams(r.URL.Query())
 		mu.Lock()
-		araliklar[bas+"-"+son] = true
+		ranges[start+"-"+end] = true
 		mu.Unlock()
 		if strings.HasSuffix(r.URL.Path, "/orders/stream") {
 			_, _ = w.Write([]byte(`{"hasMore":false,"size":0,"content":[]}`))
@@ -948,7 +948,7 @@ func TestTrendyolUzunPencereDilimleniyor(t *testing.T) {
 	ty.SetBaseURL(s.URL)
 
 	// 40 gün: 14 + 14 + 12 = üç dilim.
-	w := pencereAralik(40 * 24 * time.Hour)
+	w := windowOf(40 * 24 * time.Hour)
 	if _, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
 	}, w); err != nil {
@@ -957,20 +957,20 @@ func TestTrendyolUzunPencereDilimleniyor(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(araliklar) != 3 {
+	if len(ranges) != 3 {
 		t.Errorf("40 günlük pencere 3 ayrı aralık olmalı, %d aralık istendi: %v",
-			len(araliklar), araliklar)
+			len(ranges), ranges)
 	}
 }
 
 // --- N11: yarım statü turunda imleç ---
 
 // Statü turu bitmeden zaman imleci İLERLEMEMELİ: sorulmamış statüler atlanır.
-func TestN11YarimTurdaZamanImleciDurmuyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestN11KeepsTimeCursorOnPartialRound(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "text/xml" ||
 			strings.Contains(r.URL.Path, "Service") {
-			_, _ = w.Write([]byte(n11BosSOAP))
+			_, _ = w.Write([]byte(n11EmptySOAP))
 			return
 		}
 		_, _ = w.Write([]byte(`{"content":[]}`))
@@ -980,7 +980,7 @@ func TestN11YarimTurdaZamanImleciDurmuyor(t *testing.T) {
 	n.soapGap = 0
 	n.SetBaseURL(s.URL)
 
-	w := testPencere()
+	w := testWindow()
 	res, err := n.Fetch(context.Background(), "satici-1",
 		map[string]string{"app_key": "k", "app_secret": "s"}, w)
 	if err != nil {
@@ -1001,21 +1001,21 @@ func TestN11YarimTurdaZamanImleciDurmuyor(t *testing.T) {
 
 // --- Yardımcılar ---
 
-func hbPaketBul(t *testing.T, orders []*domain.Order, paketNo string) *domain.Package {
+func hbFindPackage(t *testing.T, orders []*domain.Order, packageNo string) *domain.Package {
 	t.Helper()
 	for _, o := range orders {
 		for _, p := range o.Packages() {
-			if p.MarketplacePackageID() == paketNo {
+			if p.MarketplacePackageID() == packageNo {
 				return p
 			}
 		}
 	}
-	t.Fatalf("%s paketi gelmedi", paketNo)
+	t.Fatalf("%s paketi gelmedi", packageNo)
 	return nil
 }
 
-// n11BosSOAP, boş ama geçerli bir DetailedOrderList yanıtı.
-const n11BosSOAP = `<?xml version="1.0"?><Envelope><Body>
+// n11EmptySOAP, boş ama geçerli bir DetailedOrderList yanıtı.
+const n11EmptySOAP = `<?xml version="1.0"?><Envelope><Body>
 	<DetailedOrderListResponse><result><status>success</status></result>
 	<orderList></orderList><pagingData><pageCount>0</pageCount>
 	<currentPage>0</currentPage></pagingData>
@@ -1026,35 +1026,35 @@ const n11BosSOAP = `<?xml version="1.0"?><Envelope><Body>
 // Canlıda ölçüldü: /packages düz dizi, kapalı durum uçları sayfalama
 // zarfıyla sarılmış nesne döndürüyor. Belge bunu yazmıyor.
 
-func TestHepsiburadaDuzDiziYanitiOkunuyor(t *testing.T) {
-	var l hbPaketListesi
-	govde := []byte(`[{"packageNumber":"PK-1",
+func TestHepsiburadaReadsPlainArrayResponse(t *testing.T) {
+	var l hbPackageList
+	body := []byte(`[{"packageNumber":"PK-1",
 		"items":[{"lineItemId":"L1","orderNumber":"SIP-1"}]}]`)
-	if err := json.Unmarshal(govde, &l); err != nil {
+	if err := json.Unmarshal(body, &l); err != nil {
 		t.Fatalf("düz dizi okunamadı: %v", err)
 	}
 	if len(l.Items) != 1 || l.Items[0].PackageNumber != "PK-1" {
 		t.Errorf("paket okunamadı: %+v", l.Items)
 	}
-	if l.Zarfli {
+	if l.Enveloped {
 		t.Error("düz dizi zarflı sayılmamalı")
 	}
 }
 
 // ZARF ŞEKLİ: alan adları canlı yanıttan alındı (items, limit, offset,
 // pageCount, totalCount). Uydurma ad yok.
-func TestHepsiburadaZarfliYanitiOkunuyor(t *testing.T) {
-	var l hbPaketListesi
-	govde := []byte(`{"items":[{"packageNumber":"PK-9",
+func TestHepsiburadaReadsEnvelopedResponse(t *testing.T) {
+	var l hbPackageList
+	body := []byte(`{"items":[{"packageNumber":"PK-9",
 		"items":[{"lineItemId":"L9","orderNumber":"SIP-9"}]}],
 		"limit":10,"offset":0,"pageCount":1,"totalCount":1}`)
-	if err := json.Unmarshal(govde, &l); err != nil {
+	if err := json.Unmarshal(body, &l); err != nil {
 		t.Fatalf("zarflı yanıt okunamadı: %v", err)
 	}
 	if len(l.Items) != 1 || l.Items[0].PackageNumber != "PK-9" {
 		t.Fatalf("zarf içindeki paket okunamadı: %+v", l.Items)
 	}
-	if !l.Zarfli {
+	if !l.Enveloped {
 		t.Error("zarf tanınmalı")
 	}
 	if l.TotalCount != 1 {
@@ -1064,8 +1064,8 @@ func TestHepsiburadaZarfliYanitiOkunuyor(t *testing.T) {
 
 // Kapalı durum ucu ZARF döndürdüğünde de paket gelmeli. Bu, canlıda bütün
 // turu düşüren hatanın testi.
-func TestHepsiburadaZarfliKargoUcuCalisiyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaReadsEnvelopedShippedEndpoint(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/orders/") {
 			_, _ = w.Write([]byte(`{"items":[]}`))
 			return
@@ -1087,12 +1087,12 @@ func TestHepsiburadaZarfliKargoUcuCalisiyor(t *testing.T) {
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
 
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err != nil {
 		t.Fatalf("zarflı yanıt bütün turu düşürmemeli: %v", err)
 	}
 
-	r := hbBildirimBul(t, res.Reports, "PK-500")
+	r := findReport(t, res.Reports, "PK-500")
 	if r.Target != domain.StatusInTransit {
 		t.Errorf("zarf içinden gelen bildirim kargoda hedefi vermeli, %v geldi", r.Target)
 	}
@@ -1103,27 +1103,27 @@ func TestHepsiburadaZarfliKargoUcuCalisiyor(t *testing.T) {
 // hasMore FALSE OLANA KADAR imleçle devam edilmeli. Durma ölçütü dönen
 // kayıt sayısı DEĞİL: akış ucu dolu olmayan sayfadan sonra da devam
 // edebiliyor.
-func TestTrendyolAkisHasMoreBitenceDuruyor(t *testing.T) {
+func TestTrendyolStreamStopsWhenHasMoreIsFalse(t *testing.T) {
 	var mu sync.Mutex
-	var imlecler []string
+	var cursors []string
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/orders/stream") {
 			// Teslimat noktası çağrısı eski uçta; boş dönüyor.
 			_, _ = w.Write([]byte(`{"content":[],"totalElements":0}`))
 			return
 		}
 
-		imlec := r.URL.Query().Get("nextCursor")
+		cursor := r.URL.Query().Get("nextCursor")
 		mu.Lock()
-		imlecler = append(imlecler, imlec)
-		n := len(imlecler)
+		cursors = append(cursors, cursor)
+		n := len(cursors)
 		mu.Unlock()
 
 		// Üç sayfa: ikisinde hasMore true, üçüncüde false. Sayfalar TEK
 		// kayıt taşıyor — kayıt sayısına bakan bir döngü ilk sayfada
 		// durur ve iki sayfa kaybolur.
-		govde := func(no int, devam bool, sonraki string) string {
+		body := func(idx int, hasMore bool, next string) string {
 			return fmt.Sprintf(`{"hasMore":%t,"size":1,"nextCursor":"%s",
 				"content":[{"orderNumber":"SIP-%d","shipmentPackageId":%d,
 				  "status":"Created","orderDate":1772000000000,
@@ -1131,15 +1131,15 @@ func TestTrendyolAkisHasMoreBitenceDuruyor(t *testing.T) {
 				  "customerFirstName":"Ali","customerLastName":"V",
 				  "lines":[{"id":%d,"productName":"Ürün","barcode":"B",
 				    "merchantSku":"S","quantity":1,"amount":100}]}]}`,
-				devam, sonraki, no, 900+no, 700+no)
+				hasMore, next, idx, 900+idx, 700+idx)
 		}
 		switch n {
 		case 1:
-			_, _ = w.Write([]byte(govde(1, true, "CUR-2")))
+			_, _ = w.Write([]byte(body(1, true, "CUR-2")))
 		case 2:
-			_, _ = w.Write([]byte(govde(2, true, "CUR-3")))
+			_, _ = w.Write([]byte(body(2, true, "CUR-3")))
 		default:
-			_, _ = w.Write([]byte(govde(3, false, "")))
+			_, _ = w.Write([]byte(body(3, false, "")))
 		}
 	})
 
@@ -1148,18 +1148,18 @@ func TestTrendyolAkisHasMoreBitenceDuruyor(t *testing.T) {
 
 	res, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
 	mu.Lock()
-	gelen := append([]string{}, imlecler...)
+	got := append([]string{}, cursors...)
 	mu.Unlock()
 
-	if len(gelen) != 3 {
+	if len(got) != 3 {
 		t.Fatalf("hasMore false olana kadar 3 istek atılmalı, %d atıldı: %v",
-			len(gelen), gelen)
+			len(got), got)
 	}
 	if len(res.Orders) != 3 {
 		t.Errorf("üç sayfanın siparişi de gelmeli, %d geldi", len(res.Orders))
@@ -1168,57 +1168,57 @@ func TestTrendyolAkisHasMoreBitenceDuruyor(t *testing.T) {
 
 // İMLEÇ OLDUĞU GİBİ GERİ GÖNDERİLMELİ. Belge: "nextCursor opaque bir
 // değerdir, parse edilmemeli, değiştirilmemelidir."
-func TestTrendyolAkisImleciDegistirmiyor(t *testing.T) {
-	const imlec = "eyJvZmZzZXQiOjEyM30=.OPAQUE/+value=="
+func TestTrendyolStreamSendsCursorUnchanged(t *testing.T) {
+	const cursor = "eyJvZmZzZXQiOjEyM30=.OPAQUE/+value=="
 
 	var mu sync.Mutex
-	var gorulen []string
+	var seen []string
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/orders/stream") {
 			_, _ = w.Write([]byte(`{"content":[],"totalElements":0}`))
 			return
 		}
 		if cur := r.URL.Query().Get("nextCursor"); cur != "" {
 			mu.Lock()
-			gorulen = append(gorulen, cur)
+			seen = append(seen, cur)
 			mu.Unlock()
 			_, _ = w.Write([]byte(`{"hasMore":false,"size":0,"content":[]}`))
 			return
 		}
 		_, _ = w.Write([]byte(fmt.Sprintf(
-			`{"hasMore":true,"size":0,"nextCursor":%q,"content":[]}`, imlec)))
+			`{"hasMore":true,"size":0,"nextCursor":%q,"content":[]}`, cursor)))
 	})
 
 	ty := NewTrendyol(c)
 	ty.SetBaseURL(s.URL)
 	if _, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere()); err != nil {
+	}, testWindow()); err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(gorulen) != 1 {
-		t.Fatalf("imleçli tek istek beklenir, %d geldi: %v", len(gorulen), gorulen)
+	if len(seen) != 1 {
+		t.Fatalf("imleçli tek istek beklenir, %d geldi: %v", len(seen), seen)
 	}
-	if gorulen[0] != imlec {
+	if seen[0] != cursor {
 		t.Errorf("imleç değiştirilmemeli.\nbeklenen: %q\ngelen:    %q",
-			imlec, gorulen[0])
+			cursor, seen[0])
 	}
 }
 
 // İLK İSTEKTE nextCursor GÖNDERİLMEMELİ (belge kuralı).
-func TestTrendyolAkisIlkIstekteImlecYok(t *testing.T) {
-	var ilkSorgu url.Values
+func TestTrendyolStreamOmitsCursorOnFirstRequest(t *testing.T) {
+	var firstQuery url.Values
 	var mu sync.Mutex
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/orders/stream") {
 			mu.Lock()
-			if ilkSorgu == nil {
-				ilkSorgu = r.URL.Query()
+			if firstQuery == nil {
+				firstQuery = r.URL.Query()
 			}
 			mu.Unlock()
 			_, _ = w.Write([]byte(`{"hasMore":false,"size":0,"content":[]}`))
@@ -1231,28 +1231,28 @@ func TestTrendyolAkisIlkIstekteImlecYok(t *testing.T) {
 	ty.SetBaseURL(s.URL)
 	if _, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere()); err != nil {
+	}, testWindow()); err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	if ilkSorgu == nil {
+	if firstQuery == nil {
 		t.Fatal("akış ucu hiç çağrılmadı")
 	}
-	if ilkSorgu.Has("nextCursor") {
+	if firstQuery.Has("nextCursor") {
 		t.Error("ilk istekte nextCursor gönderilmemeli")
 	}
-	if ilkSorgu.Get("lastModifiedStartDate") == "" ||
-		ilkSorgu.Get("lastModifiedEndDate") == "" {
-		t.Errorf("akış ucuna tarih penceresi verilmeli: %v", ilkSorgu)
+	if firstQuery.Get("lastModifiedStartDate") == "" ||
+		firstQuery.Get("lastModifiedEndDate") == "" {
+		t.Errorf("akış ucuna tarih penceresi verilmeli: %v", firstQuery)
 	}
 }
 
 // hasMore true ama nextCursor boşsa akış ilerletilemiyor: hata dönmeli,
 // sessizce durulmamalı (sessiz durma veri kaybı).
-func TestTrendyolAkisBosImlecHataDonuyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestTrendyolStreamReturnsErrorOnEmptyCursor(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/orders/stream") {
 			_, _ = w.Write([]byte(`{"hasMore":true,"size":0,"nextCursor":"","content":[]}`))
 			return
@@ -1264,14 +1264,14 @@ func TestTrendyolAkisBosImlecHataDonuyor(t *testing.T) {
 	ty.SetBaseURL(s.URL)
 	if _, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere()); err == nil {
+	}, testWindow()); err == nil {
 		t.Fatal("ilerletilemeyen akış hata dönmeliydi")
 	}
 }
 
 // Mikro ihracat siparişi İŞARETLENMELİ ve ülke kodu saklanmalı.
-func TestTrendyolMikroIhracatIsaretleniyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestTrendyolMarksMicroExport(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/orders/stream") {
 			_, _ = w.Write([]byte(`{"content":[],"totalElements":0}`))
 			return
@@ -1296,46 +1296,46 @@ func TestTrendyolMikroIhracatIsaretleniyor(t *testing.T) {
 
 	res, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
 
-	bul := func(no string) *domain.Order {
+	find := func(orderNo string) *domain.Order {
 		for _, o := range res.Orders {
-			if o.MarketplaceOrderNo() == no {
+			if o.MarketplaceOrderNo() == orderNo {
 				return o
 			}
 		}
-		t.Fatalf("%s siparişi gelmedi", no)
+		t.Fatalf("%s siparişi gelmedi", orderNo)
 		return nil
 	}
 
-	mikro := bul("SIP-MICRO")
-	if mikro.FulfillmentModel() != domain.ModelMicroExport {
+	micro := find("SIP-MICRO")
+	if micro.FulfillmentModel() != domain.ModelMicroExport {
 		t.Errorf("micro bayrağı mikro ihracata eşlenmeli, %v geldi",
-			mikro.FulfillmentModel())
+			micro.FulfillmentModel())
 	}
-	if mikro.CountryCode() != "AZ" {
-		t.Errorf("ülke kodu saklanmalı, %q geldi", mikro.CountryCode())
+	if micro.CountryCode() != "AZ" {
+		t.Errorf("ülke kodu saklanmalı, %q geldi", micro.CountryCode())
 	}
-	if !mikro.FulfillmentModel().Special() {
+	if !micro.FulfillmentModel().Special() {
 		t.Error("mikro ihracat yurt içi akıştan ayrılmalı")
 	}
 
-	araci := bul("SIP-4P")
-	if araci.FulfillmentModel() != domain.ModelBrokered {
+	brokered := find("SIP-4P")
+	if brokered.FulfillmentModel() != domain.ModelBrokered {
 		t.Errorf("is4P bayrağı aracılı satışa eşlenmeli, %v geldi",
-			araci.FulfillmentModel())
+			brokered.FulfillmentModel())
 	}
-	if araci.CountryCode() != "RO" {
-		t.Errorf("ülke kodu saklanmalı, %q geldi", araci.CountryCode())
+	if brokered.CountryCode() != "RO" {
+		t.Errorf("ülke kodu saklanmalı, %q geldi", brokered.CountryCode())
 	}
 }
 
 // İki bayrak birden gelirse ARACILI kazanıyor: fatura kuralı daha
 // kısıtlayıcı (fatura müşteriye değil pazaryerinin şirketine kesiliyor).
-func TestTrendyolIkiBayrakBirdenAraciliKazaniyor(t *testing.T) {
+func TestTrendyolPrefersBrokeredSaleWhenBothFlagsSet(t *testing.T) {
 	m := tyModel(tyPackage{Micro: true, Is4P: true})
 	if m != domain.ModelBrokered {
 		t.Errorf("iki bayrak birden gelince aracılı kazanmalı, %v geldi", m)
@@ -1353,7 +1353,7 @@ func TestTrendyolIkiBayrakBirdenAraciliKazaniyor(t *testing.T) {
 //
 // İadeye düşürülürse Trendyol panelinde Kargoda görünen paket bizde İade
 // sekmesine kayıyor ve sayılar tutmuyor — canlıda tam olarak bu oldu.
-func TestTrendyolTeslimEdilemeyenHalaKargoda(t *testing.T) {
+func TestTrendyolUnDeliveredStaysInTransit(t *testing.T) {
 	s, ok := tyStatus("UnDelivered")
 	if !ok {
 		t.Fatal("UnDelivered tanınmalı")
@@ -1381,7 +1381,7 @@ func TestTrendyolTeslimEdilemeyenHalaKargoda(t *testing.T) {
 //
 // Ortak bir "teslim edilemedi" eşlemesi bu kararı süremez; eşleme
 // adapter'a ait (marketplace.go'daki statusMapper notu).
-func TestTeslimEdilemediPazaryerineGoreDegisiyor(t *testing.T) {
+func TestUndeliveredMapsPerMarketplace(t *testing.T) {
 	ty, _ := tyStatus("UnDelivered")
 	pz, _ := pzStatus("14")
 
@@ -1405,9 +1405,9 @@ func TestTeslimEdilemediPazaryerineGoreDegisiyor(t *testing.T) {
 // Canlıda bu sipariş Yeni sekmesinde paket numarası 0, kargo kodu 0 ve
 // taşıyıcı adı *** ile duruyordu; kullanıcı ödemesi tamamlanmamış siparişi
 // paketleyebilirdi.
-func TestTrendyolOdemesiBekleyenSiparisAlinmiyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		govde := `{"hasMore":false,"size":2,"content":[
+func TestTrendyolSkipsOrdersAwaitingPayment(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body := `{"hasMore":false,"size":2,"content":[
 			{"orderNumber":"SIP-ODEME","shipmentPackageId":0,"id":0,
 			 "status":"Awaiting","orderDate":1772000000000,
 			 "cargoTrackingNumber":0,"cargoProviderName":"***",
@@ -1434,7 +1434,7 @@ func TestTrendyolOdemesiBekleyenSiparisAlinmiyor(t *testing.T) {
 				`],"totalElements":1}`))
 			return
 		}
-		_, _ = w.Write([]byte(govde))
+		_, _ = w.Write([]byte(body))
 	})
 
 	ty := NewTrendyol(c)
@@ -1442,7 +1442,7 @@ func TestTrendyolOdemesiBekleyenSiparisAlinmiyor(t *testing.T) {
 
 	res, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -1452,13 +1452,13 @@ func TestTrendyolOdemesiBekleyenSiparisAlinmiyor(t *testing.T) {
 			t.Error("ödemesi bekleyen sipariş panele girmemeli")
 		}
 	}
-	gercek := false
+	settled := false
 	for _, o := range res.Orders {
 		if o.MarketplaceOrderNo() == "SIP-GERCEK" {
-			gercek = true
+			settled = true
 		}
 	}
-	if !gercek {
+	if !settled {
 		t.Error("ödemesi tamamlanmış sipariş gelmeli; süzgeç fazla geniş")
 	}
 }
@@ -1470,13 +1470,13 @@ func TestTrendyolOdemesiBekleyenSiparisAlinmiyor(t *testing.T) {
 // estimatedDeliveryEndDate MÜŞTERİYE TESLİM tahmininin üst sınırı; termin
 // değil ve her zaman daha geç. Yanlış alan yazılınca panel satıcıya
 // olduğundan uzun süre gösteriyor, termin kaçıyor ve Trendyol ceza kesiyor.
-func TestTrendyolTerminAgreedDeliveryDatetenGeliyor(t *testing.T) {
+func TestTrendyolDispatchDeadlineComesFromAgreedDeliveryDate(t *testing.T) {
 	// Termin siparişten 1 gün sonra, teslim tahmini 6 gün sonra.
-	const siparis = 1772000000000
-	const termin = siparis + 1*24*60*60*1000
-	const teslimTahmini = siparis + 6*24*60*60*1000
+	const orderedAt = 1772000000000
+	const deadline = orderedAt + 1*24*60*60*1000
+	const deliveryEstimate = orderedAt + 6*24*60*60*1000
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/orders/stream") {
 			_, _ = w.Write([]byte(`{"content":[],"totalElements":0}`))
 			return
@@ -1488,7 +1488,7 @@ func TestTrendyolTerminAgreedDeliveryDatetenGeliyor(t *testing.T) {
 			 "shipmentAddress":{"city":"Bursa"},
 			 "customerFirstName":"A","customerLastName":"B",
 			 "lines":[{"id":1,"productName":"Ü","barcode":"B","merchantSku":"S",
-			   "quantity":1,"price":100}]}]}`, siparis, termin, teslimTahmini)))
+			   "quantity":1,"price":100}]}]}`, orderedAt, deadline, deliveryEstimate)))
 	})
 
 	ty := NewTrendyol(c)
@@ -1496,7 +1496,7 @@ func TestTrendyolTerminAgreedDeliveryDatetenGeliyor(t *testing.T) {
 
 	res, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -1505,12 +1505,12 @@ func TestTrendyolTerminAgreedDeliveryDatetenGeliyor(t *testing.T) {
 	}
 
 	got := res.Orders[0].Packages()[0].DispatchDeadline()
-	beklenen := epochMillisLocal(termin)
-	if !got.Equal(beklenen) {
+	want := epochMillisLocal(deadline)
+	if !got.Equal(want) {
 		t.Errorf("termin agreedDeliveryDate olmalı.\nbeklenen: %v\ngelen:    %v",
-			beklenen, got)
+			want, got)
 	}
-	if got.Equal(epochMillisLocal(teslimTahmini)) {
+	if got.Equal(epochMillisLocal(deliveryEstimate)) {
 		t.Error("teslim tahmini termin olarak yazılmış; satıcıya fazladan " +
 			"süre gösteriliyor ve termin kaçıyor")
 	}
@@ -1518,11 +1518,11 @@ func TestTrendyolTerminAgreedDeliveryDatetenGeliyor(t *testing.T) {
 
 // agreedDeliveryDate yoksa teslim tahmini yedek olarak yazılıyor: yanlış
 // bir süre, hiç süre göstermemekten iyi.
-func TestTrendyolTerminYoksaTahminYazilyor(t *testing.T) {
-	const siparis = 1772000000000
-	const teslimTahmini = siparis + 6*24*60*60*1000
+func TestTrendyolFallsBackToEstimatedDeliveryDate(t *testing.T) {
+	const orderedAt = 1772000000000
+	const deliveryEstimate = orderedAt + 6*24*60*60*1000
 
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/orders/stream") {
 			_, _ = w.Write([]byte(`{"content":[],"totalElements":0}`))
 			return
@@ -1534,14 +1534,14 @@ func TestTrendyolTerminYoksaTahminYazilyor(t *testing.T) {
 			 "shipmentAddress":{"city":"Bursa"},
 			 "customerFirstName":"A","customerLastName":"B",
 			 "lines":[{"id":1,"productName":"Ü","barcode":"B","merchantSku":"S",
-			   "quantity":1,"price":100}]}]}`, siparis, teslimTahmini)))
+			   "quantity":1,"price":100}]}]}`, orderedAt, deliveryEstimate)))
 	})
 
 	ty := NewTrendyol(c)
 	ty.SetBaseURL(s.URL)
 	res, err := ty.Fetch(context.Background(), "satici-1", map[string]string{
 		"supplier_id": "123", "api_key": "k", "api_secret": "s",
-	}, testPencere())
+	}, testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -1562,14 +1562,14 @@ func TestTrendyolTerminYoksaTahminYazilyor(t *testing.T) {
 // LATE_SHIPMENT, termini geçmiş YENİ siparişin düştüğü statü. Listede
 // olmadığı sürece o siparişler hiç sorulmuyor ve panelde görünmüyordu —
 // hem de en acil olanlar.
-func TestN11TerminiGecmisYeniSiparisSoruluyor(t *testing.T) {
-	var bulundu bool
+func TestN11AsksForLateShipmentStatus(t *testing.T) {
+	var found bool
 	for _, s := range n11SearchStatuses {
 		if s == "LATE_SHIPMENT" {
-			bulundu = true
+			found = true
 		}
 	}
-	if !bulundu {
+	if !found {
 		t.Error("LATE_SHIPMENT statü turunda yok; termini geçmiş yeni " +
 			"siparişler panelde hiç görünmez")
 	}
@@ -1587,20 +1587,20 @@ func TestN11TerminiGecmisYeniSiparisSoruluyor(t *testing.T) {
 
 // Belgedeki SOAP arama durumlarının TAMAMI turda olmalı. Biri eksikse o
 // kovadaki sipariş kaybolur.
-func TestN11StatuTuruBelgedekiTumDurumlariKapsiyor(t *testing.T) {
+func TestN11StatusRoundCoversAllDocumentedStatuses(t *testing.T) {
 	// Kaynak: n11/siparis_entegrasyonu/uygulama_notlari.md, "Durumlar".
-	belgedeki := []string{
+	documented := []string{
 		"New", "Approved", "LATE_SHIPMENT", "Rejected",
 		"Shipped", "Delivered", "Completed", "Claimed",
 	}
-	for _, b := range belgedeki {
-		var var_ bool
+	for _, b := range documented {
+		var present bool
 		for _, s := range n11SearchStatuses {
 			if s == b {
-				var_ = true
+				present = true
 			}
 		}
-		if !var_ {
+		if !present {
 			t.Errorf("%s statü turunda yok; o kovadaki sipariş kaybolur", b)
 		}
 	}

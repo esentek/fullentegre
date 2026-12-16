@@ -32,8 +32,8 @@ import (
 	"fullentegre/pkg/token"
 )
 
-// testIstek, isteği uygulamaya gönderip durum kodunu ve gövdeyi döndürür.
-func testIstek(t *testing.T, app *fiber.App, method, path string, body any, bearer string) (int, []byte) {
+// doRequest, isteği uygulamaya gönderip durum kodunu ve gövdeyi döndürür.
+func doRequest(t *testing.T, app *fiber.App, method, path string, body any, bearer string) (int, []byte) {
 	t.Helper()
 
 	var reader io.Reader
@@ -66,11 +66,11 @@ func testIstek(t *testing.T, app *fiber.App, method, path string, body any, bear
 	return resp.StatusCode, raw
 }
 
-// girisYap, admin ile giriş yapıp jeton çiftini döndürür.
-func girisYap(t *testing.T, app *fiber.App, password string) (access, refresh string) {
+// loginAsAdmin, admin ile giriş yapıp jeton çiftini döndürür.
+func loginAsAdmin(t *testing.T, app *fiber.App, password string) (access, refresh string) {
 	t.Helper()
 
-	status, body := testIstek(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"first_name": "Admin",
 		"last_name":  "Kullanıcı",
 		"password":   password,
@@ -89,9 +89,9 @@ func girisYap(t *testing.T, app *fiber.App, password string) (access, refresh st
 	return res.AccessToken, res.RefreshToken
 }
 
-const testSifre = "ilk-sifre-123"
+const testPassword = "ilk-sifre-123"
 
-func TestIdentityUctanUca(t *testing.T) {
+func TestIdentityEndToEnd(t *testing.T) {
 	pool := testdb.Start(t, identity.Migrations())
 
 	tokenMgr, err := token.NewManager("test-secret", 15*time.Minute, 168*time.Hour)
@@ -107,7 +107,7 @@ func TestIdentityUctanUca(t *testing.T) {
 	ctx := context.Background()
 
 	// Açılışta main.go da böyle çağırıyor. İkinci çağrı hiçbir şey yapmamalı.
-	if err := mod.SeedAdmin(ctx, "Admin", "Kullanıcı", testSifre); err != nil {
+	if err := mod.SeedAdmin(ctx, "Admin", "Kullanıcı", testPassword); err != nil {
 		t.Fatalf("seed başarısız: %v", err)
 	}
 	if err := mod.SeedAdmin(ctx, "Admin", "Kullanıcı", "baska-sifre"); err != nil {
@@ -115,10 +115,10 @@ func TestIdentityUctanUca(t *testing.T) {
 	}
 
 	t.Run("seed edilen admin giriş yapabilir", func(t *testing.T) {
-		status, body := testIstek(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
 			"first_name": "Admin",
 			"last_name":  "Kullanıcı",
-			"password":   testSifre,
+			"password":   testPassword,
 		}, "")
 		if status != http.StatusOK {
 			t.Fatalf("giriş 200 dönmeliydi, %d geldi: %s", status, body)
@@ -141,7 +141,7 @@ func TestIdentityUctanUca(t *testing.T) {
 	})
 
 	t.Run("iki seed çağrısına rağmen tek kullanıcı var", func(t *testing.T) {
-		status, body := testIstek(t, app, http.MethodGet, "/api/v1/users/", nil, "")
+		status, body := doRequest(t, app, http.MethodGet, "/api/v1/users/", nil, "")
 		if status != http.StatusOK {
 			t.Fatalf("kullanıcı listesi 200 dönmeliydi, %d geldi: %s", status, body)
 		}
@@ -163,7 +163,7 @@ func TestIdentityUctanUca(t *testing.T) {
 	})
 
 	t.Run("yanlış şifre 401 ve sebep sızmıyor", func(t *testing.T) {
-		status, body := testIstek(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
 			"first_name": "Admin",
 			"last_name":  "Kullanıcı",
 			"password":   "yanlis-sifre",
@@ -185,7 +185,7 @@ func TestIdentityUctanUca(t *testing.T) {
 	})
 
 	t.Run("eksik alanla giriş 400", func(t *testing.T) {
-		status, body := testIstek(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
 			"first_name": "Admin",
 		}, "")
 		if status != http.StatusBadRequest {
@@ -194,9 +194,9 @@ func TestIdentityUctanUca(t *testing.T) {
 	})
 
 	t.Run("jeton yenileme yeni access jetonu verir", func(t *testing.T) {
-		_, refresh := girisYap(t, app, testSifre)
+		_, refresh := loginAsAdmin(t, app, testPassword)
 
-		status, body := testIstek(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
+		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
 			"refresh_token": refresh,
 		}, "")
 		if status != http.StatusOK {
@@ -215,7 +215,7 @@ func TestIdentityUctanUca(t *testing.T) {
 	})
 
 	t.Run("geçersiz refresh jetonu 401", func(t *testing.T) {
-		status, body := testIstek(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
+		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
 			"refresh_token": "bu-gecerli-bir-jeton-degil",
 		}, "")
 		if status != http.StatusUnauthorized {
@@ -224,9 +224,9 @@ func TestIdentityUctanUca(t *testing.T) {
 	})
 
 	t.Run("çıkış jetonu iptal listesine yazar", func(t *testing.T) {
-		access, refresh := girisYap(t, app, testSifre)
+		access, refresh := loginAsAdmin(t, app, testPassword)
 
-		status, body := testIstek(t, app, http.MethodPost, "/api/v1/auth/logout", nil, access)
+		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/logout", nil, access)
 		if status != http.StatusNoContent {
 			t.Fatalf("çıkış 204 dönmeliydi, %d geldi: %s", status, body)
 		}
@@ -235,7 +235,7 @@ func TestIdentityUctanUca(t *testing.T) {
 		// bu yüzden yenileme hâlâ çalışır. İptalin asıl etkisi AuthMiddleware'de
 		// (middleware_test.go). Burada doğrulanan şey çıkışın hata vermediği ve
 		// aynı jetonla tekrar çağrılabildiği.
-		status, _ = testIstek(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
+		status, _ = doRequest(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
 			"refresh_token": refresh,
 		}, "")
 		if status != http.StatusOK {
@@ -244,7 +244,7 @@ func TestIdentityUctanUca(t *testing.T) {
 	})
 
 	t.Run("jetonsuz çıkış 401", func(t *testing.T) {
-		status, body := testIstek(t, app, http.MethodPost, "/api/v1/auth/logout", nil, "")
+		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/logout", nil, "")
 		if status != http.StatusUnauthorized {
 			t.Fatalf("jetonsuz çıkış 401 dönmeliydi, %d geldi: %s", status, body)
 		}

@@ -34,6 +34,7 @@ type Queries struct {
 	GetOwner           *query.GetOwnerHandler
 	GetBusinessPartner *query.GetBusinessPartnerHandler
 	ListCustomers      *query.ListCustomersHandler
+	ListSuppliers      *query.ListSuppliersHandler
 }
 
 // Register, iş ortağı uçlarını /api/v1 grubuna kaydeder.

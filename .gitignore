@@ -56,3 +56,6 @@ desktop.ini
 build_log.txt
 build_err.txt
 aqtinstall.log
+
+# Kurulum verisi — GitHub'a gitmez (CLAUDE.md "Yayınlama")
+/veri/

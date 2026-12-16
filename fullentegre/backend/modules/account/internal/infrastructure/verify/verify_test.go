@@ -36,9 +36,9 @@ func testClient() *httpclient.Client {
 	}})
 }
 
-// kur, verilen işleyiciyle sahte sunucu açar ve platformu ona yönlendiren bir
+// newVerifier, verilen işleyiciyle sahte sunucu açar ve platformu ona yönlendiren bir
 // Verifier döndürür.
-func kur(t *testing.T, p domain.Platform, h http.HandlerFunc) *Verifier {
+func newVerifier(t *testing.T, p domain.Platform, h http.HandlerFunc) *Verifier {
 	t.Helper()
 
 	srv := httptest.NewServer(h)
@@ -49,8 +49,8 @@ func kur(t *testing.T, p domain.Platform, h http.HandlerFunc) *Verifier {
 	return v
 }
 
-// gecerliCreds, her platform için zorunlu alanları dolu bir harita döndürür.
-func gecerliCreds(p domain.Platform) map[string]string {
+// validCreds, her platform için zorunlu alanları dolu bir harita döndürür.
+func validCreds(p domain.Platform) map[string]string {
 	switch p {
 	case domain.PlatformTrendyol:
 		return map[string]string{"supplier_id": "1234", "api_key": "k", "api_secret": "s"}
@@ -66,8 +66,8 @@ func gecerliCreds(p domain.Platform) map[string]string {
 	return nil
 }
 
-// desteklenen, doğrulaması yazılmış platformlar.
-var desteklenen = []domain.Platform{
+// supportedPlatforms, doğrulaması yazılmış platformlar.
+var supportedPlatforms = []domain.Platform{
 	domain.PlatformTrendyol,
 	domain.PlatformHepsiburada,
 	domain.PlatformN11,
@@ -77,15 +77,15 @@ var desteklenen = []domain.Platform{
 
 // --- Başarılı doğrulama ---
 
-func TestHerPlatformBasariliDogrulama(t *testing.T) {
-	for _, p := range desteklenen {
+func TestVerifiesEveryPlatformOnSuccess(t *testing.T) {
+	for _, p := range supportedPlatforms {
 		t.Run(string(p), func(t *testing.T) {
-			v := kur(t, p, func(w http.ResponseWriter, _ *http.Request) {
+			v := newVerifier(t, p, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(`{}`))
 			})
 
-			res, err := v.Verify(context.Background(), p, "satici1", gecerliCreds(p))
+			res, err := v.Verify(context.Background(), p, "satici1", validCreds(p))
 			if err != nil {
 				t.Fatalf("doğrulama hata döndürmemeliydi: %v", err)
 			}
@@ -101,15 +101,15 @@ func TestHerPlatformBasariliDogrulama(t *testing.T) {
 // Yetki hatası hiçbir platformda "doğrulandı" sayılmamalı ve kullanıcıya
 // gösterilecek bir açıklama taşımalı. Hangi sonuca düştüğü platforma göre
 // değişiyor; o ayrım aşağıdaki tabloda sınanıyor.
-func TestHerPlatformYetkiHatasi(t *testing.T) {
-	for _, p := range desteklenen {
-		for _, kod := range []int{http.StatusUnauthorized, http.StatusForbidden} {
-			t.Run(fmt.Sprintf("%s/%d", p, kod), func(t *testing.T) {
-				v := kur(t, p, func(w http.ResponseWriter, _ *http.Request) {
-					w.WriteHeader(kod)
+func TestEveryPlatformFailsOnAuthError(t *testing.T) {
+	for _, p := range supportedPlatforms {
+		for _, statusCode := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+			t.Run(fmt.Sprintf("%s/%d", p, statusCode), func(t *testing.T) {
+				v := newVerifier(t, p, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(statusCode)
 				})
 
-				res, err := v.Verify(context.Background(), p, "satici1", gecerliCreds(p))
+				res, err := v.Verify(context.Background(), p, "satici1", validCreds(p))
 				if err != nil {
 					t.Fatalf("yetki hatası hata olarak dönmemeli: %v", err)
 				}
@@ -127,12 +127,12 @@ func TestHerPlatformYetkiHatasi(t *testing.T) {
 // Pazaryerleri aynı HTTP kodunu farklı anlamlarda kullanıyor; eşleme her
 // platformun kendi belgesinden çıkarıldı. Tek bir ortak metin kullanıcıyı
 // yanlış yere bakmaya gönderiyordu, bu yüzden tablo testle sabitleniyor.
-func TestYetkiHatasiPlatformaGoreYorumlaniyor(t *testing.T) {
-	durumlar := []struct {
+func TestMapsAuthErrorPerPlatform(t *testing.T) {
+	cases := []struct {
 		platform domain.Platform
 		status   int
-		beklenen application.VerifyOutcome
-		neden    string
+		want     application.VerifyOutcome
+		reason   string
 	}{
 		// Trendyol belgesi: 401 "kimlik bilgileri yok veya yanlış".
 		{domain.PlatformTrendyol, http.StatusUnauthorized,
@@ -171,20 +171,20 @@ func TestYetkiHatasiPlatformaGoreYorumlaniyor(t *testing.T) {
 			application.VerifyBadCredentials, "Kargonomi 401'i kimlik hatası"},
 	}
 
-	for _, d := range durumlar {
+	for _, d := range cases {
 		t.Run(fmt.Sprintf("%s/%d", d.platform, d.status), func(t *testing.T) {
-			v := kur(t, d.platform, func(w http.ResponseWriter, _ *http.Request) {
+			v := newVerifier(t, d.platform, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(d.status)
 			})
 
 			res, err := v.Verify(context.Background(), d.platform, "satici1",
-				gecerliCreds(d.platform))
+				validCreds(d.platform))
 			if err != nil {
 				t.Fatalf("hata dönmemeli: %v", err)
 			}
-			if res.Outcome != d.beklenen {
+			if res.Outcome != d.want {
 				t.Errorf("%s beklenir, %s geldi — %s",
-					d.beklenen, res.Outcome, d.neden)
+					d.want, res.Outcome, d.reason)
 			}
 		})
 	}
@@ -192,11 +192,11 @@ func TestYetkiHatasiPlatformaGoreYorumlaniyor(t *testing.T) {
 
 // Açıklama metni hangi alanlara bakılacağını söylemeli: "bilgilerinizi
 // kontrol edin" tek başına kullanıcıyı dokuz alan arasında bırakıyor.
-func TestYetkiHatasiAciklamasiAlanAdiIceriyor(t *testing.T) {
-	durumlar := []struct {
-		platform domain.Platform
-		status   int
-		gecmeli  string
+func TestAuthErrorDetailNamesCredentialField(t *testing.T) {
+	cases := []struct {
+		platform   domain.Platform
+		status     int
+		wantDetail string
 	}{
 		{domain.PlatformTrendyol, http.StatusUnauthorized, "API Key"},
 		{domain.PlatformHepsiburada, http.StatusUnauthorized, "Servis Anahtarı"},
@@ -205,16 +205,16 @@ func TestYetkiHatasiAciklamasiAlanAdiIceriyor(t *testing.T) {
 		{domain.PlatformKargonomi, http.StatusUnauthorized, "jeton"},
 	}
 
-	for _, d := range durumlar {
+	for _, d := range cases {
 		t.Run(string(d.platform), func(t *testing.T) {
-			v := kur(t, d.platform, func(w http.ResponseWriter, _ *http.Request) {
+			v := newVerifier(t, d.platform, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(d.status)
 			})
 
 			res, _ := v.Verify(context.Background(), d.platform, "satici1",
-				gecerliCreds(d.platform))
-			if !strings.Contains(res.Detail, d.gecmeli) {
-				t.Errorf("açıklama %q geçmeli: %q", d.gecmeli, res.Detail)
+				validCreds(d.platform))
+			if !strings.Contains(res.Detail, d.wantDetail) {
+				t.Errorf("açıklama %q geçmeli: %q", d.wantDetail, res.Detail)
 			}
 		})
 	}
@@ -222,17 +222,17 @@ func TestYetkiHatasiAciklamasiAlanAdiIceriyor(t *testing.T) {
 
 // --- Ulaşılamama ---
 
-func TestUlasilamadiginda(t *testing.T) {
+func TestReturnsUnreachableWhenConnectionRefused(t *testing.T) {
 	// Kapatılmış sunucu: bağlantı reddedilir.
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	adres := srv.URL
+	addr := srv.URL
 	srv.Close()
 
 	v := New(testClient())
-	v.SetBaseURL(domain.PlatformTrendyol, adres)
+	v.SetBaseURL(domain.PlatformTrendyol, addr)
 
 	res, err := v.Verify(context.Background(), domain.PlatformTrendyol,
-		"satici1", gecerliCreds(domain.PlatformTrendyol))
+		"satici1", validCreds(domain.PlatformTrendyol))
 	if err != nil {
 		t.Fatalf("ulaşılamama hata olarak dönmemeli, sonuç olarak dönmeli: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestUlasilamadiginda(t *testing.T) {
 	}
 }
 
-func TestZamanAsimindaUlasilamadi(t *testing.T) {
+func TestReturnsUnreachableOnTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(200 * time.Millisecond)
 		w.WriteHeader(http.StatusOK)
@@ -257,7 +257,7 @@ func TestZamanAsimindaUlasilamadi(t *testing.T) {
 	v.SetBaseURL(domain.PlatformN11, srv.URL)
 
 	res, err := v.Verify(context.Background(), domain.PlatformN11,
-		"satici1", gecerliCreds(domain.PlatformN11))
+		"satici1", validCreds(domain.PlatformN11))
 	if err != nil {
 		t.Fatalf("hata dönmemeli: %v", err)
 	}
@@ -266,13 +266,13 @@ func TestZamanAsimindaUlasilamadi(t *testing.T) {
 	}
 }
 
-func TestSunucuHatasindaUlasilamadi(t *testing.T) {
-	v := kur(t, domain.PlatformKargonomi, func(w http.ResponseWriter, _ *http.Request) {
+func TestReturnsUnreachableOnServerError(t *testing.T) {
+	v := newVerifier(t, domain.PlatformKargonomi, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 
 	res, err := v.Verify(context.Background(), domain.PlatformKargonomi,
-		"satici1", gecerliCreds(domain.PlatformKargonomi))
+		"satici1", validCreds(domain.PlatformKargonomi))
 	if err != nil {
 		t.Fatalf("hata dönmemeli: %v", err)
 	}
@@ -285,38 +285,38 @@ func TestSunucuHatasindaUlasilamadi(t *testing.T) {
 
 // --- Trendyol'un zorunlu istemci kimliği başlığı ---
 
-func TestTrendyolIstemciKimligiBasligi(t *testing.T) {
-	durumlar := []struct {
-		ad         string
+func TestTrendyolSendsClientIdentityHeader(t *testing.T) {
+	cases := []struct {
+		name       string
 		integrator string
-		beklenen   string
+		want       string
 	}{
 		{"entegratör adı boş", "", "1234 - SelfIntegration"},
 		{"entegratör adı dolu", "YazanSoft", "1234 - YazanSoft"},
 	}
 
-	for _, d := range durumlar {
-		t.Run(d.ad, func(t *testing.T) {
-			var gorulen string
-			var basicVar bool
+	for _, d := range cases {
+		t.Run(d.name, func(t *testing.T) {
+			var got string
+			var hasBasicAuth bool
 
-			v := kur(t, domain.PlatformTrendyol, func(w http.ResponseWriter, r *http.Request) {
-				gorulen = r.Header.Get("User-Agent")
-				_, _, basicVar = r.BasicAuth()
+			v := newVerifier(t, domain.PlatformTrendyol, func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Get("User-Agent")
+				_, _, hasBasicAuth = r.BasicAuth()
 				w.WriteHeader(http.StatusOK)
 			})
 
-			creds := gecerliCreds(domain.PlatformTrendyol)
+			creds := validCreds(domain.PlatformTrendyol)
 			creds["integrator_name"] = d.integrator
 
 			if _, err := v.Verify(context.Background(), domain.PlatformTrendyol, "satici1", creds); err != nil {
 				t.Fatalf("doğrulama başarısız: %v", err)
 			}
 
-			if gorulen != d.beklenen {
-				t.Errorf("istemci kimliği başlığı %q beklenir, %q geldi", d.beklenen, gorulen)
+			if got != d.want {
+				t.Errorf("istemci kimliği başlığı %q beklenir, %q geldi", d.want, got)
 			}
-			if !basicVar {
+			if !hasBasicAuth {
 				t.Error("Basic kimlik gönderilmemiş")
 			}
 		})
@@ -325,39 +325,39 @@ func TestTrendyolIstemciKimligiBasligi(t *testing.T) {
 
 // Satıcı kimliği yoluna giriyor; yanlış satıcı için pazaryeri hata vermeli.
 // Bu yüzden doğrulama ucunun satıcıya özel olması şart.
-func TestTrendyolSaticiKimligiYoldaGidiyor(t *testing.T) {
-	var yol string
-	v := kur(t, domain.PlatformTrendyol, func(w http.ResponseWriter, r *http.Request) {
-		yol = r.URL.Path
+func TestTrendyolPutsSupplierIDInPath(t *testing.T) {
+	var path string
+	v := newVerifier(t, domain.PlatformTrendyol, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
 		w.WriteHeader(http.StatusOK)
 	})
 
-	creds := gecerliCreds(domain.PlatformTrendyol)
+	creds := validCreds(domain.PlatformTrendyol)
 	creds["supplier_id"] = "99887"
 
 	if _, err := v.Verify(context.Background(), domain.PlatformTrendyol, "satici1", creds); err != nil {
 		t.Fatalf("doğrulama başarısız: %v", err)
 	}
-	if yol != "/integration/product/sellers/99887/products/approved" {
-		t.Errorf("satıcı kimliği yola girmemiş: %s", yol)
+	if path != "/integration/product/sellers/99887/products/approved" {
+		t.Errorf("satıcı kimliği yola girmemiş: %s", path)
 	}
 }
 
 // --- Platform başına istek biçimi ---
 
-func TestN11KimligiBasliklardaTasiyor(t *testing.T) {
+func TestN11SendsCredentialsInHeaders(t *testing.T) {
 	var appKey, appSecret string
-	var basicVar bool
+	var hasBasicAuth bool
 
-	v := kur(t, domain.PlatformN11, func(w http.ResponseWriter, r *http.Request) {
+	v := newVerifier(t, domain.PlatformN11, func(w http.ResponseWriter, r *http.Request) {
 		appKey = r.Header.Get("appKey")
 		appSecret = r.Header.Get("appSecret")
-		_, _, basicVar = r.BasicAuth()
+		_, _, hasBasicAuth = r.BasicAuth()
 		w.WriteHeader(http.StatusOK)
 	})
 
 	if _, err := v.Verify(context.Background(), domain.PlatformN11,
-		"satici1", gecerliCreds(domain.PlatformN11)); err != nil {
+		"satici1", validCreds(domain.PlatformN11)); err != nil {
 		t.Fatalf("doğrulama başarısız: %v", err)
 	}
 
@@ -365,117 +365,117 @@ func TestN11KimligiBasliklardaTasiyor(t *testing.T) {
 		t.Errorf("kimlik başlıkları eksik: appKey=%q appSecret=%q", appKey, appSecret)
 	}
 	// Dokümanı "Authorization: No Auth" diyor.
-	if basicVar {
+	if hasBasicAuth {
 		t.Error("N11 Basic kimlik beklemiyor")
 	}
 }
 
-func TestPazaramaJetonIstegi(t *testing.T) {
-	var yontem, yol, contentType string
-	var basicVar bool
+func TestPazaramaSendsTokenRequest(t *testing.T) {
+	var method, path, contentType string
+	var hasBasicAuth bool
 
-	v := kur(t, domain.PlatformPazarama, func(w http.ResponseWriter, r *http.Request) {
-		yontem, yol = r.Method, r.URL.Path
+	v := newVerifier(t, domain.PlatformPazarama, func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
 		contentType = r.Header.Get("Content-Type")
-		_, _, basicVar = r.BasicAuth()
+		_, _, hasBasicAuth = r.BasicAuth()
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"access_token":"x"}`))
 	})
 
 	if _, err := v.Verify(context.Background(), domain.PlatformPazarama,
-		"satici1", gecerliCreds(domain.PlatformPazarama)); err != nil {
+		"satici1", validCreds(domain.PlatformPazarama)); err != nil {
 		t.Fatalf("doğrulama başarısız: %v", err)
 	}
 
-	if yontem != http.MethodPost {
-		t.Errorf("jeton isteği POST olmalı, %s geldi", yontem)
+	if method != http.MethodPost {
+		t.Errorf("jeton isteği POST olmalı, %s geldi", method)
 	}
-	if yol != "/connect/token" {
-		t.Errorf("jeton yolu yanlış: %s", yol)
+	if path != "/connect/token" {
+		t.Errorf("jeton yolu yanlış: %s", path)
 	}
 	if contentType != "application/x-www-form-urlencoded" {
 		t.Errorf("gövde form kodlu olmalı, %q geldi", contentType)
 	}
-	if !basicVar {
+	if !hasBasicAuth {
 		t.Error("jeton isteği Basic kimlik taşımalı")
 	}
 }
 
-func TestKargonomiBearerJeton(t *testing.T) {
-	var auth, yol string
+func TestKargonomiSendsBearerToken(t *testing.T) {
+	var auth, path string
 
-	v := kur(t, domain.PlatformKargonomi, func(w http.ResponseWriter, r *http.Request) {
+	v := newVerifier(t, domain.PlatformKargonomi, func(w http.ResponseWriter, r *http.Request) {
 		auth = r.Header.Get("Authorization")
-		yol = r.URL.Path
+		path = r.URL.Path
 		w.WriteHeader(http.StatusOK)
 	})
 
 	if _, err := v.Verify(context.Background(), domain.PlatformKargonomi,
-		"satici1", gecerliCreds(domain.PlatformKargonomi)); err != nil {
+		"satici1", validCreds(domain.PlatformKargonomi)); err != nil {
 		t.Fatalf("doğrulama başarısız: %v", err)
 	}
 
 	if auth != "Bearer t" {
 		t.Errorf("Bearer jeton beklenir, %q geldi", auth)
 	}
-	if yol != "/user/credit" {
-		t.Errorf("bakiye yolu yanlış: %s", yol)
+	if path != "/user/credit" {
+		t.Errorf("bakiye yolu yanlış: %s", path)
 	}
 }
 
-func TestHepsiburadaMagazaKimligiYoldaGidiyor(t *testing.T) {
-	var yol string
-	v := kur(t, domain.PlatformHepsiburada, func(w http.ResponseWriter, r *http.Request) {
-		yol = r.URL.Path
+func TestHepsiburadaPutsStoreIDInPath(t *testing.T) {
+	var path string
+	v := newVerifier(t, domain.PlatformHepsiburada, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
 		w.WriteHeader(http.StatusOK)
 	})
 
-	creds := gecerliCreds(domain.PlatformHepsiburada)
+	creds := validCreds(domain.PlatformHepsiburada)
 	creds["store_id"] = "MAGAZA7"
 
 	if _, err := v.Verify(context.Background(), domain.PlatformHepsiburada, "satici1", creds); err != nil {
 		t.Fatalf("doğrulama başarısız: %v", err)
 	}
-	if yol != "/orders/merchantid/MAGAZA7" {
-		t.Errorf("mağaza kimliği yola girmemiş: %s", yol)
+	if path != "/orders/merchantid/MAGAZA7" {
+		t.Errorf("mağaza kimliği yola girmemiş: %s", path)
 	}
 }
 
 // Hepsiburada sipariş servisleri User-Agent başlığı olmadan 403 dönüyor ve
 // bu 403 yetki hatasından ayırt edilemiyor — kullanıcı bilgilerini yanlış
 // sanıyor. Başlık bir kez unutulduğu için testle sabitleniyor.
-func TestHepsiburadaIstemciKimligiBasligi(t *testing.T) {
-	durumlar := []struct {
-		ad         string
+func TestHepsiburadaSendsClientIdentityHeader(t *testing.T) {
+	cases := []struct {
+		name       string
 		integrator string
-		beklenen   string
+		want       string
 	}{
 		{"entegratör adı boş: kullanıcı adı gider", "", "u"},
 		{"entegratör adı dolu: o ad gider", "YazanSoft", "YazanSoft"},
 	}
 
-	for _, d := range durumlar {
-		t.Run(d.ad, func(t *testing.T) {
-			var gorulen string
-			var basicVar bool
+	for _, d := range cases {
+		t.Run(d.name, func(t *testing.T) {
+			var got string
+			var hasBasicAuth bool
 
-			v := kur(t, domain.PlatformHepsiburada, func(w http.ResponseWriter, r *http.Request) {
-				gorulen = r.Header.Get("User-Agent")
-				_, _, basicVar = r.BasicAuth()
+			v := newVerifier(t, domain.PlatformHepsiburada, func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Get("User-Agent")
+				_, _, hasBasicAuth = r.BasicAuth()
 				w.WriteHeader(http.StatusOK)
 			})
 
-			creds := gecerliCreds(domain.PlatformHepsiburada)
+			creds := validCreds(domain.PlatformHepsiburada)
 			creds["integrator_name"] = d.integrator
 
 			if _, err := v.Verify(context.Background(), domain.PlatformHepsiburada, "satici1", creds); err != nil {
 				t.Fatalf("doğrulama başarısız: %v", err)
 			}
 
-			if gorulen != d.beklenen {
-				t.Errorf("istemci kimliği başlığı %q beklenir, %q geldi", d.beklenen, gorulen)
+			if got != d.want {
+				t.Errorf("istemci kimliği başlığı %q beklenir, %q geldi", d.want, got)
 			}
-			if !basicVar {
+			if !hasBasicAuth {
 				t.Error("Basic kimlik gönderilmemiş")
 			}
 		})
@@ -485,11 +485,11 @@ func TestHepsiburadaIstemciKimligiBasligi(t *testing.T) {
 // --- Eksik alan ---
 
 // Zorunlu alan boşken pazaryerine istek atılmamalı: cevabı belli.
-func TestEksikAlanIstekAtilmaz(t *testing.T) {
-	var cagri int
+func TestSkipsRequestWhenRequiredFieldMissing(t *testing.T) {
+	var calls int
 
-	v := kur(t, domain.PlatformTrendyol, func(w http.ResponseWriter, _ *http.Request) {
-		cagri++
+	v := newVerifier(t, domain.PlatformTrendyol, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -500,14 +500,14 @@ func TestEksikAlanIstekAtilmaz(t *testing.T) {
 	if !apperr.IsInvalid(err) {
 		t.Fatalf("eksik alan KindInvalid döndürmeli: %v", err)
 	}
-	if cagri != 0 {
-		t.Errorf("eksik alanla istek atılmamalı, %d çağrı oldu", cagri)
+	if calls != 0 {
+		t.Errorf("eksik alanla istek atılmamalı, %d çağrı oldu", calls)
 	}
 }
 
 // --- Tanımsız platform ---
 
-func TestDogrulamasiOlmayanPlatform(t *testing.T) {
+func TestRejectsPlatformWithoutVerification(t *testing.T) {
 	v := New(testClient())
 
 	// IdeaSoft ertelendi, Amazon'un API'si yok: ikisinin de doğrulaması yok.

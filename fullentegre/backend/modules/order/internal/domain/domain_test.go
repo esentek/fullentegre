@@ -12,9 +12,9 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
-func line(t *testing.T, adet int, fiyat int64) domain.OrderLine {
+func line(t *testing.T, quantity int, unitPrice int64) domain.OrderLine {
 	t.Helper()
-	l, err := domain.NewOrderLine("l1", "Ürün", "BRK", "SKU", adet, fiyat, "TRY", "")
+	l, err := domain.NewOrderLine("l1", "Ürün", "BRK", "SKU", quantity, unitPrice, "TRY", "")
 	if err != nil {
 		t.Fatalf("kalem kurulamadı: %v", err)
 	}
@@ -33,7 +33,7 @@ func pkg(t *testing.T, id string, status domain.LocalStatus) *domain.Package {
 
 // --- Kanal ---
 
-func TestKanalGecerliligi(t *testing.T) {
+func TestValidatesChannel(t *testing.T) {
 	for _, c := range []domain.Channel{
 		domain.ChannelMarketplace, domain.ChannelWebsite,
 		domain.ChannelWholesale, domain.ChannelRetail,
@@ -49,7 +49,7 @@ func TestKanalGecerliligi(t *testing.T) {
 
 // Çekilen kanalda pazaryeri durumu ve senkron turu var; bizde doğan kanalda
 // yok. Ayrım bu metoda bakılarak yapılıyor.
-func TestCekilenKanallar(t *testing.T) {
+func TestIdentifiesFetchedChannels(t *testing.T) {
 	if !domain.ChannelMarketplace.Fetched() || !domain.ChannelWebsite.Fetched() {
 		t.Error("pazaryeri ve web sitesi çekilen kanallar olmalı")
 	}
@@ -60,26 +60,26 @@ func TestCekilenKanallar(t *testing.T) {
 
 // --- Lokal durum ---
 
-func TestAcikDurumlar(t *testing.T) {
-	acik := []domain.LocalStatus{
+func TestIdentifiesOpenStatuses(t *testing.T) {
+	open := []domain.LocalStatus{
 		domain.StatusNew, domain.StatusReadyToShip, domain.StatusInTransit,
 	}
-	for _, s := range acik {
+	for _, s := range open {
 		if !s.Open() {
 			t.Errorf("%s açık sayılmalı; kapalı sayılırsa senkron turu onu sormayı bırakır", s)
 		}
 	}
-	kapali := []domain.LocalStatus{
+	closed := []domain.LocalStatus{
 		domain.StatusDelivered, domain.StatusCancelled, domain.StatusReturned,
 	}
-	for _, s := range kapali {
+	for _, s := range closed {
 		if s.Open() {
 			t.Errorf("%s kapalı sayılmalı", s)
 		}
 	}
 }
 
-func TestGonderilmeyiBekleyen(t *testing.T) {
+func TestIdentifiesStatusesAwaitingDispatch(t *testing.T) {
 	if !domain.StatusNew.PendingShipment() || !domain.StatusReadyToShip.PendingShipment() {
 		t.Error("yeni ve gönderime hazır, gönderilmeyi bekleyen sayılmalı")
 	}
@@ -88,11 +88,11 @@ func TestGonderilmeyiBekleyen(t *testing.T) {
 	}
 }
 
-func TestDurumGecisleri(t *testing.T) {
-	durumlar := []struct {
-		ad       string
+func TestLocalStatusTransitions(t *testing.T) {
+	transitions := []struct {
+		name     string
 		from, to domain.LocalStatus
-		izinli   bool
+		allowed  bool
 	}{
 		{"yeni -> gönderime hazır", domain.StatusNew, domain.StatusReadyToShip, true},
 		{"gönderime hazır -> yeni (bozma)", domain.StatusReadyToShip, domain.StatusNew, true},
@@ -105,10 +105,10 @@ func TestDurumGecisleri(t *testing.T) {
 		{"iptal -> yeni", domain.StatusCancelled, domain.StatusNew, false},
 		{"iade -> teslim", domain.StatusReturned, domain.StatusDelivered, false},
 	}
-	for _, d := range durumlar {
-		t.Run(d.ad, func(t *testing.T) {
-			if got := d.from.CanTransitionTo(d.to); got != d.izinli {
-				t.Errorf("%s -> %s: %v beklendi, %v geldi", d.from, d.to, d.izinli, got)
+	for _, d := range transitions {
+		t.Run(d.name, func(t *testing.T) {
+			if got := d.from.CanTransitionTo(d.to); got != d.allowed {
+				t.Errorf("%s -> %s: %v beklendi, %v geldi", d.from, d.to, d.allowed, got)
 			}
 		})
 	}
@@ -116,7 +116,7 @@ func TestDurumGecisleri(t *testing.T) {
 
 // Senkron turu aynı durumu tekrar yazabiliyor; bu zararsız olmalı
 // (ADR-0019: tekrar işlemek zararsız).
-func TestAyniDurumaGecisSerbest(t *testing.T) {
+func TestAllowsTransitionToSameStatus(t *testing.T) {
 	if !domain.StatusDelivered.CanTransitionTo(domain.StatusDelivered) {
 		t.Error("aynı durumun yeniden yazılması reddedilmemeli")
 	}
@@ -124,14 +124,14 @@ func TestAyniDurumaGecisSerbest(t *testing.T) {
 
 // --- Kalem ---
 
-func TestKalemToplami(t *testing.T) {
+func TestComputesOrderLineTotal(t *testing.T) {
 	l := line(t, 3, 12550)
 	if l.Total() != 37650 {
 		t.Errorf("37650 beklendi, %d geldi", l.Total())
 	}
 }
 
-func TestKalemGecersizAdet(t *testing.T) {
+func TestRejectsOrderLineWithInvalidQuantity(t *testing.T) {
 	if _, err := domain.NewOrderLine("l", "Ü", "", "", 0, 100, "TRY", ""); !apperr.IsInvalid(err) {
 		t.Errorf("sıfır adet reddedilmeli: %v", err)
 	}
@@ -139,14 +139,14 @@ func TestKalemGecersizAdet(t *testing.T) {
 
 // --- Paket ---
 
-func TestPaketKalemsizKurulamaz(t *testing.T) {
+func TestRejectsPackageWithoutLines(t *testing.T) {
 	_, err := domain.NewPackage("p1", "o1", domain.StatusNew, nil)
 	if !apperr.IsInvalid(err) {
 		t.Errorf("kalemsiz paket reddedilmeli: %v", err)
 	}
 }
 
-func TestPaketToplami(t *testing.T) {
+func TestComputesPackageTotal(t *testing.T) {
 	p, _ := domain.NewPackage("p1", "o1", domain.StatusNew,
 		[]domain.OrderLine{line(t, 2, 10000), line(t, 1, 5500)})
 	if p.Total() != 25500 {
@@ -154,7 +154,7 @@ func TestPaketToplami(t *testing.T) {
 	}
 }
 
-func TestPaketHazirlanirVeBozulur(t *testing.T) {
+func TestPreparesAndUnpacksPackage(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusNew)
 
 	if err := p.MarkReadyToShip(); err != nil {
@@ -172,21 +172,21 @@ func TestPaketHazirlanirVeBozulur(t *testing.T) {
 	}
 }
 
-func TestHazirPaketTekrarHazirlanmaz(t *testing.T) {
+func TestRejectsPreparingReadyPackage(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusReadyToShip)
 	if !apperr.IsInvalid(p.MarkReadyToShip()) {
 		t.Error("zaten hazır olan paket yeniden hazırlanmamalı")
 	}
 }
 
-func TestKargodakiPaketHazirlanmaz(t *testing.T) {
+func TestRejectsPreparingInTransitPackage(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusInTransit)
 	if !apperr.IsInvalid(p.MarkReadyToShip()) {
 		t.Error("kargodaki paket gönderime hazır yapılmamalı")
 	}
 }
 
-func TestHazirOlmayanPaketBozulmaz(t *testing.T) {
+func TestRejectsUnpackingNotReadyPackage(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusNew)
 	if !apperr.IsInvalid(p.Unpack()) {
 		t.Error("yeni durumdaki paket bozulamaz")
@@ -197,7 +197,7 @@ func TestHazirOlmayanPaketBozulmaz(t *testing.T) {
 
 // Pazaryeri "paketlendi" dese bile ürün hâlâ rafta olabilir. Gönderime hazır
 // BİZİM kaydımız; pazaryeri onu bize veremez.
-func TestPazaryeriGonderimeHaziriVeremez(t *testing.T) {
+func TestMarketplaceCannotSetReadyToShip(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusNew)
 	p.SyncFromMarketplace("Packaged", domain.StatusReadyToShip, false)
 	if p.LocalStatus() != domain.StatusNew {
@@ -210,7 +210,7 @@ func TestPazaryeriGonderimeHaziriVeremez(t *testing.T) {
 
 // Bildirim yapılan pazaryerinde (bağlı) pazaryeri hazırlığı geri alırsa biz de
 // geri alırız.
-func TestBagliPazaryeriHazirligiGeriAlir(t *testing.T) {
+func TestBoundMarketplaceRevertsReadiness(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusReadyToShip)
 	p.SyncFromMarketplace("Unpacked", domain.StatusNew, true)
 	if p.LocalStatus() != domain.StatusNew {
@@ -219,7 +219,7 @@ func TestBagliPazaryeriHazirligiGeriAlir(t *testing.T) {
 }
 
 // Bildirim yapılmayan pazaryerinde (bağımsız) kendi kaydımızı koruruz.
-func TestBagimsizPazaryeriHazirligiBozmaz(t *testing.T) {
+func TestIndependentMarketplaceKeepsReadiness(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusReadyToShip)
 	p.SyncFromMarketplace("Created", domain.StatusNew, false)
 	if p.LocalStatus() != domain.StatusReadyToShip {
@@ -230,7 +230,7 @@ func TestBagimsizPazaryeriHazirligiBozmaz(t *testing.T) {
 	}
 }
 
-func TestTanimadigimizDurumBilgiKaybettirmez(t *testing.T) {
+func TestUnknownMarketplaceStatusLosesNoData(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusNew)
 	p.SyncFromMarketplace("BilinmeyenSey", domain.LocalStatus("???"), false)
 	if p.ChannelStatus() != "BilinmeyenSey" {
@@ -241,7 +241,7 @@ func TestTanimadigimizDurumBilgiKaybettirmez(t *testing.T) {
 	}
 }
 
-func TestKargoyaVerilmeyeHazirPaketIlerler(t *testing.T) {
+func TestReadyToShipPackageMovesToInTransit(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusReadyToShip)
 	p.SyncFromMarketplace("Shipped", domain.StatusInTransit, true)
 	if p.LocalStatus() != domain.StatusInTransit {
@@ -251,7 +251,7 @@ func TestKargoyaVerilmeyeHazirPaketIlerler(t *testing.T) {
 
 // --- Kargo bilgisi ---
 
-func TestKargoBilgisiAtanirVeSilinir(t *testing.T) {
+func TestAssignsAndClearsCargoInfo(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusNew)
 	p.AssignCargo("PKT-1", "KRG-9", "Sürat", "TRK-5")
 
@@ -270,7 +270,7 @@ func TestKargoBilgisiAtanirVeSilinir(t *testing.T) {
 
 // Hepsiburada'da paket hazırlanmadan önce pazaryerinde yoktur; kayıt paket
 // numarası ve kargo kodu olmadan da var olabilmeli.
-func TestPaketPazaryerindeOlmadanVarOlabilir(t *testing.T) {
+func TestPackageExistsWithoutMarketplaceIdentifiers(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusNew)
 	if p.MarketplacePackageID() != "" || p.CargoCode() != "" {
 		t.Error("yeni paket, pazaryeri karşılığı olmadan kurulabilmeli")
@@ -279,20 +279,20 @@ func TestPaketPazaryerindeOlmadanVarOlabilir(t *testing.T) {
 
 // --- Termin ---
 
-func TestTerminGecmesi(t *testing.T) {
+func TestDetectsPassedDispatchDeadline(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusNew)
-	son := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	p.SetDispatchDeadline(son)
+	deadline := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	p.SetDispatchDeadline(deadline)
 
-	if p.Overdue(son.Add(-time.Hour)) {
+	if p.Overdue(deadline.Add(-time.Hour)) {
 		t.Error("termin dolmadan geçmiş sayılmamalı")
 	}
-	if !p.Overdue(son.Add(time.Hour)) {
+	if !p.Overdue(deadline.Add(time.Hour)) {
 		t.Error("termin geçtikten sonra geçmiş sayılmalı")
 	}
 }
 
-func TestTerminYoksaGecmisSayilmaz(t *testing.T) {
+func TestMissingDispatchDeadlineIsNotOverdue(t *testing.T) {
 	p := pkg(t, "p1", domain.StatusNew)
 	if p.Overdue(time.Now()) {
 		t.Error("termini bilinmeyen paket geçmiş sayılmamalı")
@@ -301,7 +301,7 @@ func TestTerminYoksaGecmisSayilmaz(t *testing.T) {
 
 // --- Sipariş ---
 
-func TestSiparisKurulur(t *testing.T) {
+func TestCreatesOrder(t *testing.T) {
 	o, err := domain.NewOrder("o1", "s1", domain.ChannelMarketplace,
 		domain.Trendyol, "SIP-1", domain.Customer{FullName: "Ali"}, time.Now().UTC())
 	if err != nil {
@@ -312,7 +312,7 @@ func TestSiparisKurulur(t *testing.T) {
 	}
 }
 
-func TestCekilenKanaldaPazaryeriZorunlu(t *testing.T) {
+func TestRequiresMarketplaceOnFetchedChannel(t *testing.T) {
 	_, err := domain.NewOrder("o1", "s1", domain.ChannelMarketplace,
 		"", "SIP-1", domain.Customer{}, time.Now())
 	if !apperr.IsInvalid(err) {
@@ -320,7 +320,7 @@ func TestCekilenKanaldaPazaryeriZorunlu(t *testing.T) {
 	}
 }
 
-func TestBizdeDoganKanaldaPazaryeriGerekmez(t *testing.T) {
+func TestLocalChannelNeedsNoMarketplace(t *testing.T) {
 	_, err := domain.NewOrder("o1", "s1", domain.ChannelRetail,
 		"", "", domain.Customer{}, time.Now())
 	if err != nil {
@@ -328,7 +328,7 @@ func TestBizdeDoganKanaldaPazaryeriGerekmez(t *testing.T) {
 	}
 }
 
-func TestSaticisizSiparisReddedilir(t *testing.T) {
+func TestRejectsOrderWithoutSeller(t *testing.T) {
 	_, err := domain.NewOrder("o1", "", domain.ChannelMarketplace,
 		domain.Trendyol, "SIP-1", domain.Customer{}, time.Now())
 	if !apperr.IsInvalid(err) {
@@ -338,7 +338,7 @@ func TestSaticisizSiparisReddedilir(t *testing.T) {
 
 // Bölünmüş siparişin paketleri BİRBİRİNDEN BAĞIMSIZ ilerler. Önceki sistemde
 // bir paketin kargoya verilmesi diğerini de sürüklüyordu.
-func TestPaketlerBagimsizIlerler(t *testing.T) {
+func TestPackagesAdvanceIndependently(t *testing.T) {
 	o, _ := domain.NewOrder("o1", "s1", domain.ChannelMarketplace,
 		domain.Trendyol, "SIP-1", domain.Customer{}, time.Now().UTC())
 
@@ -361,7 +361,7 @@ func TestPaketlerBagimsizIlerler(t *testing.T) {
 	}
 }
 
-func TestAyniPaketIkiKezEklenmez(t *testing.T) {
+func TestRejectsDuplicatePackage(t *testing.T) {
 	o, _ := domain.NewOrder("o1", "s1", domain.ChannelMarketplace,
 		domain.Trendyol, "SIP-1", domain.Customer{}, time.Now())
 	p := pkg(t, "p1", domain.StatusNew)
@@ -371,7 +371,7 @@ func TestAyniPaketIkiKezEklenmez(t *testing.T) {
 	}
 }
 
-func TestAcikPaketiOlanSiparis(t *testing.T) {
+func TestDetectsOrderWithOpenPackage(t *testing.T) {
 	o, _ := domain.NewOrder("o1", "s1", domain.ChannelMarketplace,
 		domain.Trendyol, "SIP-1", domain.Customer{}, time.Now())
 	_ = o.AddPackage(pkg(t, "p1", domain.StatusDelivered))
@@ -386,7 +386,7 @@ func TestAcikPaketiOlanSiparis(t *testing.T) {
 	}
 }
 
-func TestPaketBulunamadi(t *testing.T) {
+func TestReturnsErrorWhenPackageNotFound(t *testing.T) {
 	o, _ := domain.NewOrder("o1", "s1", domain.ChannelMarketplace,
 		domain.Trendyol, "SIP-1", domain.Customer{}, time.Now())
 	if _, err := o.FindPackage("yok"); !apperr.IsNotFound(err) {
@@ -400,12 +400,12 @@ func TestPaketBulunamadi(t *testing.T) {
 // NextLocalStatus iki girdiyi birleştiriyor: var olan kayıt ve pazaryerinin
 // sözü. Buradaki kurallar bozulursa panel, kullanıcı "Paketi Hazırla"
 // dedikten saniyeler sonra satırı Yeni'ye geri düşürür.
-func TestSenkronHazirlikKaydiniKoruyor(t *testing.T) {
-	testler := []struct {
-		ad     string
-		mevcut domain.LocalStatus
-		view   domain.MarketplaceView
-		beklen domain.LocalStatus
+func TestSyncKeepsLocalReadiness(t *testing.T) {
+	cases := []struct {
+		name    string
+		current domain.LocalStatus
+		view    domain.MarketplaceView
+		want    domain.LocalStatus
 	}{
 		{
 			"bağımsız pazaryeri yeni derken hazırlık korunur",
@@ -451,11 +451,11 @@ func TestSenkronHazirlikKaydiniKoruyor(t *testing.T) {
 		},
 	}
 
-	for _, tt := range testler {
-		t.Run(tt.ad, func(t *testing.T) {
-			got := domain.NextLocalStatus(tt.mevcut, tt.view)
-			if got != tt.beklen {
-				t.Errorf("%s -> %s beklendi, %s geldi", tt.mevcut, tt.beklen, got)
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			got := domain.NextLocalStatus(tt.current, tt.view)
+			if got != tt.want {
+				t.Errorf("%s -> %s beklendi, %s geldi", tt.current, tt.want, got)
 			}
 		})
 	}
@@ -463,7 +463,7 @@ func TestSenkronHazirlikKaydiniKoruyor(t *testing.T) {
 
 // SyncFromMarketplace, pazaryerinin söylediğini pakete not ediyor: depo
 // katmanı var olan kayda uygularken bu nota bakıyor.
-func TestSyncPazaryerininSozunuNotEdiyor(t *testing.T) {
+func TestSyncRecordsMarketplaceClaim(t *testing.T) {
 	l, _ := domain.NewOrderLine("ml-1", "Ürün", "", "SKU", 1, 1000, "TRY", "")
 	p, err := domain.NewPackage("p-1", "o-1", domain.StatusNew, []domain.OrderLine{l})
 	if err != nil {

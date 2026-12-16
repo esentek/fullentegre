@@ -1,8 +1,15 @@
+// ROL:     DRIVING ADAPTER
+//          Bağlantı kartlarını /connections uçlarına bağlar.
+// KALIP:   -
+
 #include "platformgrid.h"
+
+#include "amblem.h"
 
 #include "apiclient.h"
 #include "platformcredentialpage.h"
 
+#include <QPointer>
 #include <QCoreApplication>
 #include <QGridLayout>
 #include <QJsonArray>
@@ -122,7 +129,9 @@ void PlatformGrid::reload()
 
 void PlatformGrid::loadPlatforms()
 {
-    m_api->listPlatforms([this](bool ok, QJsonArray platforms) {
+    m_api->listPlatforms([this, kendim = QPointer<PlatformGrid>(this)](bool ok, QJsonArray platforms) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             m_hint->setText(QString::fromUtf8(
                 "Pazaryeri listesi al\304\261namad\304\261. Sunucu ba\304\237lant\304\261s\304\261n\304\261 kontrol edin."));
@@ -157,7 +166,9 @@ void PlatformGrid::loadConnections()
     m_hint->hide();
 
     m_api->listConnections(m_businessPartnerId,
-        [this](bool ok, QJsonArray conns) {
+        [this, kendim = QPointer<PlatformGrid>(this)](bool ok, QJsonArray conns) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (ok) {
             for (const auto &v : conns) {
                 const auto o = v.toObject();
@@ -226,14 +237,29 @@ QWidget *PlatformGrid::buildCard(const QJsonObject &platform)
     cl->setContentsMargins(10, 14, 10, 12);
     cl->setSpacing(4);
 
-    // Logo. logos/<ad>.png yoksa harf yer tutucusu.
+    // Logo. Kaynağa gömülü amblem, yoksa harf yer tutucusu.
+    //
+    // AMBLEM TEK YERDE: ":/pazaryeri/<kod>.svg". Aynı dosyayı ürün
+    // detayındaki pazaryeri başlığı da okuyor. İki ekranın iki ayrı
+    // logo kaynağı olsaydı biri güncellendiğinde öteki eski kalırdı.
+    //
+    // ESKİ YOL DA DENENİYOR: kurulumun yanındaki logos/ klasörü
+    // varsa oradan okunuyor; o klasör hiç açılmamıştı ve ekran
+    // yıllardır harf gösteriyordu.
     auto *logo = new QLabel;
     logo->setFixedSize(58, 58);
     logo->setAlignment(Qt::AlignCenter);
-    const QPixmap pm(QCoreApplication::applicationDirPath() + "/logos/" + key + ".png");
+    QPixmap pm = Amblem::pazaryeri(key, 58, 58);
+    if (pm.isNull()) {
+        pm = QPixmap(QCoreApplication::applicationDirPath()
+                     + "/logos/" + key + ".png");
+        if (!pm.isNull()) {
+            pm = pm.scaled(58, 58, Qt::KeepAspectRatio,
+                           Qt::SmoothTransformation);
+        }
+    }
     if (!pm.isNull()) {
-        logo->setPixmap(pm.scaled(58, 58, Qt::KeepAspectRatio,
-                                  Qt::SmoothTransformation));
+        logo->setPixmap(pm);
     } else {
         logo->setText(label.left(1).toUpper());
         logo->setStyleSheet(
@@ -316,6 +342,11 @@ QWidget *PlatformGrid::buildCard(const QJsonObject &platform)
     return card;
 }
 
+void PlatformGrid::openPlatformEditor(const QJsonObject &platform)
+{
+    openEditor(platform);
+}
+
 void PlatformGrid::openEditor(const QJsonObject &platform)
 {
     const QString key = platform.value("key").toString();
@@ -326,8 +357,12 @@ void PlatformGrid::openEditor(const QJsonObject &platform)
         m_editor->deleteLater();
     }
 
+    // BEKLEYEN BİLGİ FORMA GERİ VERİLİYOR. Verilmediği sürece kart
+    // "Bilgiler girildi" yazarken form bomboş açılıyordu; kullanıcı
+    // girdiklerinin silindiğini sanıyordu.
     m_editor = new PlatformCredentialPage(m_api, m_businessPartnerId, platform,
-                                          m_connections.value(key), this);
+                                          m_connections.value(key),
+                                          m_pending.value(key), this);
     connect(m_editor, &PlatformCredentialPage::closed,
             this, &PlatformGrid::closeEditor);
 
@@ -368,6 +403,10 @@ void PlatformGrid::closeEditor()
 // Bekleyen bilgileri bağlantıya çevirir: her biri için kayıt açılır, sonra
 // doğrulanır. Hepsi bitince kartlar tazelenir.
 //
+// MÜŞTERİ KAYDINI HİÇBİR SONUÇ ENGELLEMİYOR: buraya gelindiğinde müşteri
+// zaten açılmış durumda. Bağlantı hatası yalnız yazıya dönüşüyor; kullanıcı
+// API bilgilerini sonradan düzeltebiliyor.
+//
 // Sayaç kullanılıyor çünkü istekler paralel gidiyor; hangisinin en son
 // biteceği belli değil.
 void PlatformGrid::flushPending()
@@ -378,28 +417,35 @@ void PlatformGrid::flushPending()
 
     const auto pending = m_pending;
     m_pending.clear();
+    m_flushMessages.clear();
     m_flushRemaining = static_cast<int>(pending.size());
 
     for (auto it = pending.constBegin(); it != pending.constEnd(); ++it) {
+        const QString key = it.key();
+
         QJsonObject body;
         body.insert("business_partner_id", m_businessPartnerId);
-        body.insert("platform", it.key());
+        body.insert("platform", key);
         body.insert("credentials", it.value());
 
         m_api->createConnection(body,
-            [this](bool ok, QJsonObject conn, QString) {
+            [this, key, kendim = QPointer<PlatformGrid>(this)](bool ok, QJsonObject conn, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
             if (!ok) {
-                if (--m_flushRemaining <= 0) {
-                    loadConnections();
-                }
+                // SUNUCUNUN KENDİ METNİ geçiyor; üstüne kendi cümlemizi
+                // yazmıyoruz. "Bu iş ortağı×platform çifti zaten mevcut"
+                // ile "alan boş olamaz" arasındaki farkı kullanıcının
+                // görmesi gerekiyor.
+                collectFlushResult(key, err, false);
                 return;
             }
             // Kayıt açıldı; şimdi doğrula.
             m_api->testConnection(conn.value("id").toString(),
-                [this](bool, QString, QString) {
-                if (--m_flushRemaining <= 0) {
-                    loadConnections();
-                }
+                [this, key, kendim = QPointer<PlatformGrid>(this)](bool reached, QString outcome, QString message) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
+                collectFlushResult(key, message, reached && outcome == "ok");
             });
         });
     }
@@ -407,4 +453,49 @@ void PlatformGrid::flushPending()
     if (m_flushRemaining <= 0) {
         loadConnections();
     }
+}
+
+// collectFlushResult, tek bir bağlantının sonucunu biriktirir. Sonuncusu
+// bitince kartlar tazelenir ve bütün sonuçlar ipucu satırına yazılır.
+//
+// Sonuç metni PAZARYERİNDEN / SUNUCUDAN geliyor: burada yeniden
+// yorumlanmıyor, yalnız başına platformun adı konuyor. Kullanıcı hangi
+// pazaryerinin ne dediğini görmeden neyi düzelteceğini bilemiyor.
+void PlatformGrid::collectFlushResult(const QString &platformKey,
+                                      const QString &message, bool success)
+{
+    const QString label = platformLabel(platformKey);
+    if (success) {
+        m_flushMessages.append(label + QString::fromUtf8(": ba\305\237ar\304\261l\304\261 \342\200\224 ")
+            + (message.isEmpty()
+                ? QString::fromUtf8("ba\304\237lant\304\261 do\304\237ruland\304\261.")
+                : message));
+    } else {
+        m_flushMessages.append(label + ": " + (message.isEmpty()
+            ? QString::fromUtf8("ba\304\237lant\304\261 kurulamad\304\261.")
+            : message));
+    }
+
+    if (--m_flushRemaining > 0) {
+        return;
+    }
+
+    const QStringList sonuclar = m_flushMessages;
+    loadConnections();   // kart durumlarını sunucudan tazeler
+
+    // loadConnections ipucunu gizliyor ya da kendi metnini yazıyor; sonuç
+    // satırları ondan SONRA yazılıyor ki ezilmesin.
+    m_hint->setText(sonuclar.join("\n"));
+    m_hint->show();
+}
+
+QString PlatformGrid::platformLabel(const QString &key) const
+{
+    for (const auto &v : m_platforms) {
+        const auto o = v.toObject();
+        if (o.value("key").toString() == key) {
+            return o.value("label").toString();
+        }
+    }
+    return key;
 }

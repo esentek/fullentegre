@@ -19,41 +19,41 @@ import (
 	"fullentegre/pkg/testdb"
 )
 
-// TestKimlikMigrationUygulaniyor, şema adımları temiz bir veritabanına
+// TestIdentityMigrationsApply, şema adımları temiz bir veritabanına
 // uygulandığında tabloların oluştuğunu ve kısıtların çalıştığını doğrular.
-func TestKimlikMigrationUygulaniyor(t *testing.T) {
+func TestIdentityMigrationsApply(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Start(t, identity.Migrations())
 
 	// Beş tablonun da oluştuğunu kontrol et.
-	tablolar := []string{
+	tables := []string{
 		"identity.users",
 		"identity.user_permissions",
 		"identity.revoked_tokens",
 		"identity.login_attempts",
 		"identity.activity_log",
 	}
-	for _, tablo := range tablolar {
-		var varMi bool
+	for _, table := range tables {
+		var exists bool
 		err := pool.QueryRow(ctx,
-			"SELECT to_regclass($1) IS NOT NULL", tablo).Scan(&varMi)
+			"SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists)
 		if err != nil {
-			t.Fatalf("%s kontrol edilemedi: %v", tablo, err)
+			t.Fatalf("%s kontrol edilemedi: %v", table, err)
 		}
-		if !varMi {
-			t.Errorf("%s tablosu oluşmadı", tablo)
+		if !exists {
+			t.Errorf("%s tablosu oluşmadı", table)
 		}
 	}
 
 	// Benzersizlik kısıtı: aynı ad-soyad ikinci kez eklenememeli.
-	ekle := `INSERT INTO identity.users
+	insertUser := `INSERT INTO identity.users
 	    (id, first_name, last_name, salt, password_hash, iterations, role)
 	    VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)`
-	if _, err := pool.Exec(ctx, ekle,
+	if _, err := pool.Exec(ctx, insertUser,
 		"Ahmet", "Yılmaz", []byte("tuz"), []byte("ozut"), 600000, "admin"); err != nil {
 		t.Fatalf("ilk kullanıcı eklenemedi: %v", err)
 	}
-	if _, err := pool.Exec(ctx, ekle,
+	if _, err := pool.Exec(ctx, insertUser,
 		"Ahmet", "Yılmaz", []byte("tuz2"), []byte("ozut2"), 600000, "depo"); err == nil {
 		t.Error("aynı ad-soyadla ikinci kullanıcı eklenebildi; benzersizlik kısıtı çalışmıyor")
 	}
@@ -74,30 +74,30 @@ func TestKimlikMigrationUygulaniyor(t *testing.T) {
 		"DELETE FROM identity.users WHERE id=$1", userID); err != nil {
 		t.Fatalf("kullanıcı silinemedi: %v", err)
 	}
-	var kalanIzin int
+	var remainingPerms int
 	if err := pool.QueryRow(ctx,
 		"SELECT count(*) FROM identity.user_permissions WHERE user_id=$1",
-		userID).Scan(&kalanIzin); err != nil {
+		userID).Scan(&remainingPerms); err != nil {
 		t.Fatalf("kalan izin sayılamadı: %v", err)
 	}
-	if kalanIzin != 0 {
-		t.Errorf("kullanıcı silindi ama %d izin kaldı; cascade çalışmıyor", kalanIzin)
+	if remainingPerms != 0 {
+		t.Errorf("kullanıcı silindi ama %d izin kaldı; cascade çalışmıyor", remainingPerms)
 	}
 }
 
-// TestKimlikMigrationGeriAlinabiliyor, down adımının up'ı temizce geri aldığını
+// TestIdentityMigrationsRollBack, down adımının up'ı temizce geri aldığını
 // doğrular: up sonrası tablo var, down sonrası yok.
-func TestKimlikMigrationGeriAlinabiliyor(t *testing.T) {
+func TestIdentityMigrationsRollBack(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.StartBlank(t)
 
-	mig := migrateKur(t, url)
+	mig := newMigrator(t, url)
 
 	// Up: tablolar oluşmalı.
 	if err := mig.Up(); err != nil {
 		t.Fatalf("up uygulanamadı: %v", err)
 	}
-	if !tabloVar(t, ctx, url, "identity.users") {
+	if !tableExists(t, ctx, url, "identity.users") {
 		t.Fatal("up sonrası identity.users yok")
 	}
 
@@ -105,15 +105,15 @@ func TestKimlikMigrationGeriAlinabiliyor(t *testing.T) {
 	if err := mig.Down(); err != nil {
 		t.Fatalf("down uygulanamadı: %v", err)
 	}
-	if tabloVar(t, ctx, url, "identity.users") {
+	if tableExists(t, ctx, url, "identity.users") {
 		t.Error("down sonrası identity.users hâlâ duruyor; geri alma eksik")
 	}
 }
 
-// migrateKur, identity şema adımları için doğrudan bir migrate örneği kurar.
+// newMigrator, identity şema adımları için doğrudan bir migrate örneği kurar.
 // migrate.go'daki sarmalayıcı yalnız up koşuyor; burada down'ı da sınamak için
 // alt seviyeye iniyoruz (yalnız test).
-func migrateKur(t *testing.T, url string) *migrate.Migrate {
+func newMigrator(t *testing.T, url string) *migrate.Migrate {
 	t.Helper()
 
 	src, err := iofs.New(identity.Migrations().Files, ".")
@@ -141,8 +141,8 @@ func migrateKur(t *testing.T, url string) *migrate.Migrate {
 	return mig
 }
 
-// tabloVar, verilen tablonun veritabanında olup olmadığını döndürür.
-func tabloVar(t *testing.T, ctx context.Context, url, tablo string) bool {
+// tableExists, verilen tablonun veritabanında olup olmadığını döndürür.
+func tableExists(t *testing.T, ctx context.Context, url, table string) bool {
 	t.Helper()
 
 	db, err := stdsql.Open("pgx", url)
@@ -151,10 +151,10 @@ func tabloVar(t *testing.T, ctx context.Context, url, tablo string) bool {
 	}
 	defer func() { _ = db.Close() }()
 
-	var varMi bool
+	var exists bool
 	if err := db.QueryRowContext(ctx,
-		"SELECT to_regclass($1) IS NOT NULL", tablo).Scan(&varMi); err != nil {
-		t.Fatalf("%s kontrol edilemedi: %v", tablo, err)
+		"SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists); err != nil {
+		t.Fatalf("%s kontrol edilemedi: %v", table, err)
 	}
-	return varMi
+	return exists
 }

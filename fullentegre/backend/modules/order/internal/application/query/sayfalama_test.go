@@ -17,29 +17,29 @@ import (
 	"fullentegre/modules/order/internal/domain"
 )
 
-func listeKur(repo *mockRepo) *ListPackagesHandler {
+func newListHandler(repo *mockRepo) *ListPackagesHandler {
 	return NewListPackagesHandler(repo,
 		map[domain.Marketplace]application.CapabilityRegistry{})
 }
 
 // TOPLAM SAYI SAYFA BOYUNDAN BAĞIMSIZ olmalı. Şerit "1-50 / 243" yazacak;
 // 243'ü dönen satır sayısından hesaplamak mümkün değil.
-func TestToplamSayiSayfaBoyundanBagimsiz(t *testing.T) {
+func TestTotalCountIgnoresPageSize(t *testing.T) {
 	repo := &mockRepo{total: 243}
-	h := listeKur(repo)
+	h := newListHandler(repo)
 
-	for _, boy := range []int{20, 50, 100} {
+	for _, size := range []int{20, 50, 100} {
 		res, err := h.Handle(context.Background(), &ListPackagesRequest{
-			SellerID: "satici-1", Limit: boy,
+			SellerID: "satici-1", Limit: size,
 		})
 		if err != nil {
-			t.Fatalf("limit=%d sorgusu hata verdi: %v", boy, err)
+			t.Fatalf("limit=%d sorgusu hata verdi: %v", size, err)
 		}
 		if res.Total != 243 {
-			t.Errorf("limit=%d iken toplam 243 kalmalı, %d geldi", boy, res.Total)
+			t.Errorf("limit=%d iken toplam 243 kalmalı, %d geldi", size, res.Total)
 		}
-		if res.Limit != boy {
-			t.Errorf("uygulanan limit %d olmalı, %d döndü", boy, res.Limit)
+		if res.Limit != size {
+			t.Errorf("uygulanan limit %d olmalı, %d döndü", size, res.Limit)
 		}
 	}
 
@@ -53,19 +53,19 @@ func TestToplamSayiSayfaBoyundanBagimsiz(t *testing.T) {
 }
 
 // Sayfa boyu verilmezse öntanımlı uygulanıyor: sınırsız sorgu yok.
-func TestSayfaBoyuVarsayilani(t *testing.T) {
+func TestAppliesDefaultPageSize(t *testing.T) {
 	repo := &mockRepo{}
-	h := listeKur(repo)
+	h := newListHandler(repo)
 
 	res, err := h.Handle(context.Background(), &ListPackagesRequest{SellerID: "satici-1"})
 	if err != nil {
 		t.Fatalf("sorgu hatası: %v", err)
 	}
-	if res.Limit != VarsayilanSayfaBoyu {
+	if res.Limit != DefaultPageSize {
 		t.Errorf("öntanımlı sayfa boyu %d olmalı, %d geldi",
-			VarsayilanSayfaBoyu, res.Limit)
+			DefaultPageSize, res.Limit)
 	}
-	if repo.lastFilter.Limit != VarsayilanSayfaBoyu {
+	if repo.lastFilter.Limit != DefaultPageSize {
 		t.Errorf("depo süzgecine öntanımlı geçmeli, %d geçti", repo.lastFilter.Limit)
 	}
 }
@@ -74,9 +74,9 @@ func TestSayfaBoyuVarsayilani(t *testing.T) {
 //
 // Niçin hata değil: limit=999999 gönderen istemciyi kırmanın faydası yok;
 // önemli olan sunucunun sınırsız sorgu çalıştırmaması.
-func TestSayfaBoyuTavanaCekiliyor(t *testing.T) {
+func TestClampsPageSizeToMax(t *testing.T) {
 	repo := &mockRepo{}
-	h := listeKur(repo)
+	h := newListHandler(repo)
 
 	res, err := h.Handle(context.Background(), &ListPackagesRequest{
 		SellerID: "satici-1", Limit: 999999,
@@ -84,18 +84,18 @@ func TestSayfaBoyuTavanaCekiliyor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tavanı aşan limit hata dönmemeli: %v", err)
 	}
-	if res.Limit != EnFazlaSayfaBoyu {
-		t.Errorf("limit tavana çekilmeli (%d), %d geldi", EnFazlaSayfaBoyu, res.Limit)
+	if res.Limit != MaxPageSize {
+		t.Errorf("limit tavana çekilmeli (%d), %d geldi", MaxPageSize, res.Limit)
 	}
-	if repo.lastFilter.Limit != EnFazlaSayfaBoyu {
+	if repo.lastFilter.Limit != MaxPageSize {
 		t.Errorf("depoya tavan geçmeli, %d geçti", repo.lastFilter.Limit)
 	}
 }
 
 // Negatif offset sıfıra çekiliyor: SQL'e negatif OFFSET gitmiyor.
-func TestNegatifOffsetSifirlaniyor(t *testing.T) {
+func TestClampsNegativeOffsetToZero(t *testing.T) {
 	repo := &mockRepo{}
-	h := listeKur(repo)
+	h := newListHandler(repo)
 
 	if _, err := h.Handle(context.Background(), &ListPackagesRequest{
 		SellerID: "satici-1", Offset: -5,
@@ -111,9 +111,9 @@ func TestNegatifOffsetSifirlaniyor(t *testing.T) {
 //
 // Sayfa sayısı da bir bilgi: "kaç siparişim var" sorusunun cevabı sahipsiz
 // sorulamaz.
-func TestSayfaSorgusuSaticisizReddediliyor(t *testing.T) {
+func TestRejectsPagedQueryWithoutSeller(t *testing.T) {
 	repo := &mockRepo{}
-	h := listeKur(repo)
+	h := newListHandler(repo)
 
 	if _, err := h.Handle(context.Background(), &ListPackagesRequest{
 		Limit: 50, Offset: 100,
@@ -126,7 +126,7 @@ func TestSayfaSorgusuSaticisizReddediliyor(t *testing.T) {
 //
 // Kullanıcı 3. sayfaya geçince sekmede yazan sayı değişmemeli: o sayı "bu
 // sekmede toplam kaç iş var" diyor, "bu sayfada kaç satır var" demiyor.
-func TestSayaclarSayfadanEtkilenmiyor(t *testing.T) {
+func TestCountsIgnorePaging(t *testing.T) {
 	repo := &mockRepo{
 		total: 243,
 		statusCounts: []application.StatusCount{
@@ -138,41 +138,41 @@ func TestSayaclarSayfadanEtkilenmiyor(t *testing.T) {
 			{Marketplace: domain.Hepsiburada, Count: 93},
 		},
 	}
-	h := listeKur(repo)
+	h := newListHandler(repo)
 
-	ilk, err := h.Handle(context.Background(), &ListPackagesRequest{
+	first, err := h.Handle(context.Background(), &ListPackagesRequest{
 		SellerID: "satici-1", Limit: 20, Offset: 0,
 	})
 	if err != nil {
 		t.Fatalf("ilk sayfa hatası: %v", err)
 	}
-	ucuncu, err := h.Handle(context.Background(), &ListPackagesRequest{
+	third, err := h.Handle(context.Background(), &ListPackagesRequest{
 		SellerID: "satici-1", Limit: 20, Offset: 40,
 	})
 	if err != nil {
 		t.Fatalf("üçüncü sayfa hatası: %v", err)
 	}
 
-	if len(ilk.StatusCounts) != len(ucuncu.StatusCounts) {
+	if len(first.StatusCounts) != len(third.StatusCounts) {
 		t.Fatalf("sekme sayacı adedi değişti: %d -> %d",
-			len(ilk.StatusCounts), len(ucuncu.StatusCounts))
+			len(first.StatusCounts), len(third.StatusCounts))
 	}
-	for i := range ilk.StatusCounts {
-		if ilk.StatusCounts[i] != ucuncu.StatusCounts[i] {
+	for i := range first.StatusCounts {
+		if first.StatusCounts[i] != third.StatusCounts[i] {
 			t.Errorf("sekme sayacı sayfaya göre değişti: %+v -> %+v",
-				ilk.StatusCounts[i], ucuncu.StatusCounts[i])
+				first.StatusCounts[i], third.StatusCounts[i])
 		}
 	}
-	for i := range ilk.MarketplaceCounts {
-		if ilk.MarketplaceCounts[i] != ucuncu.MarketplaceCounts[i] {
+	for i := range first.MarketplaceCounts {
+		if first.MarketplaceCounts[i] != third.MarketplaceCounts[i] {
 			t.Errorf("pazaryeri sayacı sayfaya göre değişti: %+v -> %+v",
-				ilk.MarketplaceCounts[i], ucuncu.MarketplaceCounts[i])
+				first.MarketplaceCounts[i], third.MarketplaceCounts[i])
 		}
 	}
-	if ilk.Total != ucuncu.Total {
-		t.Errorf("toplam sayı sayfaya göre değişti: %d -> %d", ilk.Total, ucuncu.Total)
+	if first.Total != third.Total {
+		t.Errorf("toplam sayı sayfaya göre değişti: %d -> %d", first.Total, third.Total)
 	}
-	if ucuncu.Offset != 40 {
-		t.Errorf("uygulanan offset 40 olmalı, %d döndü", ucuncu.Offset)
+	if third.Offset != 40 {
+		t.Errorf("uygulanan offset 40 olmalı, %d döndü", third.Offset)
 	}
 }

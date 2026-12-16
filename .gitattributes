@@ -1,0 +1,8 @@
+# Depo LF kullanıyor (core.autocrlf=false).
+#
+# TOPLU İŞ DOSYALARI İSTİSNA: cmd.exe LF satır sonlu .bat dosyasında
+# uzun bir satırdan sonra satır başını kaçırıyor ve sonraki komutun ilk
+# harfini yiyor ('set' -> 'et'). d.bat tam olarak bu yüzden bir
+# dağıtım adımını sessizce atlıyordu.
+*.bat text eol=crlf
+*.cmd text eol=crlf

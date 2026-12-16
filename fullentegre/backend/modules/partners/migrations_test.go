@@ -20,9 +20,9 @@ import (
 	"fullentegre/pkg/testdb"
 )
 
-// TestChannelSellerNameKolonuVeIndeksiOlusuyor, 002'nin sonucunu doğrular:
+// TestChannelSellerNameColumnAndIndexAreCreated, 002'nin sonucunu doğrular:
 // kolon eklenmiş ve üzerinde benzersiz indeks var.
-func TestChannelSellerNameKolonuVeIndeksiOlusuyor(t *testing.T) {
+func TestChannelSellerNameColumnAndIndexAreCreated(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Start(t, partners.Migrations())
 
@@ -72,7 +72,7 @@ func TestChannelSellerNameKolonuVeIndeksiOlusuyor(t *testing.T) {
 
 // Senaryo: iki kayıt da adı boş bırakabiliyor. Boş değer NULL olarak yazıldığı
 // için benzersiz indeks bunları çakıştırmıyor — kuralın işleyişi buna dayanıyor.
-func TestIkiNULLCakismiyor(t *testing.T) {
+func TestTwoNullsDoNotConflict(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Start(t, partners.Migrations())
 
@@ -91,7 +91,7 @@ func TestIkiNULLCakismiyor(t *testing.T) {
 
 // Senaryo: aynı ad ikinci kez yazılamıyor. Handler'daki kontrol atlanırsa ya da
 // iki istek aynı anda gelirse veritabanı ikinci savunma hattı olarak duruyor.
-func TestAyniAdCakisiyor(t *testing.T) {
+func TestSameChannelSellerNameConflicts(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Start(t, partners.Migrations())
 
@@ -108,10 +108,10 @@ func TestAyniAdCakisiyor(t *testing.T) {
 	}
 }
 
-// TestPartnersMigrationGeriAlinabiliyor, her adımın geri alınabildiğini
+// TestPartnersMigrationsCanBeRolledBack, her adımın geri alınabildiğini
 // doğrular. Geri alınamayan bir adım, hatalı bir sürümden dönüşü imkânsız
 // kılar (ADR-0017).
-func TestPartnersMigrationGeriAlinabiliyor(t *testing.T) {
+func TestPartnersMigrationsCanBeRolledBack(t *testing.T) {
 	url := testdb.StartBlank(t)
 
 	db, err := stdsql.Open("pgx", url)

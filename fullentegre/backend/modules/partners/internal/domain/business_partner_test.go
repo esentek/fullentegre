@@ -11,7 +11,7 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
-func TestNewBusinessPartnerGecerli(t *testing.T) {
+func TestNewBusinessPartnerWithValidInput(t *testing.T) {
 	p, err := domain.NewBusinessPartner(
 		"p1", domain.RoleCustomer, "Acme Ltd.",
 		"İstanbul VD", "1234567890",
@@ -35,7 +35,7 @@ func TestNewBusinessPartnerGecerli(t *testing.T) {
 	}
 }
 
-func TestNewBusinessPartnerBosUnvanReddi(t *testing.T) {
+func TestNewBusinessPartnerRejectsEmptyTitle(t *testing.T) {
 	_, err := domain.NewBusinessPartner(
 		"p1", domain.RoleCustomer, "",
 		"", "", "", "", "", "",
@@ -49,7 +49,7 @@ func TestNewBusinessPartnerBosUnvanReddi(t *testing.T) {
 	}
 }
 
-func TestNewBusinessPartnerBosIDReddi(t *testing.T) {
+func TestNewBusinessPartnerRejectsEmptyID(t *testing.T) {
 	_, err := domain.NewBusinessPartner(
 		"", domain.RoleCustomer, "Acme",
 		"", "", "", "", "", "",
@@ -60,7 +60,7 @@ func TestNewBusinessPartnerBosIDReddi(t *testing.T) {
 	}
 }
 
-func TestNewBusinessPartnerGecersizRolReddi(t *testing.T) {
+func TestNewBusinessPartnerRejectsInvalidRole(t *testing.T) {
 	_, err := domain.NewBusinessPartner(
 		"p1", domain.BusinessPartnerRole("director"), "Acme",
 		"", "", "", "", "", "",
@@ -71,7 +71,7 @@ func TestNewBusinessPartnerGecersizRolReddi(t *testing.T) {
 	}
 }
 
-func TestOwnerRoluDogrulamasi(t *testing.T) {
+func TestOwnerRoleIsRecognized(t *testing.T) {
 	p, err := domain.NewBusinessPartner(
 		"p1", domain.RoleOwner, "Firma A.Ş.",
 		"Ankara VD", "9876543210",
@@ -86,7 +86,7 @@ func TestOwnerRoluDogrulamasi(t *testing.T) {
 	}
 }
 
-func TestOwnerPasifeAlinamaz(t *testing.T) {
+func TestOwnerCannotBeDeactivated(t *testing.T) {
 	p, _ := domain.NewBusinessPartner(
 		"p1", domain.RoleOwner, "Firma A.Ş.",
 		"", "", "", "", "", "",
@@ -104,7 +104,7 @@ func TestOwnerPasifeAlinamaz(t *testing.T) {
 	}
 }
 
-func TestMusteriPasifeAlinabilir(t *testing.T) {
+func TestCustomerCanBeDeactivatedAndReactivated(t *testing.T) {
 	p, _ := domain.NewBusinessPartner(
 		"p1", domain.RoleCustomer, "Acme",
 		"", "", "", "", "", "",
@@ -141,7 +141,7 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
-func TestUpdateBosUnvanReddi(t *testing.T) {
+func TestUpdateRejectsEmptyTitle(t *testing.T) {
 	p, _ := domain.NewBusinessPartner(
 		"p1", domain.RoleCustomer, "Acme",
 		"", "", "", "", "", "",
@@ -156,7 +156,7 @@ func TestUpdateBosUnvanReddi(t *testing.T) {
 	}
 }
 
-func TestChannelSellerNameTasiniyor(t *testing.T) {
+func TestNewBusinessPartnerKeepsChannelSellerName(t *testing.T) {
 	p, err := domain.NewBusinessPartner(
 		"p1", domain.RoleCustomer, "Acme Ltd.",
 		"", "", "", "", "", "",
@@ -170,7 +170,7 @@ func TestChannelSellerNameTasiniyor(t *testing.T) {
 	}
 }
 
-func TestChannelSellerNameBosBirakilabilir(t *testing.T) {
+func TestChannelSellerNameCanBeEmpty(t *testing.T) {
 	// Kanalda mağazası olmayan ya da adı sonradan girilecek iş ortağı.
 	p, err := domain.NewBusinessPartner(
 		"p1", domain.RoleCustomer, "Acme Ltd.",
@@ -185,7 +185,7 @@ func TestChannelSellerNameBosBirakilabilir(t *testing.T) {
 	}
 }
 
-func TestChannelSellerNameGuncellenebilir(t *testing.T) {
+func TestChannelSellerNameCanBeUpdatedAndCleared(t *testing.T) {
 	p, _ := domain.NewBusinessPartner(
 		"p1", domain.RoleCustomer, "Acme Ltd.",
 		"", "", "", "", "", "",

@@ -10,11 +10,11 @@ package domain
 type Role string
 
 const (
-	RoleAdmin          Role = "admin"
-	RoleYonetici       Role = "yonetici"
-	RoleDepo           Role = "depo"
-	RoleKargoHazirlama Role = "kargo_hazirlama"
-	RolePazaryeri      Role = "pazaryeri"
+	RoleAdmin       Role = "admin"
+	RoleManager     Role = "yonetici"
+	RoleWarehouse   Role = "depo"
+	RoleFulfillment Role = "kargo_hazirlama"
+	RoleMarketplace Role = "pazaryeri"
 )
 
 // Permission, tek bir panele erişim hakkı. Yetki panel seviyesinde; bir panele
@@ -22,25 +22,25 @@ const (
 type Permission string
 
 const (
-	PanelSiparisler Permission = "panel.siparisler" // Siparişler
-	PanelMusteri    Permission = "panel.musteri"    // Müşteri ve Tedarikçi Yönetimi
-	PanelUrun       Permission = "panel.urun"       // Bileşen ve Ürün Yönetimi
-	PanelIlanlar    Permission = "panel.ilanlar"    // Pazaryeri ilanları
-	PanelMarka      Permission = "panel.marka"      // Marka Yönetimi
-	PanelAyarlar    Permission = "panel.ayarlar"    // Hesap ve Yetkilendirme Ayarları
-	PanelAdmin      Permission = "panel.admin"      // Admin etkinlik/sistem görünümü
+	PanelOrders   Permission = "panel.siparisler" // Siparişler
+	PanelPartners Permission = "panel.musteri"    // Müşteri ve Tedarikçi Yönetimi
+	PanelCatalog  Permission = "panel.urun"       // Kalem ve Ürün Yönetimi
+	PanelListings Permission = "panel.ilanlar"    // Pazaryeri ilanları
+	PanelBrands   Permission = "panel.marka"      // Marka Yönetimi
+	PanelSettings Permission = "panel.ayarlar"    // Hesap ve Yetkilendirme Ayarları
+	PanelAdmin    Permission = "panel.admin"      // Admin etkinlik/sistem görünümü
 )
 
 // allPermissions, sistemdeki bütün panel izin anahtarları. Yeni modül yeni panel
 // getirdiğinde buraya eklenir; sabit liste yazım hatasını engeller (ADR-0038).
 // Anlık sipariş ekranının anahtarı yoktur — o açık uçtur, izne tabi değildir.
 var allPermissions = []Permission{
-	PanelSiparisler,
-	PanelMusteri,
-	PanelUrun,
-	PanelIlanlar,
-	PanelMarka,
-	PanelAyarlar,
+	PanelOrders,
+	PanelPartners,
+	PanelCatalog,
+	PanelListings,
+	PanelBrands,
+	PanelSettings,
 	PanelAdmin,
 }
 
@@ -51,19 +51,19 @@ var allPermissions = []Permission{
 // Admin listede yok: admin izin kontrolünden muaftır, hepsine erişir. Bu yüzden
 // ona varsayılan izin kümesi tanımlamaya gerek yok.
 var roleDefaults = map[Role][]Permission{
-	RoleYonetici: {
-		PanelSiparisler, PanelMusteri, PanelUrun,
-		PanelIlanlar, PanelMarka, PanelAyarlar,
+	RoleManager: {
+		PanelOrders, PanelPartners, PanelCatalog,
+		PanelListings, PanelBrands, PanelSettings,
 	}, // Admin Ayarları (panel.admin) hariç her şey
-	RoleDepo:           {PanelUrun, PanelIlanlar},
-	RoleKargoHazirlama: {PanelSiparisler, PanelMusteri},
-	RolePazaryeri:      {PanelIlanlar, PanelUrun, PanelMarka},
+	RoleWarehouse:   {PanelCatalog, PanelListings},
+	RoleFulfillment: {PanelOrders, PanelPartners},
+	RoleMarketplace: {PanelListings, PanelCatalog, PanelBrands},
 }
 
 // Valid, rolün tanımlı rollerden biri olup olmadığını söyler.
 func (r Role) Valid() bool {
 	switch r {
-	case RoleAdmin, RoleYonetici, RoleDepo, RoleKargoHazirlama, RolePazaryeri:
+	case RoleAdmin, RoleManager, RoleWarehouse, RoleFulfillment, RoleMarketplace:
 		return true
 	default:
 		return false

@@ -5,6 +5,13 @@
 - **Karar sahibi:** Yazılım geliştirici ve Claude
 - **Karar türü:** iş gereksinimi (kural listesi teknik tercih)
 - **İlgili:** [ADR-0016](0016-veritabani.md), [ADR-0022](0022-kimlik-bilgisi.md), [ADR-0024](0024-hata-yonetimi.md), [ADR-0030](0030-derleme-ci.md), [ADR-0031](0031-yedekleme.md), [ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md)
+- **Sonraki karar:** §10 (kayıt sahipliği) **yürürlüktedir ve düşmemiştir.**
+  O maddedeki "satıcı kimliği" ifadesinin katalog kayıtlarında ne anlama
+  geldiği [ADR-0048](0048-katalog-firmanin-ilan-saticinin.md)'de yazıldı:
+  katalogda filtre **firma** kimliğidir, ilan ve siparişte **satıcı**
+  kimliğidir. Bu ADR'nin gövdesi değişmedi; 28 kuralın tamamı geçerli.
+  Ayrıca güvenlikte yalnız standart kütüphane kuralı
+  [ADR-0039](0039-kutuphane-guvenilirlik-olcutu.md) ile genişledi.
 
 ## Bağlam
 

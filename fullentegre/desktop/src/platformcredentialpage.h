@@ -1,5 +1,8 @@
-// Pazaryerine özel kimlik bilgisi SAYFASI.
-//
+// ROL:     DRIVING ADAPTER
+//          Pazaryerine özel kimlik bilgisi SAYFASI. Kullanıcının girdiğini
+//          /connections uçlarına taşır.
+// KALIP:   -
+
 // Önceden küçük bir modal pencereydi. Hata metni uzun olduğunda kutu büyüyor
 // ve alttaki düğmeler ekrandan taşıyordu; kullanıcı ne yapacağını göremiyordu.
 // Artık ızgaranın yerini alan tam genişlikte bir sayfa: yer sıkıntısı yok,
@@ -9,12 +12,24 @@
 // gizli, hangisi zorunlu, ve anahtarın satıcı panelinde nereden alınacağı.
 // Masaüstüne gömülmez — yeni bir pazaryeri eklendiğinde bu dosya değişmez.
 //
-// Akış:
+// Düğme ÜÇ KİPTE DE AYNI ŞEYİ VAAT EDİYOR: "API bilgilerini kaydet ve bağlan".
+// Eskiden müşteri ekleme formunda yalnız "kaydet" yazıyordu ve bağlanma adımı
+// yoktu; kullanıcı iki ekranda iki farklı davranış görüyordu.
+//
 //   yeni kayıt      -> [API bilgilerini kaydet ve bağlan]
-//   mevcut kayıt    -> [API bilgilerini güncelle ve bağlan] [Bağlantıyı kes]
+//   mevcut kayıt    -> [API bilgilerini kaydet ve bağlan] [Bağlantıyı kes]
+//   toplama kipi    -> [API bilgilerini kaydet ve bağlan]
 //
 // Kaydet önce şifreli olarak yazar, sonra pazaryerine gerçek doğrulama isteği
 // atar. Sonuç sayfanın içinde gösterilir; başarısız olsa bile kayıt silinmez.
+//
+// AÇILIŞTA KUTULAR DOLU GELİYOR. İki kaynaktan:
+//
+//   kayıtlı bağlantı -> /connections/{id} maskeli değer döner ("****1234")
+//   toplama kipi     -> ızgarada bekleyen, henüz gönderilmemiş değer
+//
+// Eskiden hiçbiri okunmuyordu: kullanıcı bilgilerini kaydedip forma geri
+// döndüğünde bomboş kutular görüyor ve kaydın silindiğini sanıyordu.
 
 #ifndef PLATFORMCREDENTIALPAGE_H
 #define PLATFORMCREDENTIALPAGE_H
@@ -36,10 +51,12 @@ class PlatformCredentialPage : public QWidget
 public:
     // platform: /connections/platforms girdisi (key, label, guide, fields).
     // connection: varsa mevcut bağlantı kaydı (id, status); yoksa boş.
+    // pending: toplama kipinde ızgarada bekleyen, henüz gönderilmemiş bilgi.
     PlatformCredentialPage(ApiClient *api,
                            const QString &businessPartnerId,
                            const QJsonObject &platform,
                            const QJsonObject &connection,
+                           const QJsonObject &pending = {},
                            QWidget *parent = nullptr);
 
     // Sayfa kapandığında ızgaranın yenilenmesi gerekiyor mu.
@@ -54,12 +71,21 @@ public:
 
     // TOPLAMA KİPİ: iş ortağı kimliği henüz yoksa (müşteri ekleme formu)
     // bilgiler sunucuya gönderilmez, burada tutulur. Müşteri kaydedildiğinde
-    // ızgara bunları alıp bağlantıları oluşturur.
+    // ızgara bunları alıp bağlantıları oluşturur ve doğrular.
     //
     // Spec gereği müşteri ile bağlantısı birlikte oluşuyor; kullanıcı önce
     // kaydedip sonra geri dönmek zorunda kalmıyor.
     bool collected() const { return m_collected; }
     QJsonObject collectedCredentials() const { return m_collectedCreds; }
+
+    // --- Ekran testinin ölçtükleri ---
+    //
+    // Formun yüklenme zinciri ağ geri çağrımının içinde bittiği için test
+    // kutulara ve düğmeye bakmak zorunda: "kaydedildi dedi ama kutu boş"
+    // hatası ancak böyle görülüyor.
+    QLineEdit *fieldEdit(const QString &key) const { return m_edits.value(key); }
+    QPushButton *saveButton() const { return m_saveBtn; }
+    QLabel *resultLabel() const { return m_result; }
 
 signals:
     // Kullanıcı Geri'ye bastı ya da toplama kipinde bilgiler alındı.
@@ -72,8 +98,13 @@ private:
     void buildGuide(QVBoxLayout *lay);
     void buildButtons(QVBoxLayout *lay);
 
-    // Formdaki değerleri toplar. Dokunulmayan gizli alan maskeli hâliyle
-    // gönderilir; sunucu onu "değiştirilmedi" sayıp saklı değeri korur.
+    // Kutuları açılışta doldurur. Toplama kipinde bekleyen değerlerle,
+    // kayıtlı bağlantıda sunucunun döndürdüğü maskeli değerlerle.
+    void prefill(const QJsonObject &pending);
+    void loadStoredCredentials();
+
+    // Formdaki değerleri toplar. Açılışta gelen maskesi hâlâ duran alan
+    // HİÇ gönderilmez; sunucu gelmeyen alanın saklı değerini koruyor.
     QJsonObject collectCredentials() const;
 
     // Zorunlu alan boşsa adını döndürür; hepsi doluysa boş dize.
@@ -101,9 +132,10 @@ private:
     QJsonObject m_collectedCreds;
 
     QMap<QString, QLineEdit*> m_edits;      // alan anahtarı -> kutu
-    QMap<QString, QString> m_maskedInitial; // gizli alanın açılıştaki maskesi
+    QMap<QString, QString> m_maskedInitial; // alanın açılıştaki maskesi
 
     QLabel *m_result = nullptr;
+    QLabel *m_sub = nullptr;  // başlık altındaki açıklama satırı
     QPushButton *m_saveBtn = nullptr;
     QPushButton *m_disconnectBtn = nullptr;
 };

@@ -14,26 +14,26 @@ import (
 	"time"
 )
 
-// yazConfig, geçici klasöre config.yaml yazar ve klasör yolunu döndürür.
-func yazConfig(t *testing.T, icerik string) string {
+// writeConfig, geçici klasöre config.yaml yazar ve klasör yolunu döndürür.
+func writeConfig(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(icerik), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0o644); err != nil {
 		t.Fatalf("config.yaml yazılamadı: %v", err)
 	}
 	return dir
 }
 
-// sirlariKur, zorunlu sır ortam değişkenlerini kurar. t.Setenv test bitince
+// setSecretEnv, zorunlu sır ortam değişkenlerini kurar. t.Setenv test bitince
 // eski değeri geri koyuyor.
-func sirlariKur(t *testing.T) {
+func setSecretEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DB_PASSWORD", "test-sifresi")
 	t.Setenv("JWT_SECRET", "test-jwt")
 	t.Setenv("ENCRYPTION_KEY", "test-anahtar")
 }
 
-const gecerliConfig = `
+const validConfig = `
 server:
   port: 8080
   shutdown_timeout: 15s
@@ -47,9 +47,9 @@ log:
   level: info
 `
 
-func TestLoadGecerliYapilandirma(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, gecerliConfig)
+func TestLoadValidConfig(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, validConfig)
 
 	cfg, err := Load(dir)
 	if err != nil {
@@ -71,9 +71,9 @@ func TestLoadGecerliYapilandirma(t *testing.T) {
 }
 
 // Senaryo: Aynı ayar iki kaynakta -> ortam değişkeni kazanır.
-func TestLoadOrtamDegiskeniDosyayiEziyor(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, gecerliConfig)
+func TestLoadEnvOverridesFile(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, validConfig)
 	t.Setenv("SERVER_PORT", "9999")
 
 	cfg, err := Load(dir)
@@ -86,8 +86,8 @@ func TestLoadOrtamDegiskeniDosyayiEziyor(t *testing.T) {
 }
 
 // Senaryo: Ayar hiçbir kaynakta tanımlı değil -> varsayılan kullanılır.
-func TestLoadVarsayilanlarUygulaniyor(t *testing.T) {
-	sirlariKur(t)
+func TestLoadAppliesDefaults(t *testing.T) {
+	setSecretEnv(t)
 	// Dosya yok, yalnız sırlar var.
 	cfg, err := Load("")
 	if err != nil {
@@ -105,8 +105,8 @@ func TestLoadVarsayilanlarUygulaniyor(t *testing.T) {
 	}
 }
 
-func TestLoadOlmayanDosyaHataDegil(t *testing.T) {
-	sirlariKur(t)
+func TestLoadMissingFileIsNotError(t *testing.T) {
+	setSecretEnv(t)
 	// Boş klasör: config.yaml yok.
 	if _, err := Load(t.TempDir()); err != nil {
 		t.Fatalf("config.yaml bulunamaması hata olmamalı, oldu: %v", err)
@@ -114,9 +114,9 @@ func TestLoadOlmayanDosyaHataDegil(t *testing.T) {
 }
 
 // Senaryo: Zorunlu ayar eksik -> açılmaz, ayar adı mesajda.
-func TestLoadZorunluSirEksik(t *testing.T) {
+func TestLoadRejectsMissingSecret(t *testing.T) {
 	t.Setenv("DB_PASSWORD", "")
-	dir := yazConfig(t, gecerliConfig)
+	dir := writeConfig(t, validConfig)
 
 	_, err := Load(dir)
 	if err == nil {
@@ -130,9 +130,9 @@ func TestLoadZorunluSirEksik(t *testing.T) {
 	}
 }
 
-func TestLoadZorunluAlanEksik(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, `
+func TestLoadRejectsMissingRequiredFields(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, `
 database:
   host: ""
   name: ""
@@ -143,17 +143,17 @@ database:
 	if err == nil {
 		t.Fatal("zorunlu alanlar boşken hata beklenirdi")
 	}
-	for _, alan := range []string{"database.host", "database.name", "database.user"} {
-		if !strings.Contains(err.Error(), alan) {
-			t.Errorf("hata mesajı %q alanını saymalı, aldığım: %v", alan, err)
+	for _, field := range []string{"database.host", "database.name", "database.user"} {
+		if !strings.Contains(err.Error(), field) {
+			t.Errorf("hata mesajı %q alanını saymalı, aldığım: %v", field, err)
 		}
 	}
 }
 
 // Senaryo: Ayar yanlış biçimde -> açılmaz, beklenen biçim mesajda.
-func TestLoadBicimsizSure(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, `
+func TestLoadRejectsMalformedDuration(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, `
 server:
   shutdown_timeout: "bu bir sure degil"
 database:
@@ -171,9 +171,9 @@ database:
 	}
 }
 
-func TestLoadGecersizPort(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, `
+func TestLoadRejectsInvalidPort(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, `
 server:
   port: 70000
   shutdown_timeout: 15s
@@ -195,9 +195,9 @@ log:
 	}
 }
 
-func TestLoadGecersizLogSeviyesi(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, `
+func TestLoadRejectsInvalidLogLevel(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, `
 server:
   port: 8080
   shutdown_timeout: 15s
@@ -220,11 +220,11 @@ log:
 }
 
 // Senaryo: Hata mesajı sır içermiyor.
-func TestHataMesajiSirIcermiyor(t *testing.T) {
-	const sir = "cok-gizli-sifre-12345"
-	t.Setenv("DB_PASSWORD", sir)
+func TestErrorMessageHidesSecret(t *testing.T) {
+	const secret = "cok-gizli-sifre-12345"
+	t.Setenv("DB_PASSWORD", secret)
 	// Başka bir zorunlu alanı boş bırakıp hata ürettiriyoruz.
-	dir := yazConfig(t, `
+	dir := writeConfig(t, `
 database:
   host: ""
   name: fullentegre
@@ -235,16 +235,16 @@ database:
 	if err == nil {
 		t.Fatal("hata beklenirdi")
 	}
-	if strings.Contains(err.Error(), sir) {
+	if strings.Contains(err.Error(), secret) {
 		t.Errorf("hata mesajı sır DEĞERİNİ içeriyor: %v", err)
 	}
 }
 
 // Sırlar yalnız ortam değişkeninden okunur; config.yaml'a yazılmış bir sır
 // değeri yapılandırmaya GEÇMEZ.
-func TestSirConfigDosyasindanOkunmuyor(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, gecerliConfig+`
+func TestSecretNotReadFromConfigFile(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, validConfig+`
 secrets:
   databasepassword: dosyadan-gelen-sifre
 `)
@@ -259,8 +259,8 @@ secrets:
 }
 
 func TestDatabaseURL(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, gecerliConfig)
+	setSecretEnv(t)
+	dir := writeConfig(t, validConfig)
 
 	cfg, err := Load(dir)
 	if err != nil {
@@ -268,18 +268,18 @@ func TestDatabaseURL(t *testing.T) {
 	}
 
 	url := cfg.DatabaseURL()
-	for _, parca := range []string{"postgres://", "localhost", "5432", "fullentegre", "sslmode="} {
-		if !strings.Contains(url, parca) {
-			t.Errorf("bağlantı dizesi %q içermeli: %s", parca, url)
+	for _, part := range []string{"postgres://", "localhost", "5432", "fullentegre", "sslmode="} {
+		if !strings.Contains(url, part) {
+			t.Errorf("bağlantı dizesi %q içermeli: %s", part, url)
 		}
 	}
 }
 
 // --- Dış istek ayarları (ADR-0021) ---
 
-func TestHTTPClientVarsayilanlariUygulaniyor(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, gecerliConfig)
+func TestHTTPClientAppliesDefaults(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, validConfig)
 
 	cfg, err := Load(dir)
 	if err != nil {
@@ -298,9 +298,9 @@ func TestHTTPClientVarsayilanlariUygulaniyor(t *testing.T) {
 	}
 }
 
-func TestHTTPClientKaynakAyarlariOkunuyor(t *testing.T) {
-	sirlariKur(t)
-	dir := yazConfig(t, gecerliConfig+`
+func TestHTTPClientReadsSourceSettings(t *testing.T) {
+	setSecretEnv(t)
+	dir := writeConfig(t, validConfig+`
 http_client:
   defaults:
     timeout: 10s
@@ -337,8 +337,8 @@ http_client:
 	}
 }
 
-func TestHTTPClientGecersizAyarReddediliyor(t *testing.T) {
-	durumlar := map[string]string{
+func TestHTTPClientRejectsInvalidSettings(t *testing.T) {
+	cases := map[string]string{
 		"sıfır timeout": `
 http_client:
   defaults:
@@ -363,10 +363,10 @@ http_client:
 `,
 	}
 
-	for ad, ek := range durumlar {
-		t.Run(ad, func(t *testing.T) {
-			sirlariKur(t)
-			dir := yazConfig(t, gecerliConfig+ek)
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			setSecretEnv(t)
+			dir := writeConfig(t, validConfig+extra)
 
 			if _, err := Load(dir); err == nil {
 				t.Fatal("geçersiz ayar kabul edildi")

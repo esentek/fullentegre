@@ -50,13 +50,13 @@ type Permission = domain.Permission
 // composition root'ta (main.go) veriliyor; o karar için bu sabitler gerekiyor
 // (ADR-0038).
 const (
-	PanelSiparisler = domain.PanelSiparisler
-	PanelMusteri    = domain.PanelMusteri
-	PanelUrun       = domain.PanelUrun
-	PanelIlanlar    = domain.PanelIlanlar
-	PanelMarka      = domain.PanelMarka
-	PanelAyarlar    = domain.PanelAyarlar
-	PanelAdmin      = domain.PanelAdmin
+	PanelOrders   = domain.PanelOrders
+	PanelPartners = domain.PanelPartners
+	PanelCatalog  = domain.PanelCatalog
+	PanelListings = domain.PanelListings
+	PanelBrands   = domain.PanelBrands
+	PanelSettings = domain.PanelSettings
+	PanelAdmin    = domain.PanelAdmin
 )
 
 // Deps, identity modülünün dışarıdan aldığı bağımlılıklar. main.go bunları

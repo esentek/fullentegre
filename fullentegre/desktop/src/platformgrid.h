@@ -1,5 +1,8 @@
-// Pazaryeri / web sitesi bağlantı kartları.
-//
+// ROL:     DRIVING ADAPTER
+//          Pazaryeri / web sitesi bağlantı kartları. Platform listesini ve
+//          bağlantıları /connections uçlarından okur.
+// KALIP:   -
+
 // Üç ekranda ortak kullanılır: Şirket Bilgileri → API Bağlantıları,
 // Müşteri Ekle ve Müşteri Detayı. Davranış tek yerde tanımlı olsun diye
 // bileşen hâlinde; her sayfa yalnız iş ortağı kimliğini veriyor.
@@ -26,6 +29,7 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 class ApiClient;
@@ -58,6 +62,18 @@ public:
     // Toplanan bilgileri siler (yeni müşteriye geçerken).
     void clearPending();
 
+    // --- Ekran testinin ölçtükleri ---
+    //
+    // Kartlar ve form ağ geri çağrımlarının içinde kuruluyor; test ancak
+    // çizilen sonuca bakarak "kaydedildi dedi ama kutu boş" hatasını
+    // görebiliyor.
+    //
+    // openPlatformEditor, kartın düğmesiyle AYNI yolu çağırıyor: testin
+    // ızgaranın içinde doğru düğmeyi aramasına gerek kalmıyor.
+    void openPlatformEditor(const QJsonObject &platform);
+    PlatformCredentialPage *editorPage() const { return m_editor; }
+    QLabel *hintLabel() const { return m_hint; }
+
 private:
     void loadPlatforms();
     void loadConnections();
@@ -72,6 +88,11 @@ private:
 
     // Bekleyen bilgileri sırayla bağlantıya çevirir ve her birini doğrular.
     void flushPending();
+    // Bir bağlantının sonucunu biriktirir; sonuncusu bitince ipucunu yazar.
+    void collectFlushResult(const QString &platformKey, const QString &message,
+                            bool success);
+    // Platformun kullanıcıya gösterilen adı; listede yoksa anahtarın kendisi.
+    QString platformLabel(const QString &key) const;
 
     ApiClient *m_api;
     QString m_businessPartnerId;
@@ -85,6 +106,7 @@ private:
     QMap<QString, QJsonObject> m_connections; // platform anahtarı -> bağlantı
     QMap<QString, QJsonObject> m_pending;     // platform anahtarı -> bekleyen bilgi
     int m_flushRemaining = 0;                 // gönderimi süren kayıt sayısı
+    QStringList m_flushMessages;              // platform başına sonuç satırı
 };
 
 #endif // PLATFORMGRID_H

@@ -1,0 +1,29 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/fonts">
+    <file alias="Nunito-Regular.ttf">fonts/Nunito-Regular.ttf</file>
+    <file alias="Nunito-SemiBold.ttf">fonts/Nunito-SemiBold.ttf</file>
+    <file alias="Nunito-Bold.ttf">fonts/Nunito-Bold.ttf</file>
+  </qresource>
+  <!-- ONAY KUTUSUNUN TİKİ.
+       Stil sayfası QCheckBox göstergesine ancak RESİM koyabiliyor;
+       çizimle yapılamıyor. Kaynağa gömülü: dosya yolundan okunsaydı
+       uygulama taşındığında tik kaybolurdu. -->
+  <!-- PAZARYERİ AMBLEMLERİ.
+       Kanal kodundan dosya adına: ":/pazaryeri/<kod>.svg". Ekran o
+       yolu deniyor, dosya yoksa kanalın kendi renginde bir rozete
+       düşüyor — yeni bir pazaryeri eklendiğinde kod değişmiyor,
+       yalnız dosya ekleniyor.
+
+       PAZARAMA AMBLEMİ HENÜZ YOK; o kanalda rozet görünüyor. -->
+  <qresource prefix="/pazaryeri">
+    <file alias="trendyol.svg">pazaryeri/trendyol.svg</file>
+    <file alias="hepsiburada.svg">pazaryeri/hepsiburada.svg</file>
+    <file alias="n11.svg">pazaryeri/n11.svg</file>
+    <file alias="amazon.svg">pazaryeri/amazon.svg</file>
+  </qresource>
+
+  <qresource prefix="/simgeler">
+    <file alias="tik.svg">simgeler/tik.svg</file>
+  </qresource>
+</RCC>

@@ -36,6 +36,7 @@ type Config struct {
 	Token      Token      `mapstructure:"token"`
 	HTTPClient HTTPClient `mapstructure:"http_client"`
 	Sync       Sync       `mapstructure:"sync"`
+	Category   Category   `mapstructure:"category"`
 	Secrets    Secrets    `mapstructure:"-"`
 }
 
@@ -210,6 +211,15 @@ func setDefaults(v *viper.Viper) {
 	// Senkron aralıkları (ADR-0023): açık sipariş 10 sn, kapalı 60 sn.
 	v.SetDefault("sync.open_order_interval", 10*time.Second)
 	v.SetDefault("sync.closed_order_interval", 60*time.Second)
+	// Kategori ağacı sık değişmiyor: günde bir tur yetiyor.
+	v.SetDefault("sync.category_tree_interval", 24*time.Hour)
+	v.SetDefault("sync.product_dispatch_interval", 30*time.Second)
+	v.SetDefault("sync.dispatch_result_interval", 60*time.Second)
+	v.SetDefault("sync.listing_reconcile_interval", 5*time.Minute)
+	// Mağazanın tamamı okunuyor: dört pazaryerinde onlarca istek.
+	// Saatte bir tur yetiyor; pazaryerinde yeni ilan açılması
+	// dakikalık bir olay değil.
+	v.SetDefault("sync.listing_pull_interval", time.Hour)
 
 	v.SetDefault("database.host", "localhost")
 	v.SetDefault("database.port", 5432)
@@ -293,7 +303,12 @@ func (c Config) validate() error {
 			ErrInvalid)
 	}
 	// Sıfır ya da negatif aralık zamanlayıcıyı anında sonsuz döngüye sokar.
-	if c.Sync.OpenOrderInterval <= 0 || c.Sync.ClosedOrderInterval <= 0 {
+	if c.Sync.OpenOrderInterval <= 0 || c.Sync.ClosedOrderInterval <= 0 ||
+		c.Sync.CategoryTreeInterval <= 0 ||
+		c.Sync.ProductDispatchInterval <= 0 ||
+		c.Sync.DispatchResultInterval <= 0 ||
+		c.Sync.ListingReconcileInterval <= 0 ||
+		c.Sync.ListingPullInterval <= 0 {
 		return fmt.Errorf("sync aralıkları sıfırdan büyük olmalı")
 	}
 	if c.Token.AccessTTL <= 0 || c.Token.RefreshTTL <= 0 {
@@ -324,20 +339,20 @@ func (c Config) validate() error {
 		return fmt.Errorf("%w: http_client.defaults.retry_wait_max, retry_wait_min'den küçük olamaz",
 			ErrInvalid)
 	}
-	for ad, s := range c.HTTPClient.Sources {
+	for name, s := range c.HTTPClient.Sources {
 		if s.RequestsPerSecond < 0 {
 			return fmt.Errorf("%w: http_client.sources.%s.requests_per_second negatif olamaz",
-				ErrInvalid, ad)
+				ErrInvalid, name)
 		}
 		if s.Burst < 0 {
-			return fmt.Errorf("%w: http_client.sources.%s.burst negatif olamaz", ErrInvalid, ad)
+			return fmt.Errorf("%w: http_client.sources.%s.burst negatif olamaz", ErrInvalid, name)
 		}
 		if s.Timeout < 0 {
-			return fmt.Errorf("%w: http_client.sources.%s.timeout negatif olamaz", ErrInvalid, ad)
+			return fmt.Errorf("%w: http_client.sources.%s.timeout negatif olamaz", ErrInvalid, name)
 		}
 		if s.BreakerTimeout < 0 {
 			return fmt.Errorf("%w: http_client.sources.%s.breaker_timeout negatif olamaz",
-				ErrInvalid, ad)
+				ErrInvalid, name)
 		}
 	}
 
@@ -382,4 +397,50 @@ type Sync struct {
 	// ClosedOrderInterval, kapanmış siparişlerin mutabakat aralığı. Kapalı
 	// sipariş bir kez çekiliyor; bu tur yalnız kaçanı yakalamak için.
 	ClosedOrderInterval time.Duration `mapstructure:"closed_order_interval"`
+
+	// CategoryTreeInterval, pazaryeri kategori ağacının tazelenme aralığı
+	// (ADR-0044). Ağaç günlerce değişmiyor; sık çekmenin karşılığı yok.
+	CategoryTreeInterval time.Duration `mapstructure:"category_tree_interval"`
+
+	// ProductDispatchInterval, bekleyen gönderim işlerinin kuyruktan
+	// alınma aralığı (change 20). Kullanıcı "pazaryerine gönder"
+	// dedikten sonra işin ne kadar sürede başlayacağını bu belirliyor.
+	ProductDispatchInterval time.Duration `mapstructure:"product_dispatch_interval"`
+
+	// DispatchResultInterval, takip anahtarıyla sonuç sorma aralığı
+	// (change 20). Pazaryerleri işi saniyeler değil dakikalar içinde
+	// bitiriyor; daha sık sormak boşuna istek.
+	DispatchResultInterval time.Duration `mapstructure:"dispatch_result_interval"`
+
+	// ListingReconcileInterval, ilanların ham statüsünün tazelenme
+	// aralığı (change 20). Onay süreci dört pazaryerinde de
+	// belgelenmemiş; bu tur hiç bitmiyor ve ilanın yaşına göre
+	// kendi içinde seyreliyor.
+	ListingReconcileInterval time.Duration `mapstructure:"listing_reconcile_interval"`
+
+	// ListingPullInterval, pazaryerindeki ilanların çekilme aralığı
+	// (change 20 · 11.2).
+	//
+	// MUTABAKATTAN SEYREK: mutabakat tek tek BİZDEKİ ilanları
+	// soruyor, bu tur MAĞAZANIN TAMAMINI okuyor — Hepsiburada'da yedi
+	// statü, Trendyol ve Pazarama'da iki havuz, her biri sayfa sayfa.
+	// Sık koşmak hız sınırını o isteklerle doldurur ve gönderim sıra
+	// bekler.
+	ListingPullInterval time.Duration `mapstructure:"listing_pull_interval"`
+}
+
+// Category, kategori servisinin ayarları (ADR-0044).
+type Category struct {
+	// MappingFile, uç kategori eşleşme verisinin dosya yolu.
+	//
+	// BOŞ BIRAKILABİLİR: o zaman yükleme yapılmıyor ve servis eşleşmesiz
+	// çalışıyor — ağaç gezilebiliyor, eşleşme kolonu boş görünüyor.
+	// Biçim: modules/catalog/seed/README.md
+	MappingFile string `mapstructure:"mapping_file"`
+
+	// NoteFile, uç kategori uyarılarının okunacağı CSV dosyasının yolu.
+	//
+	// BOŞ BIRAKILABİLİR: uyarı dosyası zorunlu değil. Yol verilmezse uyarı
+	// okunmuyor, eşleşme uyarısız yükleniyor (ADR-0046 §6).
+	NoteFile string `mapstructure:"note_file"`
 }

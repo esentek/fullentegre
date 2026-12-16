@@ -11,15 +11,15 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
-func TestNewUserGecerli(t *testing.T) {
-	u, err := domain.NewUser("u1", "Ahmet", "Yılmaz", domain.RoleDepo)
+func TestNewUserValid(t *testing.T) {
+	u, err := domain.NewUser("u1", "Ahmet", "Yılmaz", domain.RoleWarehouse)
 	if err != nil {
 		t.Fatalf("geçerli kullanıcı oluşturulamadı: %v", err)
 	}
 	if u.ID() != "u1" || u.FirstName() != "Ahmet" || u.LastName() != "Yılmaz" {
 		t.Error("alanlar yapıcıya verilen değerlerle dolmadı")
 	}
-	if u.Role() != domain.RoleDepo {
+	if u.Role() != domain.RoleWarehouse {
 		t.Error("rol yanlış atandı")
 	}
 	if !u.IsActive() {
@@ -27,9 +27,9 @@ func TestNewUserGecerli(t *testing.T) {
 	}
 }
 
-func TestNewUserBosAlanlar(t *testing.T) {
-	durumlar := []struct {
-		ad    string
+func TestNewUserRejectsEmptyFields(t *testing.T) {
+	cases := []struct {
+		name  string
 		id    domain.UserID
 		first string
 		last  string
@@ -38,9 +38,9 @@ func TestNewUserBosAlanlar(t *testing.T) {
 		{"boş ad", "u1", "", "Yılmaz"},
 		{"boş soyad", "u1", "Ahmet", ""},
 	}
-	for _, d := range durumlar {
-		t.Run(d.ad, func(t *testing.T) {
-			_, err := domain.NewUser(d.id, d.first, d.last, domain.RoleDepo)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := domain.NewUser(tc.id, tc.first, tc.last, domain.RoleWarehouse)
 			if err == nil {
 				t.Fatal("hata beklenirken nil döndü")
 			}
@@ -51,7 +51,7 @@ func TestNewUserBosAlanlar(t *testing.T) {
 	}
 }
 
-func TestNewUserGecersizRol(t *testing.T) {
+func TestNewUserRejectsInvalidRole(t *testing.T) {
 	_, err := domain.NewUser("u1", "Ahmet", "Yılmaz", domain.Role("mudur"))
 	if !apperr.IsInvalid(err) {
 		t.Errorf("geçersiz rol için KindInvalid beklendi: %v", err)
@@ -59,25 +59,25 @@ func TestNewUserGecersizRol(t *testing.T) {
 }
 
 func TestChangeRole(t *testing.T) {
-	u, _ := domain.NewUser("u1", "Ahmet", "Yılmaz", domain.RoleDepo)
+	u, _ := domain.NewUser("u1", "Ahmet", "Yılmaz", domain.RoleWarehouse)
 
-	if err := u.ChangeRole(domain.RolePazaryeri); err != nil {
+	if err := u.ChangeRole(domain.RoleMarketplace); err != nil {
 		t.Fatalf("geçerli rol değişimi başarısız: %v", err)
 	}
-	if u.Role() != domain.RolePazaryeri {
+	if u.Role() != domain.RoleMarketplace {
 		t.Error("rol değişmedi")
 	}
 
 	if err := u.ChangeRole(domain.Role("mudur")); !apperr.IsInvalid(err) {
 		t.Errorf("geçersiz rol değişimi için KindInvalid beklendi: %v", err)
 	}
-	if u.Role() != domain.RolePazaryeri {
+	if u.Role() != domain.RoleMarketplace {
 		t.Error("geçersiz değişim rolü bozmamalı")
 	}
 }
 
 func TestDeactivateActivate(t *testing.T) {
-	u, _ := domain.NewUser("u1", "Ahmet", "Yılmaz", domain.RoleDepo)
+	u, _ := domain.NewUser("u1", "Ahmet", "Yılmaz", domain.RoleWarehouse)
 
 	u.Deactivate()
 	if u.IsActive() {
@@ -92,11 +92,11 @@ func TestDeactivateActivate(t *testing.T) {
 
 func TestRehydrateUser(t *testing.T) {
 	// Rehydrate doğrulama yapmaz; pasif bir kaydı olduğu gibi yükler.
-	u := domain.RehydrateUser("u1", "Ahmet", "Yılmaz", domain.RoleKargoHazirlama, false)
+	u := domain.RehydrateUser("u1", "Ahmet", "Yılmaz", domain.RoleFulfillment, false)
 	if u.IsActive() {
 		t.Error("pasif kayıt aktif yüklendi")
 	}
-	if u.Role() != domain.RoleKargoHazirlama {
+	if u.Role() != domain.RoleFulfillment {
 		t.Error("rol yüklenmedi")
 	}
 }

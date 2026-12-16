@@ -209,6 +209,51 @@ func (p Platform) Availability() Availability {
 	return AvailabilityReady
 }
 
+// IsSalesChannel, platformun ÜRÜN SATILAN bir kanal olup olmadığını
+// söyler.
+//
+// KARGO ENTEGRASYONU SATIŞ KANALI DEĞİL: Kargonomi gönderi oluşturmak
+// için bağlanıyor, oraya ürün açılmıyor. Ürün ekleme ekranı bu ayrıma
+// bakıyor; bakmadığı sürece kullanıcıya "Kargonomi'ye ürün gönder"
+// gibi bir seçenek gösteriliyordu.
+func (p Platform) IsSalesChannel() bool {
+	switch p {
+	case PlatformTrendyol, PlatformHepsiburada, PlatformN11,
+		PlatformPazarama, PlatformAmazon, PlatformIdefix,
+		PlatformPttAVM, PlatformIdeaSoft:
+		return true
+	default:
+		return false
+	}
+}
+
+// SupportsProductUpload, platforma ÜRÜN GÖNDERİMİ yazılmış mı.
+//
+// SATIŞ KANALI OLMAK YETMİYOR: Amazon da İdefix de satış kanalı ama
+// ürün gönderimi henüz yazılmadı. Ürün ekleme ekranı bu ayrıma bakıyor:
+// gönderimi olmayan pazaryeri için varyant satırı açılmıyor, kutusu
+// kapalı duruyor ve sebebi yazıyor.
+func (p Platform) SupportsProductUpload() bool {
+	switch p {
+	case PlatformTrendyol, PlatformHepsiburada, PlatformN11,
+		PlatformPazarama:
+		return true
+	default:
+		return false
+	}
+}
+
+// ProductUploadNote, gönderimi olmayan pazaryerinin sebebini söyler.
+func (p Platform) ProductUploadNote() string {
+	if p.SupportsProductUpload() {
+		return ""
+	}
+	if !p.IsSalesChannel() {
+		return "Bu bir kargo entegrasyonu; ürün gönderilmiyor."
+	}
+	return "Bu pazaryerine ürün gönderimi yakında geliyor."
+}
+
 // CanConnect, platforma kimlik bilgisi girilip bağlantı kurulabilir mi.
 func (p Platform) CanConnect() bool {
 	return p.Valid() && p.Availability() == AvailabilityReady

@@ -83,3 +83,46 @@ sync:
   # Kapanmış siparişlerin mutabakatı. Kapalı sipariş bir kez çekiliyor;
   # bu tur yalnız kaçanı yakalamak için.
   closed_order_interval: 60s
+  # Pazaryeri kategori ağacının tazelenmesi (ADR-0044). Ağaç günlerce
+  # değişmiyor; günde bir tur yetiyor.
+  category_tree_interval: 24h
+  # Bekleyen gönderim işlerinin kuyruktan alınma aralığı (change 20).
+  # Kullanıcı "pazaryerine gönder" dedikten sonra işin ne kadar sürede
+  # başlayacağını bu belirliyor.
+  product_dispatch_interval: 30s
+  # Takip anahtarıyla sonuç sorma aralığı. Pazaryerleri işi saniyeler
+  # değil dakikalar içinde bitiriyor; daha sık sormak boşuna istek.
+  dispatch_result_interval: 60s
+  # İlanların pazaryerindeki ham statüsünün tazelenme aralığı. Tur
+  # kendi içinde ilanın yaşına göre seyreliyor: yeni ilan sık, aylardır
+  # duran ilan günde bir soruluyor.
+  listing_reconcile_interval: 5m
+  # Pazaryerindeki ilanların çekilmesi (change 20 · 11.2). Bizde
+  # karşılığı olmayan ilanlar bu turla bulunuyor; mutabakat yalnız
+  # bizde zaten satırı olanları tazeliyor.
+  #
+  # SEYREK: mağazanın tamamı okunuyor — Hepsiburada'da yedi statü,
+  # Trendyol ve Pazarama'da iki havuz, her biri sayfa sayfa.
+  listing_pull_interval: 1h
+
+# Pazaryeri kategori kaynağı (ADR-0045).
+#
+# Ağaç ve eşleşme Katalog'un içinde duruyor; ayrı bir servis yok. Katalog
+# bunlara kendi depo port'ları üzerinden erişiyor.
+category:
+  # Uç kategori eşleşmelerinin okunacağı CSV dosyası.
+  #
+  # BOŞ BIRAKILABİLİR: o zaman yükleme atlanıyor ve ağaç eşleşmesiz
+  # çalışıyor — kategoriler gezilebiliyor, pazaryeri eşleşmesi kolonu boş
+  # görünüyor. Biçim: modules/catalog/seed/README.md
+  #
+  # Geliştirme kurulumunda dosya CATEGORY_MAPPING_FILE ortam
+  # değişkeniyle veriliyor (docker-compose.yml ./veri bağlaması).
+  mapping_file: ""
+
+  # Uç kategori uyarılarının okunacağı CSV dosyası (ADR-0046 §4).
+  #
+  # BOŞ BIRAKILABİLİR: uyarı zorunlu değil. Yol verilmezse eşleşme
+  # uyarısız yükleniyor. Geliştirme kurulumunda CATEGORY_NOTE_FILE ortam
+  # değişkeniyle veriliyor.
+  note_file: ""

@@ -106,6 +106,15 @@ COPY --from=derleme /derleme/server /uygulama/server
 # config.yaml'ı da bilgisayarımızdan konteynırdaki /uygulama dizinine kopyala.
 COPY fullentegre/backend/config.yaml /uygulama/config.yaml
 
+# GÖRSEL KLASÖRÜ ÖNCEDEN AÇILIYOR VE KULLANICIYA VERİLİYOR.
+#
+# /uygulama kök'e ait ve yazma izni yok; uygulama "fullentegre"
+# kullanıcısıyla çalıştığı için data klasörünü kendisi açamıyordu ve
+# yüklenen her görsel "görsel diske yazılamadı" hatası veriyordu.
+# Klasör burada açılıyor, sahipliği uygulamaya geçiyor.
+RUN mkdir -p /uygulama/data/urun-gorselleri \
+    && chown -R fullentegre:fullentegre /uygulama/data
+
 # USER: bundan sonra root değil "fullentegre" kullanıcısı olarak çalış.
 USER fullentegre
 

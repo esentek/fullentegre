@@ -12,7 +12,7 @@
 // Bu mesaj log'a yazılırsa şifre log dosyasında kalıcı hale geliyor. Log
 // dosyasını gören herkes şifreyi öğrenmiş oluyor. Bu büyük bir güvenlik açığı.
 //
-// Bu dosyadaki gizle() fonksiyonu hata mesajını alıp içindeki şifreyi ve
+// Bu dosyadaki redact() fonksiyonu hata mesajını alıp içindeki şifreyi ve
 // bağlantı adresini **** ile değiştiriyor. migrate.go bu fonksiyonu her
 // veritabanı hatasında kullanıyor.
 
@@ -24,34 +24,34 @@ import (
 	"strings"
 )
 
-// gizle: hata mesajındaki şifreyi ve bağlantı adresini **** ile değiştiriyor.
+// redact: hata mesajındaki şifreyi ve bağlantı adresini **** ile değiştiriyor.
 // migrate.go'daki her veritabanı hatasında kullanılıyor.
-func gizle(err error, connURL string) error {
+func redact(err error, connURL string) error {
 	if err == nil {
 		return nil
 	}
 
 	// Hata metnini al, içindeki gizli değerleri bul ve **** ile değiştir.
 	msg := err.Error()
-	for _, sir := range sirlar(connURL) {
-		if sir == "" {
+	for _, secret := range secretsOf(connURL) {
+		if secret == "" {
 			continue
 		}
-		msg = strings.ReplaceAll(msg, sir, "****")
+		msg = strings.ReplaceAll(msg, secret, "****")
 	}
 
 	// Temizlenmiş metinle yeni bir hata oluştur ve döndür.
 	return errors.New(msg)
 }
 
-// sirlar: bağlantı adresinden maskelenmesi gereken parçaları çıkarıyor.
+// secretsOf: bağlantı adresinden maskelenmesi gereken parçaları çıkarıyor.
 // İki şey maskeleniyor:
 //  1. Bağlantı adresinin tamamı (postgres://kullanici:sifre@sunucu:5432/db)
 //  2. Şifrenin kendisi (sifre)
 //
 // url.Parse bağlantı adresini parçalarına ayırıyor. User.Password() ile
 // şifre kısmını alıyoruz.
-func sirlar(connURL string) []string {
+func secretsOf(connURL string) []string {
 	// Önce adresin tamamını ekle — hata mesajında geçerse maskelenir.
 	out := []string{connURL}
 

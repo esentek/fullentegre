@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestNewGecerliSeviyeler(t *testing.T) {
+func TestNewAcceptsValidLevels(t *testing.T) {
 	for _, lvl := range []string{"debug", "info", "warn", "error"} {
 		log, err := New(lvl)
 		if err != nil {
@@ -25,7 +25,7 @@ func TestNewGecerliSeviyeler(t *testing.T) {
 	}
 }
 
-func TestNewGecersizSeviye(t *testing.T) {
+func TestNewRejectsInvalidLevel(t *testing.T) {
 	_, err := New("gurultu")
 	if err == nil {
 		t.Fatal("geçersiz seviyede hata beklenirdi")
@@ -35,7 +35,7 @@ func TestNewGecersizSeviye(t *testing.T) {
 	}
 }
 
-func TestNewBosSeviye(t *testing.T) {
+func TestNewRejectsEmptyLevel(t *testing.T) {
 	if _, err := New(""); err == nil {
 		t.Fatal("boş seviyede hata beklenirdi")
 	}

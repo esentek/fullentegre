@@ -62,9 +62,9 @@ func (e *Error) Unwrap() error { return e.wrapped }
 // Wrap, alttaki bir hatayı bu apperr'e bağlar ve yeni bir kopya döndürür.
 // Kind ve Code korunur; zincir %w gibi gezer.
 func (e *Error) Wrap(err error) *Error {
-	kopya := *e
-	kopya.wrapped = err
-	return &kopya
+	clone := *e
+	clone.wrapped = err
+	return &clone
 }
 
 // Yapıcılar. Her biri bir Kind sabitliyor; çağıran yalnız Code ve Message veriyor.

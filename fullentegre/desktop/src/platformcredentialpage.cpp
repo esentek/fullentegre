@@ -1,7 +1,12 @@
+// ROL:     DRIVING ADAPTER
+//          Kimlik bilgisi formunu /connections uçlarına bağlar.
+// KALIP:   -
+
 #include "platformcredentialpage.h"
 
 #include "apiclient.h"
 
+#include <QPointer>
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -38,6 +43,7 @@ PlatformCredentialPage::PlatformCredentialPage(
     const QString &businessPartnerId,
     const QJsonObject &platform,
     const QJsonObject &connection,
+    const QJsonObject &pending,
     QWidget *parent)
     : QWidget(parent)
     , m_api(api)
@@ -66,6 +72,70 @@ PlatformCredentialPage::PlatformCredentialPage(
 
     buildButtons(lay);
     lay->addStretch();
+
+    // Kutular en son dolduruluyor: alanlar kurulmadan yazacak yer yok.
+    prefill(pending);
+}
+
+// prefill, kutulara açılış değerlerini yazar.
+//
+// İki kaynak var ve ikisi de forma geri dönen kullanıcının "bilgilerim
+// silinmiş" demesini engelliyor:
+//
+//   toplama kipi -> ızgarada bekleyen DÜZ değer; sunucuya hiç gitmedi,
+//                   elimizde olduğu gibi duruyor
+//   kayıtlı kayıt -> sunucudan MASKELİ değer; düz metin dışarı çıkmıyor
+void PlatformCredentialPage::prefill(const QJsonObject &pending)
+{
+    if (m_collectMode) {
+        for (auto it = pending.constBegin(); it != pending.constEnd(); ++it) {
+            if (auto *edit = m_edits.value(it.key())) {
+                edit->setText(it.value().toString());
+            }
+        }
+        return;
+    }
+
+    if (!m_connectionId.isEmpty()) {
+        loadStoredCredentials();
+    }
+}
+
+// loadStoredCredentials, kayıtlı bağlantının maskeli bilgilerini getirir.
+//
+// Sunucu düz metin döndürmüyor; her değerin yalnız son dört karakteri
+// geliyor ("****1234"). Kutuya o maske yazılıyor ve maskenin kendisi
+// m_maskedInitial'da saklanıyor: kaydederken hangi alana dokunulmadığı
+// oradan anlaşılıyor (bkz. collectCredentials).
+void PlatformCredentialPage::loadStoredCredentials()
+{
+    m_api->getConnection(m_connectionId,
+        [this, kendim = QPointer<PlatformCredentialPage>(this)](bool ok, QJsonObject conn) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
+        if (!ok) {
+            return;
+        }
+
+        const QJsonObject creds = conn.value("credentials").toObject();
+        for (auto it = creds.constBegin(); it != creds.constEnd(); ++it) {
+            auto *edit = m_edits.value(it.key());
+            // Yanıt gecikirken kullanıcı yazmaya başlamış olabilir;
+            // yazdığının üstüne maske yazılmıyor.
+            if (!edit || !edit->text().isEmpty()) {
+                continue;
+            }
+            const QString masked = it.value().toString();
+            m_maskedInitial.insert(it.key(), masked);
+            edit->setText(masked);
+        }
+
+        if (m_sub && !m_maskedInitial.isEmpty()) {
+            m_sub->setText(QString::fromUtf8(
+                "Kay\304\261tl\304\261 bilgiler maskeli olarak dolu geliyor; yaln\304\261z "
+                "de\304\237i\305\237tirmek istedi\304\237iniz alan\304\261 silip yeniden yaz\304\261n."));
+        }
+    });
 }
 
 // Başlık: Geri düğmesi, pazaryeri adı ve bağlantı durumu rozeti.
@@ -113,11 +183,11 @@ void PlatformCredentialPage::buildHeader(QVBoxLayout *lay,
     } else {
         subText = QString::fromUtf8("Kay\304\261tl\304\261 bilgileri g\303\274ncelleyin.");
     }
-    auto *sub = new QLabel(subText);
-    sub->setWordWrap(true);
-    sub->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::MinimumExpanding);
-    sub->setStyleSheet("font-size:12px;color:#78909C;");
-    lay->addWidget(sub);
+    m_sub = new QLabel(subText);
+    m_sub->setWordWrap(true);
+    m_sub->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::MinimumExpanding);
+    m_sub->setStyleSheet("font-size:12px;color:#78909C;");
+    lay->addWidget(m_sub);
     lay->addSpacing(4);
 }
 
@@ -197,16 +267,13 @@ void PlatformCredentialPage::buildButtons(QVBoxLayout *lay)
     auto *row = new QHBoxLayout;
     row->setSpacing(10);
 
-    QString saveText;
-    if (m_collectMode) {
-        // Toplama kipinde doğrulama yapılamaz: ortada daha kayıt yok.
-        saveText = QString::fromUtf8("API bilgilerini kaydet");
-    } else if (m_connectionId.isEmpty()) {
-        saveText = QString::fromUtf8("API bilgilerini kaydet ve ba\304\237lan");
-    } else {
-        saveText = QString::fromUtf8("API bilgilerini g\303\274ncelle ve ba\304\237lan");
-    }
-    m_saveBtn = new QPushButton(saveText);
+    // ÜÇ KİPTE DE AYNI YAZI. Eskiden müşteri ekleme formunda yalnız
+    // "API bilgilerini kaydet" yazıyordu: kullanıcı iki ekranda iki farklı
+    // davranış görüyor, ilk eklemede bağlanmanın hiç denenmediğini
+    // anlamıyordu. Bağlanma artık her iki yolda da var — toplama kipinde
+    // müşteri kaydedilir kaydedilmez (ızgaranın flushPending'i).
+    m_saveBtn = new QPushButton(
+        QString::fromUtf8("API bilgilerini kaydet ve ba\304\237lan"));
     m_saveBtn->setStyleSheet(kPrimaryBtn);
     m_saveBtn->setMinimumHeight(40);
     connect(m_saveBtn, &QPushButton::clicked,
@@ -234,7 +301,22 @@ QJsonObject PlatformCredentialPage::collectCredentials() const
 {
     QJsonObject out;
     for (auto it = m_edits.constBegin(); it != m_edits.constEnd(); ++it) {
-        out.insert(it.key(), it.value()->text());
+        const QString value = it.value()->text();
+
+        // DOKUNULMAMIŞ ALAN HİÇ GÖNDERİLMİYOR.
+        //
+        // Kutuda hâlâ açılışta gelen maske duruyorsa ("****1234") kullanıcı
+        // o alanı değiştirmemiş demektir. Maskeyi geri göndermek yerine
+        // alanı dışarıda bırakıyoruz; sunucu gelmeyen alanın saklı değerini
+        // koruyor (backend update_connection_handler.go'daki merge).
+        //
+        // Maskeyi geri göndermek de işe yarardı ama sunucunun maskeleme
+        // biçimine bağlı kalırdı: biçim değişse maske düz metin sanılıp
+        // anahtarın üstüne yazılırdı.
+        if (m_maskedInitial.value(it.key()) == value && !value.isEmpty()) {
+            continue;
+        }
+        out.insert(it.key(), value);
     }
     return out;
 }
@@ -285,7 +367,9 @@ void PlatformCredentialPage::saveAndConnect()
         body.insert("credentials", creds);
 
         m_api->createConnection(body,
-            [this](bool ok, QJsonObject conn, QString err) {
+            [this, kendim = QPointer<PlatformCredentialPage>(this)](bool ok, QJsonObject conn, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
             if (!ok) {
                 setBusy(false);
                 showWarning(err.isEmpty()
@@ -304,7 +388,9 @@ void PlatformCredentialPage::saveAndConnect()
     body.insert("credentials", creds);
 
     m_api->updateConnection(m_connectionId, body,
-        [this](bool ok, QJsonObject, QString err) {
+        [this, kendim = QPointer<PlatformCredentialPage>(this)](bool ok, QJsonObject, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             setBusy(false);
             showWarning(err.isEmpty()
@@ -323,7 +409,9 @@ void PlatformCredentialPage::verify(const QString &connectionId)
         "Kaydedildi. Pazaryerine ba\304\237lan\304\261l\304\261yor..."));
 
     m_api->testConnection(connectionId,
-        [this](bool reached, QString outcome, QString message) {
+        [this, kendim = QPointer<PlatformCredentialPage>(this)](bool reached, QString outcome, QString message) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         setBusy(false);
         m_changed = true;
 
@@ -357,7 +445,9 @@ void PlatformCredentialPage::disconnectConnection()
     setBusy(true);
     showInfo(QString::fromUtf8("Ba\304\237lant\304\261 kesiliyor..."));
 
-    m_api->disconnectConnection(m_connectionId, [this](bool ok, QString err) {
+    m_api->disconnectConnection(m_connectionId, [this, kendim = QPointer<PlatformCredentialPage>(this)](bool ok, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         setBusy(false);
         if (!ok) {
             showWarning(err.isEmpty()

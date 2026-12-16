@@ -35,24 +35,49 @@ bir üst tanım aranmaz, çünkü böyle bir tanım iki tarafı da yanlış anla
 
 ## 3 · Aynı kelime, ayrı anlamlar
 
-Beş kelime birden fazla şeyi anlatıyor. Bunlar sözlüğün asıl işi.
+Yedi kelime birden fazla şeyi anlatıyor. Bunlar sözlüğün asıl işi.
 
 ### ürün
 
-İki ayrı şey. İkisi ayrı madde, aralarında tek bir ortak tanım yok.
+Üç ayrı şey. Üçü ayrı kayıt, aralarında tek bir ortak tanım yok.
 
 | Context | Ne demek | Kodda |
 |---|---|---|
-| `Katalog` | Dükkana giren şeyin kendisi: ad, stok kodu, birim, özellik, bileşen satırı, eldeki miktar | `Item` |
-| `Listeleme` | O kalemin tek bir kanaldaki hâli: fiyat, adet, kanal kimliği, yayın durumu | `Listing` |
+| `Katalog` — kalem | Dükkana giren şeyin kendisi: ad, stok kodu, birim, özellik, bileşen satırı, eldeki miktar | `Item` |
+| `Katalog` — ürün | SATTIĞIMIZ şeyin kaydı: satış başlığı, açıklama, satış fiyatı, kategori. Bir ya da birkaç kaleme miktarıyla bağlı | `Product` |
+| `Listeleme` | O ürünün tek bir kanaldaki hâli: fiyat, adet, kanal kimliği, yayın durumu | `Listing` |
 
-Sınırı geçerken: bir `Item` dört kanala çıkarsa dört `Listing` doğar, ama kalem tektir.
-"Bu ürün satışta mı?" sorusunun kanal söylenmeden cevaplanamamasının sebebi bu.
+Sınırı geçerken: bir `Item` kaydına iki `Product` bağlanabilir — aynı mal iki ayrı adla satılıyor.
+Bir `Product` dört kanala çıkarsa dört `Listing` doğar. "Bu ürün satışta mı?" sorusunun kanal
+söylenmeden cevaplanamamasının sebebi bu.
 
-`Product` ve `StockItem` kod adları düştü; ikisinin yerini `Item` aldı
-([ADR-0041](../../02-architecture/adr/tr/0041-katalog-kalem-modeli.md)). Konuşma dilinde `ürün`,
-ilanı açılmış bir kalem demek — ayrı bir kayıt değil. İlanı olmayan kalem de dükkanda duran bir
-şeydir: numune, kesme bıçağı, bobin.
+**Ürünün stoğu yoktur.** Ürün kaydında stok alanı tutulmaz ve ürüne ayrı hareket defteri
+açılmaz; stok bağlı kalemlerin defterinden okunur
+([ADR-0043](../../02-architecture/adr/tr/0043-urun-kaydi.md)).
+
+`StockItem` kod adı düştü ve yerini `Item` aldı
+([ADR-0041](../../02-architecture/adr/tr/0041-katalog-kalem-modeli.md)). `Product` de o ADR'de
+düşmüştü; ürün ayrı bir kayıt olunca geri geldi
+([ADR-0043](../../02-architecture/adr/tr/0043-urun-kaydi.md)). Ürün kaydı olmayan kalem de
+dükkanda duran bir şeydir: numune, kesme bıçağı, bobin.
+
+### ana kalem · kalem türü · ürün kategorisi
+
+Üçü de "gruplama" gibi duruyor ve karıştırılması veriyi bozuyor.
+
+| Terim | Kodda | Neyi gruplar | Stok taşır mı |
+|---|---|---|---|
+| ana kalem | `ItemGroup` | Depodaki kalemleri. "A4 Kağıt" altında üç marka top | **Evet** — altındakilerin ana kalem cinsinden toplamı |
+| kalem türü | `ItemType` | Hiçbir şeyi. Kalemin maliyetinin nereye bineceğini söyler; dört değer | Hayır |
+| ürün kategorisi | `ProductCategory` | Sattığımız ürünleri. "Temizlik › Çöp Poşeti" | Hayır |
+
+Aynı bobin `35cm Poşet Bobini` ana kaleminde durur, türü `üretim bileşeni`dir ve ürün olarak
+`Temizlik › Çöp Poşeti` kategorisinde satılır. Üçü birbirinden bağımsızdır.
+
+Ürün kategorisi iki kaynaktan gelebilir ([ADR-0044](../../02-architecture/adr/tr/0044-kategori-kaynagi.md)):
+**akıllı kaynak** açıkken ağaç pazaryerinin kendi ağacıdır ve eşlenmez;
+**sistem kaynağı** açıkken ağacı kurulum kendisi kurar. Ana kalem hiçbir
+durumda pazaryerine eşlenmez.
 
 ### kalem
 
@@ -65,6 +90,22 @@ ilanı açılmış bir kalem demek — ayrı bir kayıt değil. İlanı olmayan 
 
 İkisi aynı şeye bakmıyor: Katalog'daki kalem dükkanda duran bir şey, siparişteki kalem bir
 taahhüdün satırı. Konuşurken hangisi olduğu söylenmezse `sipariş kalemi` yazılır.
+
+### al-sat
+
+İki ayrı şey ve birbirine karıştırılması veriyi bozuyor.
+
+| Terim | Ne demek | Nereden okunur |
+|---|---|---|
+| `al-sat bileşeni` (`ResaleGood`) | Kalem **türü**: hazır alınıp doğrudan satılan mal. Maliyeti satılan malın maliyetine biner | kalemin `item_type` alanı |
+| reçetesi olmayan kalem | Kalem **üretilmemiş**, hazır gelmiş | bileşen satırının yokluğu |
+
+İkisi bağımsızdır. Al-sat bileşeni türündeki bir kalemin reçetesi olabilir — gelen mala etiket
+yapıştırmak bir reçete satırıdır. Üretim bileşeni türündeki bir kalemin reçetesi hiç olmayabilir —
+dışarıdan alınan bobinin reçetesi yoktur ama ürünün içine girer.
+
+Tür maliyetin nereye bindiğini söyler; reçetenin varlığı kalemin üretilip üretilmediğini söyler
+([ADR-0042](../../02-architecture/adr/tr/0042-al-sat-kalem-turu.md)).
 
 ### listeleme ve ilan
 
@@ -115,25 +156,40 @@ Context'e göre. Tanımlar akış dosyalarından geliyor; kod adları bu adımda
 | Terim | Kodda | Tanım |
 |---|---|---|
 | kalem | `Item` | Dükkana giren her şey: satılan mal, üretime giren malzeme, sarf, makine parçası. Tek kayıt tipi; "ham madde / mamul" ayrımı yok |
-| kalem türü | `ItemType` | Kalem tükendiğinde maliyetin nereye bindiği |
+| kalem türü | `ItemType` | Kalem tükendiğinde maliyetin nereye bindiği. Dört değer; kalemin ne olduğunu söylemez ve başka hiçbir alanını kısıtlamaz |
 | üretim bileşeni | `ProductionComponent` | Ürünün içine giren kalem türü |
+| al-sat bileşeni | `ResaleGood` | Hazır alınıp doğrudan satılan kalem türü; maliyeti satılan malın maliyetine biner ([ADR-0042](../../02-architecture/adr/tr/0042-al-sat-kalem-turu.md)) |
 | sarf bileşeni | `FulfillmentConsumable` | Siparişi hazırlarken tükenen, ürünün içinde olmayan kalem türü |
 | işletme bileşeni | `OperatingSupply` | Üretimi mümkün kılan, hiçbir ürünün içine girmeyen kalem türü |
 | birim | `UnitOfMeasure` | Stoğun tutulduğu ölçü. Kalem başına tek tanedir ve her çıkışta tam ölçülebilen birimdir |
 | stok kodu | `StockCode` | Kalemin bizdeki tekil kodu; zorunlu |
 | özellik | `Attribute` | Hiçbir şey tüketmeyen bilgi; anahtar : değer çifti, değeri boş olabilir |
 | bileşen satırı | `ComponentLine` | Bir kalemin hangi kalemden, ne kadar, hangi birimde tükettiği |
+| satır notu | `ComponentNote` | Bir bileşen satırına yazılan serbest açıklama; miktarın neden o kadar olduğunu anlatır |
 | reçete | `BillOfMaterials` | Bir kalemin bileşen satırlarının tamamı. Özyinelemeli; aynı bileşen birçok kaleme girebilir |
 | hareket | `StockMovement` | Eldeki miktarı değiştiren her olay: giriş, çıkış, fire, sayım farkı. Sebebini taşır |
-| üretim kaydı | `ProductionRecord` | Bileşen satırlarının işletildiği olay; o günkü reçetenin kopyasını saklar |
+| fiş | `StockDocument` | Birden çok hareketin ortak başlığı: tür, tarih, tedarikçi, irsaliye numarası. Hareket tek başına yazılmaz, bir fişin satırıdır |
+| fiş türü | `StockDocumentKind` | Fişin ne olduğu: mal girişi, çıkış, fire, sayım. Satırların yönünü ve istenen alanları belirler |
+| ters hareket | `ReversingMovement` | Yanlış girilmiş bir hareketi kapatan, aynı miktarı karşı yönde taşıyan yeni hareket. Eski hareket üstüne yazılmaz |
+| üretim kaydı | `ProductionRecord` | Bileşen satırlarının işletildiği olay; o günkü reçetenin kopyasını saklar. Kendi ekranı yoktur: reçetesi olan kaleme mal girişi yapılınca fişin içinden doğar |
+| varyant | `ProductVariant` | Satılan birim. Aynı ürünün 38 ve 39 numarası ayrı varyanttır: kendi barkodu, kodu, fiyatı ve stoğu olur. Her ürün en az bir varyant taşır |
+| ürün sahibi | `ProductOwner` | Malın kimin olduğu: firma ya da ürünü listelememiz için veren başka bir iş ortağı. Kurulumun firmasını söyleyen alandan ayrıdır ([ADR-0048](../../02-architecture/adr/tr/0048-katalog-firmanin-ilan-saticinin.md)) |
+| grup kodu | `GroupCode` | Bir ürünün varyantlarını kanalda tek ilan kartında toplayan kod. Sistem üretir, bir kez üretilir ve değişmez; değişirse kart bölünür |
+| hazır alındı | `BoughtReady` | Reçetesi olan bir kalemin o girişte üretilmediğini, tedarikçiden hazır alındığını söyleyen işaret. İşaretliyse bileşen düşülmez |
 | fason | `Subcontracting` | Bir kalemin dışarıda işlenmesi: katlama, boyama, kesim, dikim |
 | fire | `Scrap` | İşleme sırasında kaybolan, hiçbir kaleme dönüşemeyen kısım |
 | sayım | `StockCount` | Eldeki miktarın elle sayılıp kayıtla karşılaştırılması |
 | kritik stok | `LowStockThreshold` | Altına düşüldüğünde uyarı doğuran miktar |
 | varyant | `Variant` | Aynı kalemin renk, beden gibi ayrışan hâli; kendi barkodu olur. Kalem modeliyle ilişkisi ADR-0041'de koda bırakıldı |
 | barkod | `Barcode` | Kalemin değiştirilemeyen tanımlayıcısı |
+| raf | `ShelfLocation` | Kalemin depoda durduğu yerin adı; tek depo varsayımında düz bir metin, bakiyeyi bölmez |
+| satın alma linki | `PurchaseUrl` | Kalemin tedarikçideki ya da üreticideki sayfasının adresi |
+| varsayılan tedarikçi | `DefaultSupplier` | Kalemin genellikle alındığı tedarikçi; fiş açılırken hazır gelir. Kalemin sabit tedarikçisi DEĞİLDİR, gerçek tedarikçi hareketin alanıdır |
 | satıcı stok kodu | `SellerSku` | Kanala gönderilen kod; `stok kodu`ndan türer, bazı kanallarda değiştirilebiliyor |
-| kategori eşleştirme | `CategoryMapping` | Bizim kategorimizin bir kanaldaki karşılığının bulunması |
+| kategori eşleştirme | `CategoryMapping` | Bir pazaryerinin uç kategorisinin başka bir pazaryerindeki karşılığı. Hazır veri olarak yüklenir, çalışırken hesaplanmaz |
+| uç kategori | `LeafCategory` | Altında başka kategori bulunmayan kategori. İlan ancak uç kategoriyle açılır; ürün yalnız uca bağlanır |
+| kategori kaynağı | `CategorySource` | Kategori ağacının nereden geldiği. İki değer: akıllı kategori servisi ve sistem kategorisi. Aynı anda biri açıktır |
+| kategori değişikliği | `CategoryChange` | Pazaryeri ağacında senkronla bulunan ekleme, silme ya da ad değişikliği. Deftere yazılır, kurulum okumadığını öğrenir |
 
 Eski `Katalog` ve `Stok` listelerinden sekiz terim düştü. Nereye gittikleri:
 
@@ -143,10 +199,41 @@ Eski `Katalog` ve `Stok` listelerinden sekiz terim düştü. Nereye gittikleri:
 | stok kalemi `StockItem` | `kalem` `Item` — aynı şeyin iki adıydı |
 | bileşen `Component` | `bileşen satırı` — kalemin kendisi değil, iki kalem arasındaki bağ |
 | yarı mamul `SemiFinishedGood` | kendi bileşen satırları olan ve başka bir kaleme giren `kalem`; ayrı tip değil |
-| al-sat ürün `ResaleProduct` | bileşen satırı olmayan `kalem` |
+| al-sat ürün `ResaleProduct` | bileşen satırı olmayan `kalem`. **Dikkat:** bu, `al-sat bileşeni` türüyle aynı şey değil — biri reçetenin yokluğu, öteki maliyet sınıfı |
 | sarf malzemesi `Consumable` | `sarf bileşeni` türü |
 | ürün ambalajı `ProductPackaging` | `üretim bileşeni` türü — satılan şeyin parçası |
 | sevkiyat ambalajı `ShippingPackaging` | `sarf bileşeni` türü — tek kaleme bağlanamaz |
+
+#### Hareket türleri
+
+`MovementKind`. Hareketin niçin doğduğunu söyler; yönünü de türü belirler.
+
+| Tür | Kodda | Yön | Nereden doğar |
+|---|---|---|---|
+| açılış | `Opening` | giriş | Kalem açılırken başlangıç miktarı girilirse |
+| mal girişi | `GoodsReceipt` | giriş | Mal Girişi fişi |
+| çıkış | `Issue` | çıkış | Çıkış fişi |
+| fire | `Scrap` | çıkış | Fire fişi |
+| sayım | `CountAdjustment` | iki yön | Sayım fişi; fark kadar yazılır |
+| üretim girişi | `ProductionOutput` | giriş | Mal Girişi fişinin reçeteli satırı — üretilen kalem |
+| üretim tüketimi | `ProductionConsumption` | çıkış | Aynı satırın reçetesindeki bileşenler |
+| satış | `Sale` | çıkış | Sipariş; elle girilmez |
+| ters kayıt | `Reversal` | kapattığının tersi | Ters hareket ya da ters fiş |
+
+#### Fire ve çıkış sebepleri
+
+`MovementReason`. Kapalı liste; sonunda `diğer` ve yanında serbest not var.
+Kapalı olmasının sebebi fire analizi — serbest metinde aynı sebep beş yazımla
+girilir ve gruplanamaz. `diğer` olmasının sebebi ise listede olmayan bir
+sebebin kaydı engellememesi.
+
+| Fiş türü | Sebepler |
+|---|---|
+| fire | yırtık `Torn` · bozuk `Defective` · makine hatası `MachineFault` · son kullanma `Expired` · diğer `Other` |
+| çıkış | numune `Sample` · iç kullanım `InternalUse` · hasar `Damaged` · diğer `Other` |
+
+`diğer` seçilirse serbest not zorunludur; listedeki bir sebep seçilirse not
+istenmez.
 
 ### Listeleme
 
@@ -158,6 +245,11 @@ Eski `Katalog` ve `Stok` listelerinden sekiz terim düştü. Nereye gittikleri:
 | onay süreci | `ApprovalProcess` | İlanın kanal tarafından incelendiği aşama |
 | revize | `RevisionRequired` | İlanın düzeltilip yeniden gönderilmesini gerektiren onaylanmama hâli |
 | satışa kapatma | `Delisting` | İlanın satıştan çıkarılması; bir kısmı geri alınabiliyor |
+| kanal yayını | `ChannelPublication` | Bir varyantın bir kanala hangi değerlerle gideceği: barkod, satıcı kodu, fiyatlar, stok, KDV. Her alan ya ortaktan türetilmiştir ya elle yazılmıştır |
+| türetilmiş değer | `DerivedValue` | Ortak değerden kanalın kuralıyla hesaplanmış alan. Ortak değer değişince yeniden hesaplanır |
+| elle yazılmış değer | `OverriddenValue` | Kullanıcının o kanal için ayrıca yazdığı alan. Ortak değer değişse de korunur |
+| aktarım şablonu | `TransferTemplate` | Bir satıcının bir kanalda kullandığı gönderim ayarları: kargo firması, depo adresleri, hazırlık süresi, desi. Satıcı ve kanal başına tanımlanır |
+| varyant ekseni | `VariantAxis` | Kanalın varyant yapan olarak işaretlediği öznitelik; beden, renk, numara gibi. Kanal başına ve kategori başına değişir |
 
 ### Sipariş
 

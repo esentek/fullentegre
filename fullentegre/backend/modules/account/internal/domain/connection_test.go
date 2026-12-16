@@ -11,7 +11,7 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
-func TestNewConnectionGecerli(t *testing.T) {
+func TestNewConnectionStartsUntested(t *testing.T) {
 	c, err := domain.NewConnection("c1", "p1", domain.PlatformTrendyol, []byte("encrypted"))
 	if err != nil {
 		t.Fatalf("geçerli bağlantı oluşturulamadı: %v", err)
@@ -27,9 +27,9 @@ func TestNewConnectionGecerli(t *testing.T) {
 	}
 }
 
-func TestNewConnectionBosAlanlar(t *testing.T) {
-	durumlar := []struct {
-		ad                string
+func TestNewConnectionRejectsEmptyFields(t *testing.T) {
+	cases := []struct {
+		name              string
 		id                domain.ConnectionID
 		businessPartnerID string
 		platform          domain.Platform
@@ -39,8 +39,8 @@ func TestNewConnectionBosAlanlar(t *testing.T) {
 		{"boş iş ortağı", "c1", "", domain.PlatformTrendyol, []byte("x")},
 		{"boş creds", "c1", "p1", domain.PlatformTrendyol, nil},
 	}
-	for _, d := range durumlar {
-		t.Run(d.ad, func(t *testing.T) {
+	for _, d := range cases {
+		t.Run(d.name, func(t *testing.T) {
 			_, err := domain.NewConnection(d.id, d.businessPartnerID, d.platform, d.creds)
 			if !apperr.IsInvalid(err) {
 				t.Errorf("KindInvalid beklendi: %v", err)
@@ -49,14 +49,14 @@ func TestNewConnectionBosAlanlar(t *testing.T) {
 	}
 }
 
-func TestNewConnectionGecersizPlatform(t *testing.T) {
+func TestNewConnectionRejectsUnknownPlatform(t *testing.T) {
 	_, err := domain.NewConnection("c1", "p1", domain.Platform("bilinmeyen"), []byte("x"))
 	if !apperr.IsInvalid(err) {
 		t.Errorf("geçersiz platform için KindInvalid beklendi: %v", err)
 	}
 }
 
-func TestNewConnectionComingSoon(t *testing.T) {
+func TestNewConnectionRejectsComingSoonPlatform(t *testing.T) {
 	_, err := domain.NewConnection("c1", "p1", domain.PlatformAmazon, []byte("x"))
 	if !apperr.IsInvalid(err) {
 		t.Errorf("coming soon platform için KindInvalid beklendi: %v", err)
@@ -81,7 +81,7 @@ func TestUpdateCredentials(t *testing.T) {
 	}
 }
 
-func TestUpdateCredentialsBosReddi(t *testing.T) {
+func TestUpdateCredentialsRejectsEmpty(t *testing.T) {
 	c, _ := domain.NewConnection("c1", "p1", domain.PlatformN11, []byte("old"))
 	err := c.UpdateCredentials(nil)
 	if !apperr.IsInvalid(err) {
@@ -114,7 +114,7 @@ func TestPlatformFields(t *testing.T) {
 
 // Fields bir kopya döndürmeli: çağıran diziyi bozarsa içteki tanım
 // etkilenmemeli.
-func TestPlatformFieldsKopyaDonuyor(t *testing.T) {
+func TestPlatformFieldsReturnsCopy(t *testing.T) {
 	a := domain.PlatformN11.Fields()
 	a[0].Label = "bozuldu"
 
@@ -124,7 +124,7 @@ func TestPlatformFieldsKopyaDonuyor(t *testing.T) {
 	}
 }
 
-func TestPlatformGizliVeZorunluAlanlar(t *testing.T) {
+func TestPlatformMarksSecretAndRequiredFields(t *testing.T) {
 	for _, f := range domain.PlatformTrendyol.Fields() {
 		switch f.Key {
 		case "api_key", "api_secret":
@@ -149,14 +149,14 @@ func TestPlatformGizliVeZorunluAlanlar(t *testing.T) {
 		}
 	}
 
-	zorunlu := domain.PlatformTrendyol.RequiredFields()
-	if len(zorunlu) != 3 {
-		t.Errorf("Trendyol'da 3 zorunlu alan beklenir, %d döndü: %v", len(zorunlu), zorunlu)
+	required := domain.PlatformTrendyol.RequiredFields()
+	if len(required) != 3 {
+		t.Errorf("Trendyol'da 3 zorunlu alan beklenir, %d döndü: %v", len(required), required)
 	}
 }
 
 func TestPlatformAvailability(t *testing.T) {
-	durumlar := map[domain.Platform]domain.Availability{
+	cases := map[domain.Platform]domain.Availability{
 		domain.PlatformTrendyol:    domain.AvailabilityReady,
 		domain.PlatformHepsiburada: domain.AvailabilityReady,
 		domain.PlatformN11:         domain.AvailabilityReady,
@@ -169,12 +169,12 @@ func TestPlatformAvailability(t *testing.T) {
 		domain.PlatformIdeaSoft: domain.AvailabilityDeferred,
 	}
 
-	for p, beklenen := range durumlar {
-		if got := p.Availability(); got != beklenen {
-			t.Errorf("%s: %s beklenir, %s geldi", p, beklenen, got)
+	for p, want := range cases {
+		if got := p.Availability(); got != want {
+			t.Errorf("%s: %s beklenir, %s geldi", p, want, got)
 		}
-		if canConnect := p.CanConnect(); canConnect != (beklenen == domain.AvailabilityReady) {
-			t.Errorf("%s: CanConnect %v beklenir", p, beklenen == domain.AvailabilityReady)
+		if canConnect := p.CanConnect(); canConnect != (want == domain.AvailabilityReady) {
+			t.Errorf("%s: CanConnect %v beklenir", p, want == domain.AvailabilityReady)
 		}
 	}
 }
@@ -193,7 +193,7 @@ func TestPlatformIsComingSoon(t *testing.T) {
 	}
 }
 
-func TestPlatformYonlendirmeMetni(t *testing.T) {
+func TestConnectablePlatformsHaveCredentialGuide(t *testing.T) {
 	// Bağlantı kurulabilen her platformun yönlendirmesi olmalı; kullanıcı
 	// anahtarı nereden alacağını aramak zorunda kalmamalı.
 	for _, p := range domain.AllPlatforms() {
@@ -206,7 +206,7 @@ func TestPlatformYonlendirmeMetni(t *testing.T) {
 	}
 }
 
-func TestBaglantiKesme(t *testing.T) {
+func TestDisconnectKeepsCredentials(t *testing.T) {
 	c, err := domain.NewConnection("c1", "p1", domain.PlatformTrendyol, []byte("sifreli"))
 	if err != nil {
 		t.Fatalf("bağlantı kurulamadı: %v", err)
@@ -230,7 +230,7 @@ func TestBaglantiKesme(t *testing.T) {
 	}
 }
 
-func TestDurumGecisleri(t *testing.T) {
+func TestConnectionStatusTransitions(t *testing.T) {
 	c, err := domain.NewConnection("c1", "p1", domain.PlatformN11, []byte("sifreli"))
 	if err != nil {
 		t.Fatalf("bağlantı kurulamadı: %v", err)
@@ -276,7 +276,7 @@ func TestValidStatus(t *testing.T) {
 
 // Bağlantı kurulamayan platformlar iki ayrı kodla reddedilmeli; kullanıcıya
 // söylenecek şey farklı.
-func TestBaglanamayanPlatformlar(t *testing.T) {
+func TestNewConnectionRejectsUnconnectablePlatforms(t *testing.T) {
 	_, err := domain.NewConnection("c1", "p1", domain.PlatformAmazon, []byte("x"))
 	if !apperr.IsInvalid(err) {
 		t.Fatalf("Amazon reddedilmeli: %v", err)
@@ -293,43 +293,43 @@ func TestBaglanamayanPlatformlar(t *testing.T) {
 // Trendyol entegratör adının alfanumerik ve en fazla 30 karakter olmasını
 // şart koşuyor. Kural burada uygulanmazsa pazaryeri 403 döner ve kullanıcı
 // "bilgileriniz yanlış" sanır — oysa yanlış olan tek bir alanın biçimi.
-func TestTrendyolEntegratorAdiBicimi(t *testing.T) {
-	gecerli := []string{
+func TestTrendyolValidatesIntegratorNameFormat(t *testing.T) {
+	validNames := []string{
 		"",               // boş serbest: SelfIntegration gönderilir
 		"YazanTeknoloji", // tipik kullanım
 		"Abc123",         // harf + rakam
 		"A",              // tek karakter
 	}
-	for _, ad := range gecerli {
+	for _, name := range validNames {
 		creds := map[string]string{
 			"supplier_id": "1", "api_key": "k", "api_secret": "s",
-			"integrator_name": ad,
+			"integrator_name": name,
 		}
 		if err := domain.PlatformTrendyol.ValidateCredentials(creds); err != nil {
-			t.Errorf("%q kabul edilmeliydi: %v", ad, err)
+			t.Errorf("%q kabul edilmeliydi: %v", name, err)
 		}
 	}
 
-	gecersiz := map[string]string{
+	invalidNames := map[string]string{
 		"bosluk":              "Yazan Teknoloji",
 		"turkce karakter":     "YazanTeknolojiŞ",
 		"tire":                "Yazan-Teknoloji",
 		"nokta":               "Yazan.Teknoloji",
 		"30 karakterden uzun": "AbcdefghijAbcdefghijAbcdefghijA",
 	}
-	for ad, deger := range gecersiz {
+	for name, value := range invalidNames {
 		creds := map[string]string{
 			"supplier_id": "1", "api_key": "k", "api_secret": "s",
-			"integrator_name": deger,
+			"integrator_name": value,
 		}
 		if err := domain.PlatformTrendyol.ValidateCredentials(creds); !apperr.IsInvalid(err) {
-			t.Errorf("%s (%q) reddedilmeliydi: %v", ad, deger, err)
+			t.Errorf("%s (%q) reddedilmeliydi: %v", name, value, err)
 		}
 	}
 }
 
 // Biçim kuralı olmayan platformlar her değeri kabul etmeli.
-func TestKuralsizPlatformDogrulamasi(t *testing.T) {
+func TestPlatformsWithoutFormatRulesAcceptAnyValue(t *testing.T) {
 	for _, p := range []domain.Platform{
 		domain.PlatformN11, domain.PlatformPazarama, domain.PlatformKargonomi,
 	} {

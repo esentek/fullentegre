@@ -13,7 +13,7 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
-func yeniManager(t *testing.T) *Manager {
+func newTestManager(t *testing.T) *Manager {
 	t.Helper()
 	m, err := NewManager("test-gizli-anahtar", 15*time.Minute, 168*time.Hour)
 	if err != nil {
@@ -22,14 +22,14 @@ func yeniManager(t *testing.T) *Manager {
 	return m
 }
 
-func TestNewManagerBosAnahtar(t *testing.T) {
+func TestNewManagerRejectsEmptySecret(t *testing.T) {
 	if _, err := NewManager("", time.Minute, time.Hour); err == nil {
 		t.Error("boş anahtarla hata beklendi")
 	}
 }
 
-func TestGecerliAccessDogrulama(t *testing.T) {
-	m := yeniManager(t)
+func TestVerifiesValidAccessToken(t *testing.T) {
+	m := newTestManager(t)
 
 	iss, err := m.IssueAccess("u1", "admin")
 	if err != nil {
@@ -51,8 +51,8 @@ func TestGecerliAccessDogrulama(t *testing.T) {
 	}
 }
 
-func TestRefreshRolTasimaz(t *testing.T) {
-	m := yeniManager(t)
+func TestRefreshTokenCarriesNoRole(t *testing.T) {
+	m := newTestManager(t)
 	iss, _ := m.IssueRefresh("u1")
 	claims, err := m.Verify(iss.Token, TypeRefresh)
 	if err != nil {
@@ -63,8 +63,8 @@ func TestRefreshRolTasimaz(t *testing.T) {
 	}
 }
 
-func TestYanlisTurReddi(t *testing.T) {
-	m := yeniManager(t)
+func TestRejectsWrongTokenType(t *testing.T) {
+	m := newTestManager(t)
 
 	// Access üretip refresh olarak doğrulamaya çalış: reddedilmeli.
 	acc, _ := m.IssueAccess("u1", "depo")
@@ -79,26 +79,37 @@ func TestYanlisTurReddi(t *testing.T) {
 	}
 }
 
-func TestBozukImzaReddi(t *testing.T) {
-	m := yeniManager(t)
+func TestRejectsTamperedSignature(t *testing.T) {
+	m := newTestManager(t)
 	iss, _ := m.IssueAccess("u1", "admin")
 
-	// Son karakteri değiştirerek imzayı boz.
-	bozuk := iss.Token[:len(iss.Token)-1] + "X"
-	if _, err := m.Verify(bozuk, TypeAccess); !apperr.IsUnauthorized(err) {
+	// Son karakteri BAŞKA BİR karakterle değiştirerek imzayı boz.
+	//
+	// SABİT HARF YETMİYOR: son karakterin kendisi 'X' olabiliyor
+	// (base64url alfabesinde var) ve o koşularda jeton hiç bozulmuyor,
+	// doğrulama haklı olarak geçiyor, test "bozuk imzalı jeton kabul
+	// edildi" diye düşüyordu. Altmış dörtte bir ihtimalle düşen bir
+	// test, gerçek bir imza açığıyla karışıyor.
+	son := iss.Token[len(iss.Token)-1]
+	yeni := byte('X')
+	if son == yeni {
+		yeni = 'Y'
+	}
+	tampered := iss.Token[:len(iss.Token)-1] + string(yeni)
+	if _, err := m.Verify(tampered, TypeAccess); !apperr.IsUnauthorized(err) {
 		t.Errorf("bozuk imzalı jeton kabul edildi: %v", err)
 	}
 
 	// Başka anahtarla imzalanmış jeton da reddedilmeli.
-	baska, _ := NewManager("baska-anahtar", time.Minute, time.Hour)
-	yabanci, _ := baska.IssueAccess("u1", "admin")
-	if _, err := m.Verify(yabanci.Token, TypeAccess); !apperr.IsUnauthorized(err) {
+	otherManager, _ := NewManager("baska-anahtar", time.Minute, time.Hour)
+	foreign, _ := otherManager.IssueAccess("u1", "admin")
+	if _, err := m.Verify(foreign.Token, TypeAccess); !apperr.IsUnauthorized(err) {
 		t.Errorf("yabancı anahtarla imzalanmış jeton kabul edildi: %v", err)
 	}
 }
 
-func TestSuresiDolmusReddi(t *testing.T) {
-	m := yeniManager(t)
+func TestRejectsExpiredToken(t *testing.T) {
+	m := newTestManager(t)
 
 	// Jetonu 2 saat önce üretilmiş gibi göster: access 15 dk ömürlü, dolmuş olur.
 	m.now = func() time.Time { return time.Now().Add(-2 * time.Hour) }
@@ -114,8 +125,8 @@ func TestSuresiDolmusReddi(t *testing.T) {
 // HS256 dışı algoritma reddi: "none" algoritmasıyla imzasız bir jeton üretip
 // doğrulamaya çalış. Kütüphane yalnız HS256'ya izin verdiği için reddetmeli
 // (algoritma karışması savunması, ADR-0039).
-func TestHS256DisiAlgoritmaReddi(t *testing.T) {
-	m := yeniManager(t)
+func TestRejectsNonHS256Algorithm(t *testing.T) {
+	m := newTestManager(t)
 
 	claims := Claims{
 		Tok: TypeAccess,
@@ -127,13 +138,13 @@ func TestHS256DisiAlgoritmaReddi(t *testing.T) {
 	}
 	// "none" ile imzasız jeton. jwt.UnsafeAllowNoneSignatureType, kütüphanenin
 	// bilerek imzasız üretim için istediği özel değer.
-	imzasiz, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).
+	unsigned, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).
 		SignedString(jwt.UnsafeAllowNoneSignatureType)
 	if err != nil {
 		t.Fatalf("test jetonu üretilemedi: %v", err)
 	}
 
-	if _, err := m.Verify(imzasiz, TypeAccess); !apperr.IsUnauthorized(err) {
+	if _, err := m.Verify(unsigned, TypeAccess); !apperr.IsUnauthorized(err) {
 		t.Errorf("imzasız (alg=none) jeton kabul edildi: %v", err)
 	}
 }

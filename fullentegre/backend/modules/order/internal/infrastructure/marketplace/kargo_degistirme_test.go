@@ -17,10 +17,10 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
-func kargoPaketi(t *testing.T, mp domain.Marketplace, pkgNo, carrier string) (*domain.Order, *domain.Package) {
+func carrierPackage(t *testing.T, mp domain.Marketplace, pkgNo, carrier string) (*domain.Order, *domain.Package) {
 	t.Helper()
 	o, err := domain.NewOrder("o1", "satici-1", domain.ChannelMarketplace,
-		mp, "SIP-1", domain.Customer{FullName: "Ali"}, testPencere().Until)
+		mp, "SIP-1", domain.Customer{FullName: "Ali"}, testWindow().Until)
 	if err != nil {
 		t.Fatalf("sipariş kurulamadı: %v", err)
 	}
@@ -40,8 +40,8 @@ func kargoPaketi(t *testing.T, mp domain.Marketplace, pkgNo, carrier string) (*d
 // Trendyol bekleme süresini 429 ile değil 409 + RTE003 ile bildiriyor.
 // Durum koduna bakmak yetmiyor: diğer 409'lar "bu firma kabul edilmedi"
 // demek ve kullanıcı BAŞKA FİRMA seçmeli, beklememeli.
-func TestTrendyolSogumaSuresiAyriMesajVeriyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestTrendyolReportsCooldownSeparately(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`{"errors":[{"code":"RTE003",` +
 			`"message":"You have recently made partner change."}]}`))
@@ -49,26 +49,26 @@ func TestTrendyolSogumaSuresiAyriMesajVeriyor(t *testing.T) {
 
 	ty := NewTrendyol(c)
 	ty.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Trendyol, "9900000001", "Trendyol Express")
+	o, p := carrierPackage(t, domain.Trendyol, "9900000001", "Trendyol Express")
 
 	err := ty.ChangeCarrier(context.Background(), tyCreds(), o, p,
 		application.CargoCarrier{Code: "SURATMP", Name: "Sürat Kargo"})
 	if err == nil {
 		t.Fatal("soğuma süresi hatası dönmeliydi")
 	}
-	if kod := apperr.CodeOf(err); kod != kargoCokSik {
+	if code := apperr.CodeOf(err); code != changeTooSoonCode {
 		t.Errorf("hata kodu %q olmalı, %q geldi; kullanıcı beklemesi "+
-			"gerekirken firma değiştirir", kargoCokSik, kod)
+			"gerekirken firma değiştirir", changeTooSoonCode, code)
 	}
-	mesaj := apperr.MessageOf(err)
-	if !strings.Contains(mesaj, "5 dakika") {
-		t.Errorf("mesaj bekleme süresini söylemeli: %q", mesaj)
+	message := apperr.MessageOf(err)
+	if !strings.Contains(message, "5 dakika") {
+		t.Errorf("mesaj bekleme süresini söylemeli: %q", message)
 	}
 }
 
 // Diğer 409'lar RED: kullanıcı başka firma seçmeli.
-func TestTrendyolRedAyriMesajVeriyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestTrendyolReportsRejectionSeparately(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`{"errors":[{"code":"CPE002",` +
 			`"message":"Cargo provider cannot be changed for this order"}]}`))
@@ -76,45 +76,45 @@ func TestTrendyolRedAyriMesajVeriyor(t *testing.T) {
 
 	ty := NewTrendyol(c)
 	ty.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Trendyol, "9900000001", "Trendyol Express")
+	o, p := carrierPackage(t, domain.Trendyol, "9900000001", "Trendyol Express")
 
 	err := ty.ChangeCarrier(context.Background(), tyCreds(), o, p,
 		application.CargoCarrier{Code: "SURATMP", Name: "Sürat Kargo"})
 	if err == nil {
 		t.Fatal("red hatası dönmeliydi")
 	}
-	if kod := apperr.CodeOf(err); kod != kargoReddedildi {
-		t.Errorf("hata kodu %q olmalı, %q geldi", kargoReddedildi, kod)
+	if code := apperr.CodeOf(err); code != carrierRejectedCode {
+		t.Errorf("hata kodu %q olmalı, %q geldi", carrierRejectedCode, code)
 	}
-	if mesaj := apperr.MessageOf(err); !strings.Contains(mesaj, "Trendyol") {
-		t.Errorf("mesaj hangi pazaryerinin reddettiğini söylemeli: %q", mesaj)
+	if message := apperr.MessageOf(err); !strings.Contains(message, "Trendyol") {
+		t.Errorf("mesaj hangi pazaryerinin reddettiğini söylemeli: %q", message)
 	}
 }
 
 // Başarılı değişiklikte hata dönmüyor ve doğru uç çağrılıyor.
-func TestTrendyolTasiyiciDegistirme(t *testing.T) {
-	var yol, govde string
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		yol = r.URL.Path
+func TestTrendyolChangesCarrier(t *testing.T) {
+	var path, body string
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
 		b := make([]byte, r.ContentLength)
 		_, _ = r.Body.Read(b)
-		govde = string(b)
+		body = string(b)
 		w.WriteHeader(http.StatusOK)
 	})
 
 	ty := NewTrendyol(c)
 	ty.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Trendyol, "9900000001", "Trendyol Express")
+	o, p := carrierPackage(t, domain.Trendyol, "9900000001", "Trendyol Express")
 
 	if err := ty.ChangeCarrier(context.Background(), tyCreds(), o, p,
 		application.CargoCarrier{Code: "SURATMP", Name: "Sürat Kargo"}); err != nil {
 		t.Fatalf("değiştirme hatası: %v", err)
 	}
-	if !strings.HasSuffix(yol, "/shipment-packages/9900000001/cargo-providers") {
-		t.Errorf("yanlış uç: %s", yol)
+	if !strings.HasSuffix(path, "/shipment-packages/9900000001/cargo-providers") {
+		t.Errorf("yanlış uç: %s", path)
 	}
-	if !strings.Contains(govde, `"cargoProvider"`) || !strings.Contains(govde, "SURATMP") {
-		t.Errorf("gövde cargoProvider taşımalı: %s", govde)
+	if !strings.Contains(body, `"cargoProvider"`) || !strings.Contains(body, "SURATMP") {
+		t.Errorf("gövde cargoProvider taşımalı: %s", body)
 	}
 }
 
@@ -123,34 +123,34 @@ func TestTrendyolTasiyiciDegistirme(t *testing.T) {
 // Trendyol çekme yanıtında "Sürat Kargo Marketplace" gibi son ekli adlar
 // döndürüyor; tam eşleşme arayınca hiçbir firma mevcut işaretlenmiyordu
 // ve kullanıcı aynı firmayı seçip soğuma süresini boşa harcıyordu.
-func TestTrendyolMevcutFirmaIsaretleniyor(t *testing.T) {
-	ty := NewTrendyol(dogrudan{})
-	o, p := kargoPaketi(t, domain.Trendyol, "1", "Sürat Kargo Marketplace")
+func TestTrendyolMarksCurrentCarrierInList(t *testing.T) {
+	ty := NewTrendyol(directClient{})
+	o, p := carrierPackage(t, domain.Trendyol, "1", "Sürat Kargo Marketplace")
 
 	list, err := ty.AvailableCarriers(context.Background(), tyCreds(), o, p)
 	if err != nil {
 		t.Fatalf("listeleme hatası: %v", err)
 	}
 
-	var mevcut int
+	var current int
 	for _, c := range list {
 		if c.Current {
-			mevcut++
+			current++
 			if c.Code != "SURATMP" {
 				t.Errorf("yanlış firma mevcut işaretlendi: %s", c.Code)
 			}
 		}
 	}
-	if mevcut != 1 {
-		t.Errorf("tam bir firma mevcut işaretlenmeli, %d işaretlendi", mevcut)
+	if current != 1 {
+		t.Errorf("tam bir firma mevcut işaretlenmeli, %d işaretlendi", current)
 	}
 }
 
 // Trendyol Express listede olmalı: ürün arama ucu onu çoğu hesapta
 // döndürmüyor, kullanıcı en çok onu arıyor.
-func TestTrendyolExpressListedeVar(t *testing.T) {
-	ty := NewTrendyol(dogrudan{})
-	o, p := kargoPaketi(t, domain.Trendyol, "1", "Aras Kargo")
+func TestTrendyolExpressIsInCarrierList(t *testing.T) {
+	ty := NewTrendyol(directClient{})
+	o, p := carrierPackage(t, domain.Trendyol, "1", "Aras Kargo")
 
 	list, _ := ty.AvailableCarriers(context.Background(), tyCreds(), o, p)
 	for _, c := range list {
@@ -162,24 +162,24 @@ func TestTrendyolExpressListedeVar(t *testing.T) {
 }
 
 // HEPSİBURADA LİSTEYİ PAZARYERİNDEN ALIYOR; uydurmuyor.
-func TestHepsiburadaFirmalariPazaryerindenAliyor(t *testing.T) {
-	var yol string
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		yol = r.URL.Path
+func TestHepsiburadaFetchesCarriersFromMarketplace(t *testing.T) {
+	var path string
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
 		_, _ = w.Write([]byte(`[{"shortName":"ARAS","name":"Aras Kargo"},
 			{"shortName":"SURAT","name":"Sürat Kargo"}]`))
 	})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Hepsiburada, "PK-1", "Aras Kargo")
+	o, p := carrierPackage(t, domain.Hepsiburada, "PK-1", "Aras Kargo")
 
 	list, err := hb.AvailableCarriers(context.Background(), hbCreds(), o, p)
 	if err != nil {
 		t.Fatalf("listeleme hatası: %v", err)
 	}
-	if !strings.HasSuffix(yol, "/packagenumber/PK-1/changablecargocompanies") {
-		t.Errorf("yanlış uç: %s", yol)
+	if !strings.HasSuffix(path, "/packagenumber/PK-1/changablecargocompanies") {
+		t.Errorf("yanlış uç: %s", path)
 	}
 	if len(list) != 2 {
 		t.Fatalf("iki firma beklenir, %d geldi", len(list))
@@ -190,57 +190,57 @@ func TestHepsiburadaFirmalariPazaryerindenAliyor(t *testing.T) {
 }
 
 // Hepsiburada 409: statü uygun değil → RED (bekleme değil).
-func TestHepsiburadaRedMesaji(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaReportsRejection(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 	})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Hepsiburada, "PK-1", "Aras Kargo")
+	o, p := carrierPackage(t, domain.Hepsiburada, "PK-1", "Aras Kargo")
 
 	err := hb.ChangeCarrier(context.Background(), hbCreds(), o, p,
 		application.CargoCarrier{Code: "SURAT", Name: "Sürat Kargo"})
-	if kod := apperr.CodeOf(err); kod != kargoReddedildi {
-		t.Errorf("409 red olmalı, %q geldi", kod)
+	if code := apperr.CodeOf(err); code != carrierRejectedCode {
+		t.Errorf("409 red olmalı, %q geldi", code)
 	}
 }
 
 // Ağa ulaşılamazsa AYRI mesaj: kullanıcı ne firma değiştirmeli ne de
 // belirli bir süre beklemeli.
-func TestUlasilamadiAyriMesaj(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {})
+func TestReportsNetworkFailureSeparately(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {})
 	s.Close() // sunucu kapalı: bağlantı kurulamayacak
 
 	ty := NewTrendyol(c)
 	ty.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Trendyol, "1", "Aras Kargo")
+	o, p := carrierPackage(t, domain.Trendyol, "1", "Aras Kargo")
 
 	err := ty.ChangeCarrier(context.Background(), tyCreds(), o, p,
 		application.CargoCarrier{Code: "SURATMP"})
-	if kod := apperr.CodeOf(err); kod != kargoUlasilamadi {
-		t.Errorf("ulaşılamadı kodu beklenir, %q geldi", kod)
+	if code := apperr.CodeOf(err); code != unreachableCode {
+		t.Errorf("ulaşılamadı kodu beklenir, %q geldi", code)
 	}
 }
 
 // N11 BU PORTU UYGULAMIYOR. Orada kargo firması ayrı bir işlem değil.
-func TestN11TasiyiciPortunuUygulamiyor(t *testing.T) {
-	var n any = NewN11(dogrudan{})
+func TestN11DoesNotImplementCarrierChange(t *testing.T) {
+	var n any = NewN11(directClient{})
 	if _, ok := n.(application.CargoCarrierChanger); ok {
 		t.Error("N11 taşıyıcı değiştirme portunu uygulamamalı; orada kargo " +
 			"firması toplama talebinin bir alanı, ayrı işlem değil")
 	}
-	if NewN11(dogrudan{}).Capabilities().CarrierChangeSupported {
+	if NewN11(directClient{}).Capabilities().CarrierChangeSupported {
 		t.Error("N11 beyanında taşıyıcı değiştirme kapalı olmalı")
 	}
 }
 
 // Üç pazaryeri portu uyguluyor ve beyanları açık.
-func TestUcPazaryeriTasiyiciDegistiriyor(t *testing.T) {
+func TestThreeMarketplacesSupportCarrierChange(t *testing.T) {
 	for _, c := range []application.Capabilities{
-		NewTrendyol(dogrudan{}).Capabilities(),
-		NewHepsiburada(dogrudan{}).Capabilities(),
-		NewPazarama(dogrudan{}).Capabilities(),
+		NewTrendyol(directClient{}).Capabilities(),
+		NewHepsiburada(directClient{}).Capabilities(),
+		NewPazarama(directClient{}).Capabilities(),
 	} {
 		if !c.CarrierChangeSupported {
 			t.Errorf("%s beyanında taşıyıcı değiştirme açık olmalı", c.Marketplace)
@@ -261,13 +261,13 @@ func TestUcPazaryeriTasiyiciDegistiriyor(t *testing.T) {
 
 // --- Hepsiburada: iki ayrı servis ---
 
-// kargoPaketiKalemli, paket numarası OLMAYAN paket kurar (Hepsiburada'da
+// carrierPackageWithoutNumber, paket numarası OLMAYAN paket kurar (Hepsiburada'da
 // paketlenmemiş sipariş böyle).
-func kargoPaketiKalemli(t *testing.T, lineID string) (*domain.Order, *domain.Package) {
+func carrierPackageWithoutNumber(t *testing.T, lineID string) (*domain.Order, *domain.Package) {
 	t.Helper()
 	o, _ := domain.NewOrder("o1", "satici-1", domain.ChannelMarketplace,
 		domain.Hepsiburada, "SIP-1", domain.Customer{FullName: "Ali"},
-		testPencere().Until)
+		testWindow().Until)
 	l, _ := domain.NewOrderLine(lineID, "Ürün", "B1", "S1", 1, 10000, "TRY", "")
 	p, _ := domain.NewPackage("p1", o.ID(), domain.StatusNew, []domain.OrderLine{l})
 	// AssignCargo ÇAĞRILMIYOR: paket henüz Hepsiburada'da yok.
@@ -283,16 +283,16 @@ func kargoPaketiKalemli(t *testing.T, lineID string) (*domain.Order, *domain.Pac
 //
 // Canlıda bu eksikti: "paketin Hepsiburada paket numarası yok" hatası
 // veriyordu, oysa Hepsiburada o siparişte değişikliğe izin veriyor.
-func TestHepsiburadaPaketsizSipariskteKalemUcu(t *testing.T) {
-	var yol string
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		yol = r.URL.Path
+func TestHepsiburadaUsesLineEndpointForUnpackedOrder(t *testing.T) {
+	var path string
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
 		_, _ = w.Write([]byte(`[{"shortName":"YK","name":"Yurtiçi Kargo"}]`))
 	})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	o, p := kargoPaketiKalemli(t, "LI-777")
+	o, p := carrierPackageWithoutNumber(t, "LI-777")
 
 	list, err := hb.AvailableCarriers(context.Background(), hbCreds(), o, p)
 	if err != nil {
@@ -301,51 +301,51 @@ func TestHepsiburadaPaketsizSipariskteKalemUcu(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("bir firma beklenir, %d geldi", len(list))
 	}
-	if !strings.Contains(yol, "/delivery/changeablecargocompanies/") ||
-		!strings.Contains(yol, "/orderlineid/LI-777") {
-		t.Errorf("kalem ucu kullanılmalı, %s çağrıldı", yol)
+	if !strings.Contains(path, "/delivery/changeablecargocompanies/") ||
+		!strings.Contains(path, "/orderlineid/LI-777") {
+		t.Errorf("kalem ucu kullanılmalı, %s çağrıldı", path)
 	}
 }
 
-func TestHepsiburadaPaketsizSipariskteKalemUcuyleDegistirme(t *testing.T) {
-	var yol string
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		yol = r.URL.Path
+func TestHepsiburadaChangesCarrierViaLineEndpoint(t *testing.T) {
+	var path string
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
 		w.WriteHeader(http.StatusNoContent)
 	})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	o, p := kargoPaketiKalemli(t, "LI-777")
+	o, p := carrierPackageWithoutNumber(t, "LI-777")
 
 	if err := hb.ChangeCarrier(context.Background(), hbCreds(), o, p,
 		application.CargoCarrier{Code: "YK", Name: "Yurtiçi Kargo"}); err != nil {
 		t.Fatalf("paketlenmemiş siparişte de değiştirilebilmeli: %v", err)
 	}
-	if !strings.Contains(yol, "/lineitems/") ||
-		!strings.Contains(yol, "/orderlineid/LI-777/cargocompany") {
-		t.Errorf("kalem değiştirme ucu kullanılmalı, %s çağrıldı", yol)
+	if !strings.Contains(path, "/lineitems/") ||
+		!strings.Contains(path, "/orderlineid/LI-777/cargocompany") {
+		t.Errorf("kalem değiştirme ucu kullanılmalı, %s çağrıldı", path)
 	}
 }
 
 // Paketlenmiş siparişte PAKET ucu kullanılıyor.
-func TestHepsiburadaPaketliSipariskteDPaketUcu(t *testing.T) {
-	var yol string
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
-		yol = r.URL.Path
+func TestHepsiburadaUsesPackageEndpointForPackedOrder(t *testing.T) {
+	var path string
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
 		w.WriteHeader(http.StatusNoContent)
 	})
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Hepsiburada, "PK-500", "Aras Kargo")
+	o, p := carrierPackage(t, domain.Hepsiburada, "PK-500", "Aras Kargo")
 
 	if err := hb.ChangeCarrier(context.Background(), hbCreds(), o, p,
 		application.CargoCarrier{Code: "YK"}); err != nil {
 		t.Fatalf("değiştirme hatası: %v", err)
 	}
-	if !strings.Contains(yol, "/packagenumber/PK-500/changecargocompany") {
-		t.Errorf("paket ucu kullanılmalı, %s çağrıldı", yol)
+	if !strings.Contains(path, "/packagenumber/PK-500/changecargocompany") {
+		t.Errorf("paket ucu kullanılmalı, %s çağrıldı", path)
 	}
 }
 
@@ -353,10 +353,10 @@ func TestHepsiburadaPaketliSipariskteDPaketUcu(t *testing.T) {
 //
 // Böyle bir paket pazaryerinde eşleştirilemez; sessizce yanlış uca
 // istek atmaktansa kullanıcıya söylenmeli.
-func TestHepsiburadaKimliksizPakette(t *testing.T) {
-	hb := NewHepsiburada(dogrudan{})
+func TestHepsiburadaReturnsErrorWithoutAnyIdentifier(t *testing.T) {
+	hb := NewHepsiburada(directClient{})
 	o, _ := domain.NewOrder("o1", "satici-1", domain.ChannelMarketplace,
-		domain.Hepsiburada, "SIP-1", domain.Customer{}, testPencere().Until)
+		domain.Hepsiburada, "SIP-1", domain.Customer{}, testWindow().Until)
 	// Kalem kimliği BOŞ: ne paket numarası ne kalem kimliği var.
 	l, _ := domain.NewOrderLine("", "Ürün", "B1", "S1", 1, 100, "TRY", "")
 	p, _ := domain.NewPackage("p1", o.ID(), domain.StatusNew, []domain.OrderLine{l})
@@ -381,8 +381,8 @@ func TestHepsiburadaKimliksizPakette(t *testing.T) {
 //
 // Yeni numara okunup yazılmazsa bizim kaydımız ölü bir numarayla kalır
 // ve sonraki işlemler eşleşmez.
-func TestPazaramaYeniPaketNumarasiYaziliyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestPazaramaWritesNewPackageNumber(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":{"customerAddress":"x",
 			"shipmentPackageDtos":[{"packageNumber":"9900000002",
 			"cargoCompanyName":"MNG","cargoCompanyId":"abc"}]}}`))
@@ -390,7 +390,7 @@ func TestPazaramaYeniPaketNumarasiYaziliyor(t *testing.T) {
 
 	pz := NewPazarama(c)
 	pz.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Pazarama, "ESKI-123", "Sürat Kargo")
+	o, p := carrierPackage(t, domain.Pazarama, "ESKI-123", "Sürat Kargo")
 
 	if err := pz.ChangeCarrier(context.Background(),
 		map[string]string{"client_id": "c", "client_secret": "s"},
@@ -405,14 +405,14 @@ func TestPazaramaYeniPaketNumarasiYaziliyor(t *testing.T) {
 }
 
 // Yanıt numara vermezse var olan korunuyor.
-func TestPazaramaNumarasizYanitEskiyiKoruyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestPazaramaKeepsPackageNumberWhenResponseOmitsIt(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":{"shipmentPackageDtos":[]}}`))
 	})
 
 	pz := NewPazarama(c)
 	pz.SetBaseURL(s.URL)
-	o, p := kargoPaketi(t, domain.Pazarama, "ESKI-123", "Sürat Kargo")
+	o, p := carrierPackage(t, domain.Pazarama, "ESKI-123", "Sürat Kargo")
 
 	if err := pz.ChangeCarrier(context.Background(),
 		map[string]string{"client_id": "c", "client_secret": "s"},
@@ -433,8 +433,8 @@ func TestPazaramaNumarasizYanitEskiyiKoruyor(t *testing.T) {
 // oluşuyor. Firma okunmazsa panelde taşıyıcı sütunu boş kalıyor ve kargo
 // değiştirme kutusu "henüz atanmamış" diye açılıyor — oysa pazaryerinde
 // yazılı.
-func TestHepsiburadaPaketlenmedenKargoFirmasiOkunuyor(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaReadsCarrierBeforePacking(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/packages/") {
 			_, _ = w.Write([]byte(`[]`))
 			return
@@ -452,7 +452,7 @@ func TestHepsiburadaPaketlenmedenKargoFirmasiOkunuyor(t *testing.T) {
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
 
-	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, err := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if err != nil {
 		t.Fatalf("çekme hatası: %v", err)
 	}
@@ -472,8 +472,8 @@ func TestHepsiburadaPaketlenmedenKargoFirmasiOkunuyor(t *testing.T) {
 }
 
 // Model gelmezse düz ad alanı yedek.
-func TestHepsiburadaDuzKargoAdiYedek(t *testing.T) {
-	s, c := sunucu(t, func(w http.ResponseWriter, r *http.Request) {
+func TestHepsiburadaFallsBackToPlainCarrierName(t *testing.T) {
+	s, c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/packages/") {
 			_, _ = w.Write([]byte(`[]`))
 			return
@@ -489,7 +489,7 @@ func TestHepsiburadaDuzKargoAdiYedek(t *testing.T) {
 
 	hb := NewHepsiburada(c)
 	hb.SetBaseURL(s.URL)
-	res, _ := hb.Fetch(context.Background(), "satici-1", hbCreds(), testPencere())
+	res, _ := hb.Fetch(context.Background(), "satici-1", hbCreds(), testWindow())
 	if len(res.Orders) == 0 {
 		t.Fatal("sipariş gelmedi")
 	}
@@ -508,8 +508,8 @@ func TestHepsiburadaDuzKargoAdiYedek(t *testing.T) {
 //
 // Bu test kararın sessizce değişmesini engelliyor: biri N11'e bu portu
 // eklerse, önce ucun gerçekten var olduğunu belgelemek zorunda kalacak.
-func TestN11KargoDegistirmeUcuYok(t *testing.T) {
-	caps := NewN11(dogrudan{}).Capabilities()
+func TestN11HasNoCarrierChangeEndpoint(t *testing.T) {
+	caps := NewN11(directClient{}).Capabilities()
 
 	if caps.CarrierChangeSupported {
 		t.Error("N11'de kargo firması değiştirme ucu yok; beyan açılmışsa " +
@@ -519,7 +519,7 @@ func TestN11KargoDegistirmeUcuYok(t *testing.T) {
 		t.Error("desteklenmeyen işlemin durum listesi boş olmalı")
 	}
 
-	var n any = NewN11(dogrudan{})
+	var n any = NewN11(directClient{})
 	if _, ok := n.(application.CargoCarrierChanger); ok {
 		t.Error("N11 portu uygulamamalı: kargo firması orada toplama " +
 			"talebinin bir alanı, ayrı işlem değil")

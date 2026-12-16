@@ -242,7 +242,7 @@ func TestLoginFieldsRequired(t *testing.T) {
 func TestLoginDoesNotLeakUserExistence(t *testing.T) {
 	users := newMockUsers()
 	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleAdmin, true)
-	seedUser(t, users, "u2", "Pasif", "Kisi", "sifre123", domain.RoleDepo, false)
+	seedUser(t, users, "u2", "Pasif", "Kisi", "sifre123", domain.RoleWarehouse, false)
 
 	h := NewLoginHandler(users, &mockAttempts{}, &mockActivity{}, mockHasher{}, &mockTokens{})
 
@@ -252,15 +252,15 @@ func TestLoginDoesNotLeakUserExistence(t *testing.T) {
 		"pasif hesap":       {FirstName: "Pasif", LastName: "Kisi", Password: "sifre123"},
 	}
 
-	for ad, req := range cases {
+	for name, req := range cases {
 		_, err := h.Handle(context.Background(), req)
 		if !apperr.IsUnauthorized(err) {
-			t.Errorf("%s: KindUnauthorized beklendi: %v", ad, err)
+			t.Errorf("%s: KindUnauthorized beklendi: %v", name, err)
 			continue
 		}
 		var ae *apperr.Error
 		if !errors.As(err, &ae) || ae.Code != "login.invalid" {
-			t.Errorf("%s: kod login.invalid olmalı: %v", ad, err)
+			t.Errorf("%s: kod login.invalid olmalı: %v", name, err)
 		}
 	}
 }
@@ -420,7 +420,7 @@ func TestCreateUser(t *testing.T) {
 	h := NewCreateUserHandler(users, mockHasher{})
 
 	res, err := h.Handle(context.Background(), &CreateUserRequest{
-		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleDepo,
+		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleWarehouse,
 	})
 	if err != nil {
 		t.Fatalf("kullanıcı oluşturulamadı: %v", err)
@@ -432,7 +432,7 @@ func TestCreateUser(t *testing.T) {
 		t.Error("yeni kullanıcı aktif olmalı")
 	}
 	// İzin verilmediyse rolün varsayılanı uygulanmalı (ADR-0038).
-	if len(res.Permissions) != len(domain.DefaultPermissions(domain.RoleDepo)) {
+	if len(res.Permissions) != len(domain.DefaultPermissions(domain.RoleWarehouse)) {
 		t.Errorf("varsayılan izinler uygulanmadı: %v", res.Permissions)
 	}
 }
@@ -442,13 +442,13 @@ func TestCreateUserExplicitPermissionsWin(t *testing.T) {
 	h := NewCreateUserHandler(users, mockHasher{})
 
 	res, err := h.Handle(context.Background(), &CreateUserRequest{
-		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleDepo,
-		Permissions: []domain.Permission{domain.PanelSiparisler},
+		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleWarehouse,
+		Permissions: []domain.Permission{domain.PanelOrders},
 	})
 	if err != nil {
 		t.Fatalf("kullanıcı oluşturulamadı: %v", err)
 	}
-	if len(res.Permissions) != 1 || res.Permissions[0] != domain.PanelSiparisler {
+	if len(res.Permissions) != 1 || res.Permissions[0] != domain.PanelOrders {
 		t.Errorf("verilen izinler korunmadı: %v", res.Permissions)
 	}
 }
@@ -457,7 +457,7 @@ func TestCreateUserFieldsRequired(t *testing.T) {
 	h := NewCreateUserHandler(newMockUsers(), mockHasher{})
 
 	_, err := h.Handle(context.Background(), &CreateUserRequest{
-		FirstName: "Yeni", Role: domain.RoleDepo,
+		FirstName: "Yeni", Role: domain.RoleWarehouse,
 	})
 	if !apperr.IsInvalid(err) {
 		t.Errorf("eksik alan KindInvalid döndürmeli: %v", err)
@@ -480,7 +480,7 @@ func TestCreateUserStoresNoPlaintextPassword(t *testing.T) {
 	h := NewCreateUserHandler(users, mockHasher{})
 
 	res, err := h.Handle(context.Background(), &CreateUserRequest{
-		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleDepo,
+		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleWarehouse,
 	})
 	if err != nil {
 		t.Fatalf("kullanıcı oluşturulamadı: %v", err)
@@ -498,28 +498,28 @@ func TestCreateUserStoresNoPlaintextPassword(t *testing.T) {
 
 func TestUpdateUserRole(t *testing.T) {
 	users := newMockUsers()
-	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleDepo, true)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 
 	if _, err := h.Handle(context.Background(), &UpdateUserRequest{
-		ID: "u1", Role: domain.RoleYonetici,
+		ID: "u1", Role: domain.RoleManager,
 	}); err != nil {
 		t.Fatalf("güncellenemedi: %v", err)
 	}
-	if users.rows["u1"].User.Role() != domain.RoleYonetici {
+	if users.rows["u1"].User.Role() != domain.RoleManager {
 		t.Errorf("rol değişmedi: %s", users.rows["u1"].User.Role())
 	}
 }
 
 func TestUpdateUserDeactivate(t *testing.T) {
 	users := newMockUsers()
-	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleDepo, true)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
-	no := false
+	inactive := false
 
-	if _, err := h.Handle(context.Background(), &UpdateUserRequest{ID: "u1", Active: &no}); err != nil {
+	if _, err := h.Handle(context.Background(), &UpdateUserRequest{ID: "u1", Active: &inactive}); err != nil {
 		t.Fatalf("pasife alınamadı: %v", err)
 	}
 	if users.rows["u1"].User.IsActive() {
@@ -531,11 +531,11 @@ func TestUpdateUserDeactivate(t *testing.T) {
 // ayrı şeyler.
 func TestUpdateUserNilActiveLeavesStateAlone(t *testing.T) {
 	users := newMockUsers()
-	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleDepo, true)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 
-	if _, err := h.Handle(context.Background(), &UpdateUserRequest{ID: "u1", Role: domain.RoleDepo}); err != nil {
+	if _, err := h.Handle(context.Background(), &UpdateUserRequest{ID: "u1", Role: domain.RoleWarehouse}); err != nil {
 		t.Fatalf("güncellenemedi: %v", err)
 	}
 	if !users.rows["u1"].User.IsActive() {
@@ -545,17 +545,17 @@ func TestUpdateUserNilActiveLeavesStateAlone(t *testing.T) {
 
 func TestUpdateUserPermissions(t *testing.T) {
 	users := newMockUsers()
-	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleDepo, true)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 
 	if _, err := h.Handle(context.Background(), &UpdateUserRequest{
-		ID: "u1", Permissions: []domain.Permission{domain.PanelMarka},
+		ID: "u1", Permissions: []domain.Permission{domain.PanelBrands},
 	}); err != nil {
 		t.Fatalf("izinler güncellenemedi: %v", err)
 	}
 	perms := users.rows["u1"].Permissions
-	if len(perms) != 1 || perms[0] != domain.PanelMarka {
+	if len(perms) != 1 || perms[0] != domain.PanelBrands {
 		t.Errorf("izinler beklenen değil: %v", perms)
 	}
 }
@@ -563,7 +563,7 @@ func TestUpdateUserPermissions(t *testing.T) {
 // Boş dizi ile nil farkı: boş dizi "bütün izinleri kaldır" demek.
 func TestUpdateUserEmptyPermissionsClearsThem(t *testing.T) {
 	users := newMockUsers()
-	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleDepo, true)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 

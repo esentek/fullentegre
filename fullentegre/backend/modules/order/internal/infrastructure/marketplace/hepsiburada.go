@@ -119,13 +119,13 @@ func (h *Hepsiburada) Capabilities() application.Capabilities {
 // pazaryerinin söylediği bilgi kaybolur. Ayrıntı hbPackage.Status'ta.
 const hbPackaged = "Packaged"
 
-// hbAsgariPencere, açık uçlara gönderilen en küçük timespan.
+// hbMinWindow, açık uçlara gönderilen en küçük timespan.
 //
 // Niçin var: SyncWindow.Since sıfır ya da "şimdi"ye çok yakın olabilir (ilk
 // bağlantı, bozuk imleç). O durumda timespan=0 ya da 1 gidip liste neredeyse
 // boş döner ve kayıp tespiti yine yanlış çalışır. 24 saat ucun kendi
 // varsayılanı; altına inmek daraltma olur.
-const hbAsgariPencere = 24 * time.Hour
+const hbMinWindow = 24 * time.Hour
 
 // hbTimespan, açık uçlara gönderilecek timespan değerini SAAT olarak verir.
 //
@@ -137,21 +137,21 @@ const hbAsgariPencere = 24 * time.Hour
 // dışarıda bırakırdı. Fazla istemenin bedeli yok, tekrar çekmek çoğaltmıyor
 // (ADR-0019).
 func hbTimespan(w application.SyncWindow, now time.Time) int {
-	pencere := hbMaxHistory
+	window := hbMaxHistory
 	if !w.Since.IsZero() && w.Since.Before(now) {
-		pencere = now.Sub(w.Since)
+		window = now.Sub(w.Since)
 	}
-	if pencere < hbAsgariPencere {
-		pencere = hbAsgariPencere
+	if window < hbMinWindow {
+		window = hbMinWindow
 	}
-	if pencere > hbMaxHistory {
-		pencere = hbMaxHistory
+	if window > hbMaxHistory {
+		window = hbMaxHistory
 	}
-	saat := int(pencere / time.Hour)
-	if pencere%time.Hour != 0 {
-		saat++
+	hours := int(window / time.Hour)
+	if window%time.Hour != 0 {
+		hours++
 	}
-	return saat
+	return hours
 }
 
 // hbUnpacked, Hepsiburada paketlemeyi GERİ ALDIĞINI bu adla söylüyor. Tek
@@ -266,7 +266,7 @@ type hbPackage struct {
 	// Status, yanıtta DURAN ama BİLEREK KULLANILMAYAN alan.
 	//
 	// Canlıda ölçüldü: /packages ucu `"status":"Open"` döndürüyor. Buna
-	// rağmen channel_status'a uc.ham ("Packaged") yazılıyor, çünkü ham
+	// rağmen channel_status'a endpoint.raw ("Packaged") yazılıyor, çünkü ham
 	// değer tek başına yanlış okunuyor:
 	//
 	//	Open (orders)             -> siparis yeni, PAKETLENMEMIS
@@ -295,7 +295,7 @@ type hbPackage struct {
 	Items []hbPackageItem `json:"items"`
 }
 
-// hbPaketListesi, paket uçlarının yanıtı.
+// hbPackageList, paket uçlarının yanıtı.
 //
 // İKİ ŞEKİL VAR, canlıda ölçüldü:
 //
@@ -310,45 +310,45 @@ type hbPackage struct {
 //
 // İkisini birden karşılamak için kendi çözümleyicisi var; tahmin edilen
 // alan adı yok, yalnız ölçülen "items".
-type hbPaketListesi struct {
+type hbPackageList struct {
 	Items []hbPackage
 	// TotalCount, zarf geldiğinde dolu. Sayfalama döngüsü dönen kayıt
 	// sayısına bakıyor, buna değil — ama sağlama için taşınıyor.
 	TotalCount int
-	// Zarfli, yanıtın sarılmış gelip gelmediği.
-	Zarfli bool
-	// Ham, kayıtların çözümlenmemiş hâli. Alan adı uyuşmazlığı
+	// Enveloped, yanıtın sarılmış gelip gelmediği.
+	Enveloped bool
+	// Raw, kayıtların çözümlenmemiş hâli. Alan adı uyuşmazlığı
 	// yakalandığında şeklin SÖYLENEBİLMESİ için saklanıyor; tahmin
 	// etmeye gerek bırakmıyor.
-	Ham []json.RawMessage
+	Raw []json.RawMessage
 }
 
-func (l *hbPaketListesi) UnmarshalJSON(b []byte) error {
+func (l *hbPackageList) UnmarshalJSON(b []byte) error {
 	// Düz dizi: /packages ucunun şekli.
-	var dizi []json.RawMessage
-	if err := json.Unmarshal(b, &dizi); err == nil {
-		l.Ham, l.Zarfli = dizi, false
-		l.TotalCount = len(dizi)
-		return l.cozumle()
+	var arr []json.RawMessage
+	if err := json.Unmarshal(b, &arr); err == nil {
+		l.Raw, l.Enveloped = arr, false
+		l.TotalCount = len(arr)
+		return l.decode()
 	}
 
 	// Zarf: kapalı durum uçlarının şekli.
-	var zarf struct {
+	var envelope struct {
 		Items      []json.RawMessage `json:"items"`
 		TotalCount int               `json:"totalCount"`
 	}
-	if err := json.Unmarshal(b, &zarf); err != nil {
+	if err := json.Unmarshal(b, &envelope); err != nil {
 		return err
 	}
-	l.Ham, l.TotalCount, l.Zarfli = zarf.Items, zarf.TotalCount, true
-	return l.cozumle()
+	l.Raw, l.TotalCount, l.Enveloped = envelope.Items, envelope.TotalCount, true
+	return l.decode()
 }
 
-func (l *hbPaketListesi) cozumle() error {
-	l.Items = make([]hbPackage, 0, len(l.Ham))
-	for _, ham := range l.Ham {
+func (l *hbPackageList) decode() error {
+	l.Items = make([]hbPackage, 0, len(l.Raw))
+	for _, raw := range l.Raw {
 		var p hbPackage
-		if err := json.Unmarshal(ham, &p); err != nil {
+		if err := json.Unmarshal(raw, &p); err != nil {
 			return err
 		}
 		l.Items = append(l.Items, p)
@@ -356,39 +356,39 @@ func (l *hbPaketListesi) cozumle() error {
 	return nil
 }
 
-// Sekil, ilk kaydın ALAN ADLARINI verir; kalem dizisi varsa onun da.
+// Shape, ilk kaydın ALAN ADLARINI verir; kalem dizisi varsa onun da.
 //
 // Niçin yalnız adlar: değerler müşteri adı, adres, telefon taşıyor ve
 // log'a yazılmaz. Adlar ise tam olarak eksik olan bilgi.
-func (l *hbPaketListesi) Sekil() string {
-	if len(l.Ham) == 0 {
+func (l *hbPackageList) Shape() string {
+	if len(l.Raw) == 0 {
 		return ""
 	}
-	var ilk map[string]json.RawMessage
-	if err := json.Unmarshal(l.Ham[0], &ilk); err != nil {
+	var first map[string]json.RawMessage
+	if err := json.Unmarshal(l.Raw[0], &first); err != nil {
 		return ""
 	}
 
-	adlar := make([]string, 0, len(ilk))
-	for k := range ilk {
-		adlar = append(adlar, k)
+	names := make([]string, 0, len(first))
+	for k := range first {
+		names = append(names, k)
 	}
-	sort.Strings(adlar)
-	out := " (kayıt alanları: " + strings.Join(adlar, ", ") + ")"
+	sort.Strings(names)
+	out := " (kayıt alanları: " + strings.Join(names, ", ") + ")"
 
 	// Kalem dizisi hangi adın altındaysa onun alanları da yazılıyor:
 	// sipariş numarası kalemin üzerinde taşınıyor ve eksik olan genelde o.
-	for _, ad := range adlar {
-		var kalemler []map[string]json.RawMessage
-		if err := json.Unmarshal(ilk[ad], &kalemler); err != nil || len(kalemler) == 0 {
+	for _, name := range names {
+		var items []map[string]json.RawMessage
+		if err := json.Unmarshal(first[name], &items); err != nil || len(items) == 0 {
 			continue
 		}
-		kAdlar := make([]string, 0, len(kalemler[0]))
-		for k := range kalemler[0] {
-			kAdlar = append(kAdlar, k)
+		itemNames := make([]string, 0, len(items[0]))
+		for k := range items[0] {
+			itemNames = append(itemNames, k)
 		}
-		sort.Strings(kAdlar)
-		out += " (" + ad + " alanları: " + strings.Join(kAdlar, ", ") + ")"
+		sort.Strings(itemNames)
+		out += " (" + name + " alanları: " + strings.Join(itemNames, ", ") + ")"
 		break
 	}
 	return out
@@ -413,39 +413,39 @@ type hbPackageItem struct {
 // geriye gidileceğini söylüyor.
 const hbMaxHistory = 180 * 24 * time.Hour
 
-// hbPaketUcu, paket listeleyen bir uç ve döndürdüğü paketlerin ANLAMI.
+// hbPackageEndpoint, paket listeleyen bir uç ve döndürdüğü paketlerin ANLAMI.
 //
 // Hepsiburada'da paketin durumu gövdede bir alan olarak gelmiyor; ÇAĞRILAN
 // UÇ söylüyor. "/shipped" ucundan dönen paket kargoda, "/delivered"
 // ucundan dönen teslim edilmiş. Bu yüzden durum tablonun kendisinde.
-type hbPaketUcu struct {
-	// yol, /packages/merchantid/{m} sonrasına eklenen parça. Boş olan
+type hbPackageEndpoint struct {
+	// path, /packages/merchantid/{m} sonrasına eklenen parça. Boş olan
 	// ucun kendisi.
-	yol string
-	// ham, panelde gösterilecek durum adı (StatusLabels'taki anahtar).
+	path string
+	// raw, panelde gösterilecek durum adı (StatusLabels'taki anahtar).
 	//
 	// Yanıttaki "status" alanına BAKILMIYOR, bilerek: aynı ham değer iki
 	// uçta zıt anlama geliyor, anlamı belirleyen çağrılan uç. Ayrıntı
 	// hbPackaged ve hbPackage.Status yorumlarında.
-	ham string
-	// hedef, bu ucun ima ettiği lokal durum. GEÇERSİZ bırakılırsa lokal
+	raw string
+	// target, bu ucun ima ettiği lokal durum. GEÇERSİZ bırakılırsa lokal
 	// duruma dokunulmuyor, yalnız ham ad yazılıyor.
-	hedef domain.LocalStatus
+	target domain.LocalStatus
 }
 
-// hbPaketUclari, PAKETİN TAMAMINI döndüren uçlar.
+// hbPackageEndpoints, PAKETİN TAMAMINI döndüren uçlar.
 //
 // Şu an tek üye var. Tablo yine de duruyor: kapalı uçların kalemsiz
-// döndüğü canlıda ölçüldü ve o ayrım hbDurumUclari'nda yaşıyor; ileride
+// döndüğü canlıda ölçüldü ve o ayrım hbStatusEndpoints'nda yaşıyor; ileride
 // tam gövde döndüren başka bir uç eklenirse yeri burası.
-var hbPaketUclari = []hbPaketUcu{
+var hbPackageEndpoints = []hbPackageEndpoint{
 	// Gönderime hazır paketler. hedef GEÇERSİZ bırakılıyor: Hepsiburada'da
 	// paketlenmiş olmak bizim "gönderime hazır" kaydımız değil; o kayıt
 	// yalnız kullanıcı "Paketi Hazırla" dediğinde doğuyor.
-	{yol: "", ham: hbPackaged},
+	{path: "", raw: hbPackaged},
 }
 
-// hbDurumUclari, YALNIZ DURUM döndüren uçlar.
+// hbStatusEndpoints, YALNIZ DURUM döndüren uçlar.
 //
 // CANLIDA ÖLÇÜLEN FARK: bu üç uç /packages ile aynı gövdeyi döndürmüyor.
 // Dönen kayıt şu alanları taşıyor ve kalem dizisi YOK:
@@ -464,13 +464,13 @@ var hbPaketUclari = []hbPaketUcu{
 // /undelivered İADE'ye eşleniyor: belge bu ucu kapalı statüler arasında
 // sayıyor, yani paket müşteriye ulaşmadı ve satıcıya dönüyor. Trendyol'un
 // aynı adlı durumu KARGODA kalıyor; sebebi hbStatus içinde yazılı.
-var hbDurumUclari = []hbPaketUcu{
-	{yol: "/shipped", ham: "Shipped", hedef: domain.StatusInTransit},
-	{yol: "/delivered", ham: "Delivered", hedef: domain.StatusDelivered},
-	{yol: "/undelivered", ham: "UnDelivered", hedef: domain.StatusReturned},
+var hbStatusEndpoints = []hbPackageEndpoint{
+	{path: "/shipped", raw: "Shipped", target: domain.StatusInTransit},
+	{path: "/delivered", raw: "Delivered", target: domain.StatusDelivered},
+	{path: "/undelivered", raw: "UnDelivered", target: domain.StatusReturned},
 }
 
-// hbDurumKaydi, durum uçlarından dönen kayıt.
+// hbStatusRecord, durum uçlarından dönen kayıt.
 //
 // AYRI TİP: /packages ucunun hbPackage tipiyle ortak alanı yalnız paket
 // numarası. Tek tip kullanmak 107 kaydın hiçbirinin okunamamasına yol
@@ -478,7 +478,7 @@ var hbDurumUclari = []hbPaketUcu{
 //
 // Go'nun JSON çözümleyicisi alan adında büyük-küçük harf ayırmıyor; uç
 // PascalCase gönderiyor, etiketler camelCase yazılı ve eşleşme çalışıyor.
-type hbDurumKaydi struct {
+type hbStatusRecord struct {
 	PackageNumber string `json:"packageNumber"`
 	OrderNumber   string `json:"orderNumber"`
 	// OrderNumbers, paket birden çok siparişin kalemlerini taşıyorsa dolu.
@@ -487,32 +487,32 @@ type hbDurumKaydi struct {
 	Barcode      string   `json:"barcode"`
 }
 
-// hbDurumListesi, durum uçlarının yanıtı. Zarf ya da düz dizi gelebiliyor;
-// hbPaketListesi ile aynı ikilik.
-type hbDurumListesi struct {
-	Items      []hbDurumKaydi
+// hbStatusList, durum uçlarının yanıtı. Zarf ya da düz dizi gelebiliyor;
+// hbPackageList ile aynı ikilik.
+type hbStatusList struct {
+	Items      []hbStatusRecord
 	TotalCount int
 }
 
-func (l *hbDurumListesi) UnmarshalJSON(b []byte) error {
-	var dizi []hbDurumKaydi
-	if err := json.Unmarshal(b, &dizi); err == nil {
-		l.Items, l.TotalCount = dizi, len(dizi)
+func (l *hbStatusList) UnmarshalJSON(b []byte) error {
+	var arr []hbStatusRecord
+	if err := json.Unmarshal(b, &arr); err == nil {
+		l.Items, l.TotalCount = arr, len(arr)
 		return nil
 	}
-	var zarf struct {
-		Items      []hbDurumKaydi `json:"items"`
-		TotalCount int            `json:"totalCount"`
+	var envelope struct {
+		Items      []hbStatusRecord `json:"items"`
+		TotalCount int              `json:"totalCount"`
 	}
-	if err := json.Unmarshal(b, &zarf); err != nil {
+	if err := json.Unmarshal(b, &envelope); err != nil {
 		return err
 	}
-	l.Items, l.TotalCount = zarf.Items, zarf.TotalCount
+	l.Items, l.TotalCount = envelope.Items, envelope.TotalCount
 	return nil
 }
 
-// siparisNo, kaydın sipariş numarasını verir.
-func (k hbDurumKaydi) siparisNo() string {
+// orderNo, kaydın sipariş numarasını verir.
+func (k hbStatusRecord) orderNo() string {
 	if k.OrderNumber != "" {
 		return k.OrderNumber
 	}
@@ -551,27 +551,27 @@ func (h *Hepsiburada) Fetch(
 	//
 	// CoveredSince de SIFIR kalıyor: yarım tur hiçbir aralığı eksiksiz
 	// sormuş sayılmaz, bu yüzden kayıp tespiti hiç çalışmamalı.
-	yarim := func(err error) (application.FetchResult, error) {
+	partial := func(err error) (application.FetchResult, error) {
 		return application.FetchResult{
 			Orders: hbOrders(seen), Reports: reports, HasMore: true,
 		}, err
 	}
 
-	for _, uc := range hbPaketUclari {
-		if err := h.fetchPackages(ctx, sellerID, creds, storeID, uc, w, seen); err != nil {
-			return yarim(err)
+	for _, endpoint := range hbPackageEndpoints {
+		if err := h.fetchPackages(ctx, sellerID, creds, storeID, endpoint, w, seen); err != nil {
+			return partial(err)
 		}
 	}
 	if err := h.fetchOpen(ctx, sellerID, creds, storeID, w, seen); err != nil {
-		return yarim(err)
+		return partial(err)
 	}
 
 	// Kapalı durum uçları: kalemsiz bildirim üretiyorlar.
-	for _, uc := range hbDurumUclari {
-		r, err := h.fetchStatuses(ctx, sellerID, creds, storeID, uc)
+	for _, endpoint := range hbStatusEndpoints {
+		r, err := h.fetchStatuses(ctx, sellerID, creds, storeID, endpoint)
 		reports = append(reports, r...) // hata olsa bile eldekiler
 		if err != nil {
-			return yarim(err)
+			return partial(err)
 		}
 	}
 
@@ -580,12 +580,12 @@ func (h *Hepsiburada) Fetch(
 	// CoveredSince, w.Since'den DEĞİL gönderilen timespan'den geri
 	// hesaplanıyor. İkisi ayrışabilir (asgari ve azami sınırlar) ve kayıp
 	// tespitinin dayanması gereken şey gerçekten sorulan aralık.
-	simdi := time.Now().UTC()
+	now := time.Now().UTC()
 	return application.FetchResult{
 		Orders:       hbOrders(seen),
 		Reports:      reports,
 		Cursor:       application.SyncCursor{LastSynced: w.Until, State: w.State},
-		CoveredSince: simdi.Add(-time.Duration(hbTimespan(w, simdi)) * time.Hour),
+		CoveredSince: now.Add(-time.Duration(hbTimespan(w, now)) * time.Hour),
 	}, nil
 }
 
@@ -604,19 +604,19 @@ func (h *Hepsiburada) Fetch(
 // tekrarlanır.
 func (h *Hepsiburada) fetchStatuses(
 	ctx context.Context, sellerID string, creds map[string]string,
-	storeID string, uc hbPaketUcu,
+	storeID string, endpoint hbPackageEndpoint,
 ) ([]application.PackageStatusReport, error) {
 	const pageSize = 10 // HB sınırı
 	const maxPages = 1000
 
 	var out []application.PackageStatusReport
-	gelen := 0
+	received := 0
 
 	for offset, page := 0, 0; ; page++ {
 		if page >= maxPages {
 			return out, fmt.Errorf(
 				"hepsiburada%s: sayfa tavanı (%d) aşıldı; kayıt kalmış olabilir",
-				uc.yol, maxPages)
+				endpoint.path, maxPages)
 		}
 
 		q := url.Values{
@@ -624,7 +624,7 @@ func (h *Hepsiburada) fetchStatuses(
 			"offset": {strconv.Itoa(offset)},
 		}
 		u := fmt.Sprintf("%s/packages/merchantid/%s%s?%s",
-			h.baseURL, storeID, uc.yol, q.Encode())
+			h.baseURL, storeID, endpoint.path, q.Encode())
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			return out, err
@@ -633,21 +633,21 @@ func (h *Hepsiburada) fetchStatuses(
 			return out, err
 		}
 
-		var liste hbDurumListesi
-		if err := request(ctx, h.client, key(domain.Hepsiburada, sellerID), req, &liste); err != nil {
+		var list hbStatusList
+		if err := request(ctx, h.client, key(domain.Hepsiburada, sellerID), req, &list); err != nil {
 			return out, err
 		}
 
-		gelen += len(liste.Items)
-		for _, k := range liste.Items {
+		received += len(list.Items)
+		for _, k := range list.Items {
 			if k.PackageNumber == "" {
 				continue // eşlenecek bir şey yok
 			}
 			out = append(out, application.PackageStatusReport{
-				MarketplaceOrderNo:   k.siparisNo(),
+				MarketplaceOrderNo:   k.orderNo(),
 				MarketplacePackageID: k.PackageNumber,
-				ChannelStatus:        uc.ham,
-				Target:               uc.hedef,
+				ChannelStatus:        endpoint.raw,
+				Target:               endpoint.target,
 				CargoCode:            k.Barcode,
 
 				// KAYIT YOKSA KURULUYOR. Bu paketler /packages ucunda
@@ -663,7 +663,7 @@ func (h *Hepsiburada) fetchStatuses(
 			})
 		}
 
-		if len(liste.Items) < pageSize {
+		if len(list.Items) < pageSize {
 			break
 		}
 		offset += pageSize
@@ -671,10 +671,10 @@ func (h *Hepsiburada) fetchStatuses(
 
 	// Alan adı uyuşmazlığına karşı aynı koruma: kayıt geldi ama hiçbirinde
 	// paket numarası yoksa yanıt şekli değişmiş demektir.
-	if gelen > 0 && len(out) == 0 {
+	if received > 0 && len(out) == 0 {
 		return out, fmt.Errorf(
 			"hepsiburada%s: %d kayıt döndü ama hiçbirinde paket numarası yok; "+
-				"yanıt alan adları değişmiş olabilir", uc.yol, gelen)
+				"yanıt alan adları değişmiş olabilir", endpoint.path, received)
 	}
 	return out, nil
 }
@@ -775,20 +775,20 @@ func (h *Hepsiburada) fetchOpen(
 // timespan tek istekte geniş pencere veren tek parametre.
 func (h *Hepsiburada) fetchPackages(
 	ctx context.Context, sellerID string, creds map[string]string,
-	storeID string, uc hbPaketUcu, w application.SyncWindow,
+	storeID string, endpoint hbPackageEndpoint, w application.SyncWindow,
 	out map[string]*domain.Order,
 ) error {
 	const pageSize = 10 // HB sınırı: limit azami 10
 	const maxPages = 1000
 
-	gelen, eslenen := 0, 0
-	var sekil string
+	received, matched := 0, 0
+	var shape string
 
 	for offset, page := 0, 0; ; page++ {
 		if page >= maxPages {
 			return fmt.Errorf(
 				"hepsiburada%s: sayfa tavanı (%d) aşıldı; paket kalmış olabilir",
-				uc.yol, maxPages)
+				endpoint.path, maxPages)
 		}
 
 		q := url.Values{
@@ -797,7 +797,7 @@ func (h *Hepsiburada) fetchPackages(
 			"timespan": {strconv.Itoa(hbTimespan(w, time.Now().UTC()))},
 		}
 		u := fmt.Sprintf("%s/packages/merchantid/%s%s?%s",
-			h.baseURL, storeID, uc.yol, q.Encode())
+			h.baseURL, storeID, endpoint.path, q.Encode())
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			return err
@@ -806,22 +806,22 @@ func (h *Hepsiburada) fetchPackages(
 			return err
 		}
 
-		var liste hbPaketListesi
-		if err := request(ctx, h.client, key(domain.Hepsiburada, sellerID), req, &liste); err != nil {
+		var list hbPackageList
+		if err := request(ctx, h.client, key(domain.Hepsiburada, sellerID), req, &list); err != nil {
 			return err
 		}
 
-		gelen += len(liste.Items)
-		if sekil == "" {
-			sekil = liste.Sekil()
+		received += len(list.Items)
+		if shape == "" {
+			shape = list.Shape()
 		}
-		for _, p := range liste.Items {
-			if h.mergePackage(out, sellerID, p, uc) {
-				eslenen++
+		for _, p := range list.Items {
+			if h.mergePackage(out, sellerID, p, endpoint) {
+				matched++
 			}
 		}
 
-		if len(liste.Items) < pageSize {
+		if len(list.Items) < pageSize {
 			break
 		}
 		offset += pageSize
@@ -831,11 +831,11 @@ func (h *Hepsiburada) fetchPackages(
 	// eşlenemediyse yanıt şekli beklediğimizden farklı demektir. Belge bu üç
 	// ucun alan listesini vermiyor; /packages ile aynı olduğu varsayımıyla
 	// okunuyor. Varsayım yanlışsa panel boş kalmasın, hata görünsün.
-	if gelen > 0 && eslenen == 0 {
+	if received > 0 && matched == 0 {
 		return fmt.Errorf(
 			"hepsiburada%s: %d kayıt döndü ama hiçbiri okunamadı; "+
 				"yanıt alan adları /packages ucundan farklı olabilir%s",
-			uc.yol, gelen, sekil)
+			endpoint.path, received, shape)
 	}
 	return nil
 }
@@ -862,14 +862,14 @@ func (h *Hepsiburada) FillLines(
 	}
 
 	var out []application.LineFill
-	var ilkHata error
+	var firstErr error
 
-	for _, no := range orderNos {
-		if no == "" {
+	for _, orderNo := range orderNos {
+		if orderNo == "" {
 			continue
 		}
 		u := fmt.Sprintf("%s/orders/merchantid/%s/ordernumber/%s",
-			h.baseURL, storeID, url.PathEscape(no))
+			h.baseURL, storeID, url.PathEscape(orderNo))
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			continue
@@ -878,10 +878,10 @@ func (h *Hepsiburada) FillLines(
 			return nil, err
 		}
 
-		var resp hbAyrintiYaniti
+		var resp hbOrderDetailResponse
 		if err := request(ctx, h.client, key(domain.Hepsiburada, sellerID), req, &resp); err != nil {
-			if ilkHata == nil {
-				ilkHata = fmt.Errorf("hepsiburada ayrıntı ucu (%s): %w", no, err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("hepsiburada ayrıntı ucu (%s): %w", orderNo, err)
 			}
 			continue
 		}
@@ -889,10 +889,10 @@ func (h *Hepsiburada) FillLines(
 			// SESSİZ GEÇİLMİYOR: uç 200 dönüp boş liste veriyorsa ya
 			// sipariş yok ya da yanıt şekli beklediğimizden farklı. İkisi
 			// ayırt edilebilsin diye gövdenin alan adları bildiriliyor.
-			if ilkHata == nil && len(resp.Ham) > 0 {
-				ilkHata = fmt.Errorf(
+			if firstErr == nil && len(resp.Raw) > 0 {
+				firstErr = fmt.Errorf(
 					"hepsiburada ayrıntı ucu (%s): kalem okunamadı%s",
-					no, resp.Sekil())
+					orderNo, resp.Shape())
 			}
 			continue
 		}
@@ -901,7 +901,7 @@ func (h *Hepsiburada) FillLines(
 		for _, it := range resp.Items {
 			l, err := domain.NewOrderLine(it.ID, it.Name, "",
 				hbSKU(it.MerchantSKU, it.HBSKU), it.Quantity,
-				toKurus(it.UnitPrice.Amount), it.UnitPrice.Currency, "")
+				toMinorUnits(it.UnitPrice.Amount), it.UnitPrice.Currency, "")
 			if err != nil {
 				continue
 			}
@@ -911,10 +911,10 @@ func (h *Hepsiburada) FillLines(
 			// Kayıt geldi ama tek satır kurulamadı: alan adları
 			// beklediğimizden farklı demektir. Sessiz geçilirse panelde
 			// ürün sonsuza kadar boş kalır ve sebebi hiç anlaşılmaz.
-			if ilkHata == nil {
-				ilkHata = fmt.Errorf(
+			if firstErr == nil {
+				firstErr = fmt.Errorf(
 					"hepsiburada ayrıntı ucu (%s): %d kalem döndü ama hiçbiri "+
-						"okunamadı%s", no, len(resp.Items), resp.KalemSekli())
+						"okunamadı%s", orderNo, len(resp.Items), resp.ItemShape())
 			}
 			continue
 		}
@@ -923,18 +923,18 @@ func (h *Hepsiburada) FillLines(
 		// Sipariş tarihi SAAT DİLİMSİZ ISO geliyor; isoNoZone Türkiye
 		// saatine göre çözüp UTC'ye çeviriyor. Tarih zarfta da olabiliyor,
 		// kalemde de.
-		at, _ := isoNoZone(resp.SiparisTarihi())
-		if at.IsZero() && ilkHata == nil {
+		at, _ := isoNoZone(resp.OrderedAt())
+		if at.IsZero() && firstErr == nil {
 			// Tarih bulunamazsa sipariş "tarihi bilinmiyor" kuyruğunda
 			// takılı kalıyor ve sıradakiler hiç sıra alamıyor. Sessiz
 			// kalınmıyor: hangi alanların geldiği bildiriliyor.
-			ilkHata = fmt.Errorf(
+			firstErr = fmt.Errorf(
 				"hepsiburada ayrıntı ucu (%s): sipariş tarihi okunamadı%s",
-				no, resp.Sekil())
+				orderNo, resp.Shape())
 		}
 
 		out = append(out, application.LineFill{
-			MarketplaceOrderNo: no,
+			MarketplaceOrderNo: orderNo,
 			Lines:              lines,
 			OrderedAt:          at,
 			Customer: domain.Customer{
@@ -946,15 +946,15 @@ func (h *Hepsiburada) FillLines(
 		})
 	}
 
-	return out, ilkHata
+	return out, firstErr
 }
 
-// hbAyrintiYaniti, ayrıntı ucunun yanıtı.
+// hbOrderDetailResponse, ayrıntı ucunun yanıtı.
 //
 // Şekli belgede yok; kapalı durum uçlarında olduğu gibi burada da düz dizi
 // ya da zarf gelebiliyor. İkisi de karşılanıyor ve çözümlenemeyen gövdenin
 // ALAN ADLARI bildiriliyor — tahmin etmeye gerek kalmasın.
-type hbAyrintiYaniti struct {
+type hbOrderDetailResponse struct {
 	Items []hbOrderItem
 	// OrderDate, ZARFIN üstündeki sipariş tarihi.
 	//
@@ -963,12 +963,12 @@ type hbAyrintiYaniti struct {
 	// tarih boş kalıyor ve sipariş "tarihi bilinmiyor" diye kuyrukta
 	// sonsuza kadar bekliyor.
 	OrderDate string
-	// Ham, gövdenin çözümlenmemiş hâli. Yalnız şekil bildirmek için.
-	Ham json.RawMessage
+	// Raw, gövdenin çözümlenmemiş hâli. Yalnız şekil bildirmek için.
+	Raw json.RawMessage
 }
 
-// SiparisTarihi, zarftan ya da ilk kalemden sipariş tarihini verir.
-func (a *hbAyrintiYaniti) SiparisTarihi() string {
+// OrderedAt, zarftan ya da ilk kalemden sipariş tarihini verir.
+func (a *hbOrderDetailResponse) OrderedAt() string {
 	if a.OrderDate != "" {
 		return a.OrderDate
 	}
@@ -978,80 +978,80 @@ func (a *hbAyrintiYaniti) SiparisTarihi() string {
 	return ""
 }
 
-func (a *hbAyrintiYaniti) UnmarshalJSON(b []byte) error {
-	a.Ham = append(a.Ham[:0], b...)
+func (a *hbOrderDetailResponse) UnmarshalJSON(b []byte) error {
+	a.Raw = append(a.Raw[:0], b...)
 
 	// Düz dizi.
-	var dizi []hbOrderItem
-	if err := json.Unmarshal(b, &dizi); err == nil {
-		a.Items = dizi
+	var arr []hbOrderItem
+	if err := json.Unmarshal(b, &arr); err == nil {
+		a.Items = arr
 		return nil
 	}
 	// Zarf: items ya da orderDetails.
-	var zarf struct {
+	var envelope struct {
 		Items        []hbOrderItem `json:"items"`
 		OrderDetails []hbOrderItem `json:"orderDetails"`
 		OrderDate    string        `json:"orderDate"`
 		CreatedDate  string        `json:"createdDate"`
 	}
-	if err := json.Unmarshal(b, &zarf); err != nil {
+	if err := json.Unmarshal(b, &envelope); err != nil {
 		return err
 	}
-	a.Items = zarf.Items
+	a.Items = envelope.Items
 	if len(a.Items) == 0 {
-		a.Items = zarf.OrderDetails
+		a.Items = envelope.OrderDetails
 	}
-	a.OrderDate = zarf.OrderDate
+	a.OrderDate = envelope.OrderDate
 	if a.OrderDate == "" {
-		a.OrderDate = zarf.CreatedDate
+		a.OrderDate = envelope.CreatedDate
 	}
 	return nil
 }
 
-// KalemSekli, ilk KALEMİN alan adlarını verir. Kalem okunamadığında hangi
+// ItemShape, ilk KALEMİN alan adlarını verir. Kalem okunamadığında hangi
 // adın beklendiğiyle ne geldiğini ayırt etmeye yarıyor.
-func (a *hbAyrintiYaniti) KalemSekli() string {
-	var dizi []map[string]json.RawMessage
-	if err := json.Unmarshal(a.Ham, &dizi); err != nil || len(dizi) == 0 {
-		var zarf map[string]json.RawMessage
-		if err := json.Unmarshal(a.Ham, &zarf); err != nil {
+func (a *hbOrderDetailResponse) ItemShape() string {
+	var arr []map[string]json.RawMessage
+	if err := json.Unmarshal(a.Raw, &arr); err != nil || len(arr) == 0 {
+		var envelope map[string]json.RawMessage
+		if err := json.Unmarshal(a.Raw, &envelope); err != nil {
 			return ""
 		}
-		for _, ham := range zarf {
-			if err := json.Unmarshal(ham, &dizi); err == nil && len(dizi) > 0 {
+		for _, raw := range envelope {
+			if err := json.Unmarshal(raw, &arr); err == nil && len(arr) > 0 {
 				break
 			}
 		}
-		if len(dizi) == 0 {
+		if len(arr) == 0 {
 			return ""
 		}
 	}
-	adlar := make([]string, 0, len(dizi[0]))
-	for k := range dizi[0] {
-		adlar = append(adlar, k)
+	names := make([]string, 0, len(arr[0]))
+	for k := range arr[0] {
+		names = append(names, k)
 	}
-	sort.Strings(adlar)
-	return " (kalem alanları: " + strings.Join(adlar, ", ") + ")"
+	sort.Strings(names)
+	return " (kalem alanları: " + strings.Join(names, ", ") + ")"
 }
 
-// Sekil, gövdenin üst düzey alan adlarını verir. Değerler yazılmıyor:
+// Shape, gövdenin üst düzey alan adlarını verir. Değerler yazılmıyor:
 // müşteri adı ve adres taşıyorlar.
-func (a *hbAyrintiYaniti) Sekil() string {
-	var nesne map[string]json.RawMessage
-	if err := json.Unmarshal(a.Ham, &nesne); err != nil || len(nesne) == 0 {
+func (a *hbOrderDetailResponse) Shape() string {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(a.Raw, &obj); err != nil || len(obj) == 0 {
 		// Dizi olabilir: ilk öğenin alanları bildiriliyor.
-		var dizi []map[string]json.RawMessage
-		if err := json.Unmarshal(a.Ham, &dizi); err != nil || len(dizi) == 0 {
+		var arr []map[string]json.RawMessage
+		if err := json.Unmarshal(a.Raw, &arr); err != nil || len(arr) == 0 {
 			return " (gövde boş ya da tanınmayan biçimde)"
 		}
-		nesne = dizi[0]
+		obj = arr[0]
 	}
-	adlar := make([]string, 0, len(nesne))
-	for k := range nesne {
-		adlar = append(adlar, k)
+	names := make([]string, 0, len(obj))
+	for k := range obj {
+		names = append(names, k)
 	}
-	sort.Strings(adlar)
-	return " (yanıttaki alanlar: " + strings.Join(adlar, ", ") + ")"
+	sort.Strings(names)
+	return " (yanıttaki alanlar: " + strings.Join(names, ", ") + ")"
 }
 
 // hbAuth, Basic kimlik ve ZORUNLU User-Agent başlığını ekler. Başlık
@@ -1095,24 +1095,24 @@ func (h *Hepsiburada) mergeItems(
 	// listelemeye devam ediyor; elenmezlerse aynı paket panelde iki satır
 	// olur. Eleme KALEM bazlı: bölünmüş siparişin paketlenmiş yarısı
 	// düşerken paketlenmemiş yarısı kayda girmeye devam ediyor.
-	paketli := map[string]bool{}
+	packaged := map[string]bool{}
 	for _, pk := range o.Packages() {
 		if pk.MarketplacePackageID() == "" {
 			continue
 		}
 		for _, l := range pk.Lines() {
-			paketli[l.MarketplaceLineID()] = true
+			packaged[l.MarketplaceLineID()] = true
 		}
 	}
 
 	lines := make([]domain.OrderLine, 0, len(items))
 	for _, it := range items {
-		if paketli[it.ID] {
+		if packaged[it.ID] {
 			continue
 		}
 		l, err := domain.NewOrderLine(it.ID, it.Name, "",
 			hbSKU(it.MerchantSKU, it.HBSKU), it.Quantity,
-			toKurus(it.UnitPrice.Amount), it.UnitPrice.Currency, "")
+			toMinorUnits(it.UnitPrice.Amount), it.UnitPrice.Currency, "")
 		if err != nil {
 			continue
 		}
@@ -1148,20 +1148,20 @@ func (h *Hepsiburada) mergeItems(
 	// ancak paketlenince oluşuyor. İkisi ayrı şey. Firma okunmazsa
 	// panelde taşıyıcı sütunu boş kalıyor ve kargo değiştirme kutusu
 	// "henüz atanmamış" diye açılıyordu — oysa pazaryerinde yazılı.
-	if ad := hbKargoFirmaAdi(first); ad != "" {
-		pkg.SetCarrier(ad)
+	if name := hbCarrierName(first); name != "" {
+		pkg.SetCarrier(name)
 	}
 
 	_ = o.AddPackage(pkg)
 }
 
-// hbKargoFirmaAdi, kalemden kargo firmasının adını çıkarır.
+// hbCarrierName, kalemden kargo firmasının adını çıkarır.
 //
 // İki kaynak var: yapılandırılmış model ve düz ad alanı. Model boşsa düz
 // ad yedek; ikisi de boşsa firma gerçekten atanmamış.
-func hbKargoFirmaAdi(it hbOrderItem) string {
-	if ad := it.CargoCompanyModel.ad(); ad != "" {
-		return ad
+func hbCarrierName(it hbOrderItem) string {
+	if n := it.CargoCompanyModel.displayName(); n != "" {
+		return n
 	}
 	return strings.TrimSpace(it.CargoCompany)
 }
@@ -1174,12 +1174,12 @@ func hbKargoFirmaAdi(it hbOrderItem) string {
 // bizim panelimizde onu hazırlanmış saymaz — iki panel birbirini bloke
 // etmiyor. Ham durum yazılıyor, lokal durum olduğu gibi kalıyor.
 // mergePackage, bir paketi deftere işler. Paketin DURUMU çağrılan uçtan
-// geliyor (hbPaketUcu); gövdede durum alanı yok.
+// geliyor (hbPackageEndpoint); gövdede durum alanı yok.
 //
 // Dönen değer: paket okunabildi mi. Çağıran bunu "alan adları uyuşuyor mu"
 // denetiminde kullanıyor.
 func (h *Hepsiburada) mergePackage(
-	out map[string]*domain.Order, sellerID string, p hbPackage, uc hbPaketUcu,
+	out map[string]*domain.Order, sellerID string, p hbPackage, endpoint hbPackageEndpoint,
 ) bool {
 	// Pakette sipariş numarası yok; kalemlerin üzerinde taşınıyor.
 	orderNo := ""
@@ -1211,7 +1211,7 @@ func (h *Hepsiburada) mergePackage(
 	// NextLocalStatus veriyor.
 	for _, existing := range o.Packages() {
 		if existing.MarketplacePackageID() == p.PackageNumber {
-			existing.SyncFromMarketplace(uc.ham, uc.hedef, false)
+			existing.SyncFromMarketplace(endpoint.raw, endpoint.target, false)
 			return true
 		}
 	}
@@ -1220,7 +1220,7 @@ func (h *Hepsiburada) mergePackage(
 	for _, it := range p.Items {
 		l, err := domain.NewOrderLine(it.LineItemID, it.ProductName, "",
 			hbSKU(it.MerchantSKU, it.HBSKU), it.Quantity,
-			toKurus(it.Price.Amount), it.Price.Currency, "")
+			toMinorUnits(it.Price.Amount), it.Price.Currency, "")
 		if err != nil {
 			continue
 		}
@@ -1237,9 +1237,9 @@ func (h *Hepsiburada) mergePackage(
 	pkg.AssignCargo(p.PackageNumber, p.Barcode, p.CargoCompany, p.Barcode)
 
 	// Durum ÇAĞRILAN UÇTAN geliyor. Gönderime hazır ucunda hedef geçersiz
-	// bırakılmış: eşleme yapılmasın, yalnız ham ad yazılsın (hbPaketUclari
+	// bırakılmış: eşleme yapılmasın, yalnız ham ad yazılsın (hbPackageEndpoints
 	// tablosundaki nota bakılır).
-	pkg.SyncFromMarketplace(uc.ham, uc.hedef, false)
+	pkg.SyncFromMarketplace(endpoint.raw, endpoint.target, false)
 	if d, err := isoNoZone(p.DueDate); err == nil && !d.IsZero() {
 		pkg.SetDispatchDeadline(d)
 	}
@@ -1413,11 +1413,11 @@ var _ application.PackagePreparer = (*Hepsiburada)(nil)
 
 // --- Taşıyıcı değiştirme ---
 
-// hbKargoFirmasi, değiştirilebilir kargo firmaları ucunun kaydı.
+// hbCarrier, değiştirilebilir kargo firmaları ucunun kaydı.
 //
 // Belge alan adını "ShortName" diye veriyor; Go'nun çözümleyicisi
 // büyük-küçük harf ayırmadığı için etiket camelCase yazılı.
-type hbKargoFirmasi struct {
+type hbCarrier struct {
 	ShortName string `json:"shortName"`
 	Name      string `json:"name"`
 }
@@ -1444,7 +1444,7 @@ func (h *Hepsiburada) AvailableCarriers(
 	if err != nil {
 		return nil, err
 	}
-	u, err := hbKargoListeUcu(h.baseURL, storeID, p)
+	u, err := hbCarrierListURL(h.baseURL, storeID, p)
 	if err != nil {
 		return nil, err
 	}
@@ -1456,49 +1456,49 @@ func (h *Hepsiburada) AvailableCarriers(
 		return nil, err
 	}
 
-	var liste hbKargoListesi
-	if err := request(ctx, h.client, key(domain.Hepsiburada, o.SellerID()), req, &liste); err != nil {
+	var list hbCarrierList
+	if err := request(ctx, h.client, key(domain.Hepsiburada, o.SellerID()), req, &list); err != nil {
 		return nil, err
 	}
 
-	mevcut := strings.TrimSpace(p.CargoCarrier())
-	out := make([]application.CargoCarrier, 0, len(liste.Items))
-	for _, f := range liste.Items {
-		kod := strings.TrimSpace(f.ShortName)
-		if kod == "" {
+	current := strings.TrimSpace(p.CargoCarrier())
+	out := make([]application.CargoCarrier, 0, len(list.Items))
+	for _, f := range list.Items {
+		code := strings.TrimSpace(f.ShortName)
+		if code == "" {
 			continue
 		}
-		ad := strings.TrimSpace(f.Name)
-		if ad == "" {
-			ad = kod
+		name := strings.TrimSpace(f.Name)
+		if name == "" {
+			name = code
 		}
 		out = append(out, application.CargoCarrier{
-			Code: kod, Name: ad,
-			Current: mevcut != "" && strings.EqualFold(ad, mevcut),
+			Code: code, Name: name,
+			Current: current != "" && strings.EqualFold(name, current),
 		})
 	}
 	return out, nil
 }
 
-// hbKargoListesi, kargo firmaları ucunun yanıtı. Paket uçlarındaki
+// hbCarrierList, kargo firmaları ucunun yanıtı. Paket uçlarındaki
 // ikiliğin aynısı: düz dizi ya da sayfalama zarfı gelebiliyor.
-type hbKargoListesi struct {
-	Items []hbKargoFirmasi
+type hbCarrierList struct {
+	Items []hbCarrier
 }
 
-func (l *hbKargoListesi) UnmarshalJSON(b []byte) error {
-	var dizi []hbKargoFirmasi
-	if err := json.Unmarshal(b, &dizi); err == nil {
-		l.Items = dizi
+func (l *hbCarrierList) UnmarshalJSON(b []byte) error {
+	var arr []hbCarrier
+	if err := json.Unmarshal(b, &arr); err == nil {
+		l.Items = arr
 		return nil
 	}
-	var zarf struct {
-		Items []hbKargoFirmasi `json:"items"`
+	var envelope struct {
+		Items []hbCarrier `json:"items"`
 	}
-	if err := json.Unmarshal(b, &zarf); err != nil {
+	if err := json.Unmarshal(b, &envelope); err != nil {
 		return err
 	}
-	l.Items = zarf.Items
+	l.Items = envelope.Items
 	return nil
 }
 
@@ -1519,7 +1519,7 @@ func (h *Hepsiburada) ChangeCarrier(
 		return apperr.Invalid("cargo.carrier_required", "kargo firması seçilmedi")
 	}
 
-	u, err := hbKargoDegistirUcu(h.baseURL, storeID, p)
+	u, err := hbCarrierChangeURL(h.baseURL, storeID, p)
 	if err != nil {
 		return err
 	}
@@ -1534,16 +1534,16 @@ func (h *Hepsiburada) ChangeCarrier(
 
 	// Hepsiburada soğuma süresi bildirmiyor; 409 "statü uygun değil"
 	// demek ve kullanıcı başka firma seçmeli.
-	if err := requestDurumlu(ctx, h.client, key(domain.Hepsiburada, o.SellerID()),
+	if err := requestWithStatus(ctx, h.client, key(domain.Hepsiburada, o.SellerID()),
 		req, nil); err != nil {
-		return kargoHatasi(err, "Hepsiburada", 0)
+		return carrierChangeError(err, "Hepsiburada", 0)
 	}
 	return nil
 }
 
 var _ application.CargoCarrierChanger = (*Hepsiburada)(nil)
 
-// hbKargoAnahtari, kargo firması uçlarının hangi kimliği kullanacağını
+// hbCarrierKey, kargo firması uçlarının hangi kimliği kullanacağını
 // seçer.
 //
 // Hepsiburada'da paket, ancak paketleme yapıldıktan sonra VAR OLUYOR.
@@ -1552,7 +1552,7 @@ var _ application.CargoCarrierChanger = (*Hepsiburada)(nil)
 //
 // Dönen değerler: paket numarası (varsa) ve kalem kimliği (yoksa).
 // İkisi de boşsa işlem yapılamıyor.
-func hbKargoAnahtari(p *domain.Package) (pkgNo, lineID string) {
+func hbCarrierKey(p *domain.Package) (pkgNo, lineID string) {
 	pkgNo = strings.TrimSpace(p.MarketplacePackageID())
 	if pkgNo != "" {
 		return pkgNo, ""
@@ -1565,10 +1565,10 @@ func hbKargoAnahtari(p *domain.Package) (pkgNo, lineID string) {
 	return "", ""
 }
 
-// hbKargoListeUcu, değiştirilebilir kargo firmalarını listeleyen ucun
+// hbCarrierListURL, değiştirilebilir kargo firmalarını listeleyen ucun
 // adresini verir.
-func hbKargoListeUcu(baseURL, storeID string, p *domain.Package) (string, error) {
-	pkgNo, lineID := hbKargoAnahtari(p)
+func hbCarrierListURL(baseURL, storeID string, p *domain.Package) (string, error) {
+	pkgNo, lineID := hbCarrierKey(p)
 	switch {
 	case pkgNo != "":
 		return fmt.Sprintf(
@@ -1584,11 +1584,11 @@ func hbKargoListeUcu(baseURL, storeID string, p *domain.Package) (string, error)
 	}
 }
 
-// hbKargoDegistirUcu, kargo firmasını değiştiren ucun adresini verir.
+// hbCarrierChangeURL, kargo firmasını değiştiren ucun adresini verir.
 //
 // Gövde iki uçta da aynı: {"CargoCompanyShortName": "..."} → 204.
-func hbKargoDegistirUcu(baseURL, storeID string, p *domain.Package) (string, error) {
-	pkgNo, lineID := hbKargoAnahtari(p)
+func hbCarrierChangeURL(baseURL, storeID string, p *domain.Package) (string, error) {
+	pkgNo, lineID := hbCarrierKey(p)
 	switch {
 	case pkgNo != "":
 		return fmt.Sprintf(
@@ -1610,5 +1610,5 @@ type hbCargoCompany struct {
 	ShortName string `json:"shortName"`
 }
 
-// ad, firmanın gösterilecek adını verir.
-func (c hbCargoCompany) ad() string { return strings.TrimSpace(c.Name) }
+// displayName, firmanın gösterilecek adını verir.
+func (c hbCargoCompany) displayName() string { return strings.TrimSpace(c.Name) }

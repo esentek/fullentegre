@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QUrlQuery>
+#include <QUrl>
 
 ApiClient::ApiClient(QObject *parent)
     : QObject(parent)
@@ -130,6 +131,30 @@ void ApiClient::send(const QString &verb, const QString &path,
                      std::function<void(int, QByteArray)> done,
                      bool retried)
 {
+    // BOŞ KİMLİKLİ İSTEK HİÇ GÖNDERİLMİYOR.
+    //
+    // "/items//components" gibi bir yol sunucuda 404 doğuruyor ve 404'ün
+    // mesajı kullanıcıya "beklenmeyen bir hata oluştu" diye çıkıyordu:
+    // ne kullanıcı ne de biz hangi isteğin düştüğünü görebiliyorduk.
+    // Kimliği boş bir istek zaten hiçbir işe yaramıyor; göndermeden önce
+    // kesiliyor ve sebebi yazılıyor.
+    // YALNIZ "//" engelleniyor, eğik çizgiyle BİTEN yol değil.
+    //
+    // İlk hâli sondaki eğik çizgiyi de boş kimlik sayıyordu ve
+    // "/api/v1/users/" gibi gerçek uçları engelliyordu: giriş ekranında
+    // kullanıcı listesi hiç yüklenmedi. Sondaki eğik çizgi bu projede
+    // meşru bir uç biçimi; ortadaki boş bölüm ise her zaman hata.
+    const QString yolGovdesi = path.section('?', 0, 0);
+    if (yolGovdesi.contains(QStringLiteral("//"))) {
+        QJsonObject hata;
+        hata["code"]    = QStringLiteral("client.missing_id");
+        hata["message"] = QString::fromUtf8(
+            "Kayıt kimliği boş olduğu için istek gönderilemedi. "
+            "Sayfayı kapatıp yeniden açın.");
+        done(0, QJsonDocument(hata).toJson(QJsonDocument::Compact));
+        return;
+    }
+
     QNetworkRequest req = buildRequest(path);
 
     QNetworkReply *reply = nullptr;
@@ -586,5 +611,1021 @@ void ApiClient::changeCarriers(
         } else {
             callback(false, {}, o["message"].toString());
         }
+    });
+}
+
+// ───────── Katalog: Kalem ve Ürün Yönetimi ─────────
+//
+// Üç kalıp tekrarlıyor ve üçü de aşağıda bir kez yazılmış:
+//   adliListe  -> dizi döner (birim, marka, tedarikçi)
+//   adliEkle   -> yalnız ad gönderir, kayıt ya da hata döner
+//   nesneDon   -> tek nesne ya da hata mesajı döner
+
+namespace {
+
+// katalogYol, satıcı kimliğini sorgu dizesine ekler. Hiçbir katalog ucu
+// satıcısız çağrılmıyor (ADR-0036).
+QString katalogYol(const QString &son, const QString &sellerId)
+{
+    return "/api/v1/catalog" + son + "?seller_id=" + sellerId;
+}
+
+// enc, sorgu dizesine konan değeri kaçışlar.
+//
+// Barkod ve şablon adı gibi değerler kullanıcıdan geliyor ve içinde
+// boşluk ya da & olabiliyor; kaçışlanmazsa sorgu parçalanıyor.
+QString enc(const QString &deger)
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(deger));
+}
+
+} // namespace
+
+void ApiClient::listCatalogUnits(
+    const QString &sellerId, std::function<void(bool, QJsonArray)> callback)
+{
+    send("GET", katalogYol("/units", sellerId), {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).array());
+    });
+}
+
+void ApiClient::getCatalogRepresentativeUse(
+    const QString &itemId, const QString &sellerId,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("GET", katalogYol("/items/" + itemId + "/representative-use",
+                           sellerId), {},
+         [callback](int status, QByteArray data) {
+        const QJsonObject o = QJsonDocument::fromJson(data).object();
+        callback(status == 200, o, o["message"].toString());
+    });
+}
+
+void ApiClient::listCatalogComponentBases(
+    const QString &sellerId, const QString &itemId, const QString &groupId,
+    std::function<void(bool, QJsonArray)> callback)
+{
+    QUrlQuery q;
+    q.addQueryItem("seller_id", sellerId);
+    if (!itemId.isEmpty())  q.addQueryItem("item_id", itemId);
+    if (!groupId.isEmpty()) q.addQueryItem("group_id", groupId);
+    send("GET", "/api/v1/catalog/component-bases?" + q.toString(QUrl::FullyEncoded),
+         {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).array());
+    });
+}
+
+void ApiClient::seedCatalogDefaultUnits(
+    const QString &sellerId, std::function<void(bool, QJsonArray)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+
+    send("POST", "/api/v1/catalog/units/defaults", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).array());
+    });
+}
+
+void ApiClient::createCatalogUnit(
+    const QString &sellerId, const QString &name,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+    body["name"]      = name;
+
+    send("POST", "/api/v1/catalog/units", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        // 201 de 200 de kabul: sunucu var olan birimi döndürürse hata değil,
+        // kullanıcı zaten onu seçmek istiyordu.
+        if (status == 201 || status == 200) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::listCatalogBrands(
+    const QString &sellerId, std::function<void(bool, QJsonArray)> callback)
+{
+    send("GET", katalogYol("/brands", sellerId), {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).array());
+    });
+}
+
+void ApiClient::createCatalogBrand(
+    const QString &sellerId, const QString &name,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+    body["name"]      = name;
+
+    send("POST", "/api/v1/catalog/brands", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 201 || status == 200) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::listCatalogSuppliers(
+    const QString &sellerId, std::function<void(bool, QJsonArray)> callback)
+{
+    send("GET", katalogYol("/suppliers", sellerId), {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).array());
+    });
+}
+
+void ApiClient::listCatalogSellers(
+    std::function<void(bool, QJsonArray)> callback)
+{
+    send("GET", "/api/v1/catalog/sellers", {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).array());
+    });
+}
+
+void ApiClient::listCatalogItems(
+    const QString &query, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/items" + query, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::searchCatalogItems(
+    const QString &sellerId, const QString &search,
+    std::function<void(bool, QJsonArray)> callback)
+{
+    const QString path = katalogYol("/items/search", sellerId) +
+                         "&search=" + QUrl::toPercentEncoding(search);
+
+    send("GET", path, {}, [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        callback(status == 200, o["items"].toArray());
+    });
+}
+
+void ApiClient::getCatalogItem(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("GET", katalogYol("/items/" + id, sellerId), {},
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 200) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::createCatalogItem(
+    const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("POST", "/api/v1/catalog/items", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 201) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::updateCatalogItem(
+    const QString &id, const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("PUT", "/api/v1/catalog/items/" + id, QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 200) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::listCatalogItemGroups(
+    const QString &query, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/item-groups" + query, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::getCatalogItemGroup(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/item-groups/" + id + "?seller_id=" + sellerId,
+         {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::updateCatalogItemGroup(
+    const QString &id, const QString &sellerId, const QString &name,
+    const QString &itemType, std::function<void(bool, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+    body["name"]      = name;
+    // Tür BOŞ gidebiliyor: o zaman kalemlerin türüne dokunulmuyor.
+    if (!itemType.isEmpty()) body["item_type"] = itemType;
+
+    send("PUT", "/api/v1/catalog/item-groups/" + id,
+         QJsonDocument(body).toJson(QJsonDocument::Compact),
+         [callback](int status, QByteArray data) {
+        callback(status == 200, errorMessage(data));
+    });
+}
+
+void ApiClient::deleteCatalogItemGroup(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, int, QString)> callback)
+{
+    send("DELETE", "/api/v1/catalog/item-groups/" + id +
+                   "?seller_id=" + sellerId, {},
+         [callback](int status, QByteArray data) {
+        const QJsonObject o = QJsonDocument::fromJson(data).object();
+        callback(status == 200, o["orphaned"].toInt(), errorMessage(data));
+    });
+}
+
+void ApiClient::listCatalogItemTree(
+    const QString &sellerId, const QString &haricTutulan,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    QString yol = "/api/v1/catalog/item-tree?seller_id=" + sellerId;
+    if (!haricTutulan.isEmpty()) yol += "&exclude_item_id=" + haricTutulan;
+    send("GET", yol, {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listCatalogFormulaSources(
+    const QString &sellerId, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/formula-sources?seller_id=" + sellerId, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listCatalogRootNames(
+    const QString &sellerId, const QString &search, int limit,
+    std::function<void(bool, QStringList, int)> callback)
+{
+    QString path = katalogYol("/items/root-names", sellerId) +
+                   "&limit=" + QString::number(limit);
+    if (!search.isEmpty()) {
+        path += "&search=" + QUrl::toPercentEncoding(search);
+    }
+
+    send("GET", path, {}, [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status != 200) {
+            callback(false, {}, 0);
+            return;
+        }
+        QStringList adlar;
+        for (const auto &v : o["names"].toArray()) {
+            adlar.append(v.toString());
+        }
+        callback(true, adlar, o["total"].toInt());
+    });
+}
+
+void ApiClient::deleteCatalogItem(const QString &id, const QString &sellerId,
+                                  bool force,
+                                  std::function<void(bool, QString, QString)> callback)
+{
+    // Satıcı kimliği sorgu dizesinde: DELETE isteğinin gövdesi yok ve
+    // sunucu kayıt sahipliğini sorgudan okuyor.
+    QString yol = "/api/v1/catalog/items/" + id + "?seller_id=" + sellerId;
+    if (force) yol += "&force=true";
+
+    send("DELETE", yol, {}, [callback](int status, QByteArray data) {
+        if (status == 204) {
+            callback(true, {}, {});
+            return;
+        }
+        // Hata KODU da dönüyor: ekran "onaylanabilir engel" ile
+        // "onaylanamaz engel" arasını ayırmak zorunda.
+        const auto o = QJsonDocument::fromJson(data).object();
+        callback(false, o["message"].toString(), o["code"].toString());
+    });
+}
+
+void ApiClient::setCatalogItemAttributes(
+    const QString &id, const QString &sellerId, const QJsonArray &attributes,
+    std::function<void(bool, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"]  = sellerId;
+    body["attributes"] = attributes;
+
+    send("PUT", "/api/v1/catalog/items/" + id + "/attributes",
+         QJsonDocument(body).toJson(), [callback](int status, QByteArray data) {
+        if (status == 200) {
+            callback(true, {});
+        } else {
+            callback(false, QJsonDocument::fromJson(data).object()["message"].toString());
+        }
+    });
+}
+
+void ApiClient::setCatalogComponents(
+    const QString &id, const QString &sellerId, const QJsonArray &lines,
+    std::function<void(bool, QJsonArray, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+    body["lines"]     = lines;
+
+    send("PUT", "/api/v1/catalog/items/" + id + "/components",
+         QJsonDocument(body).toJson(), [callback](int status, QByteArray data) {
+        if (status == 200) {
+            callback(true, QJsonDocument::fromJson(data).array(), {});
+            return;
+        }
+        // Çevrim hatası mesajı çevrimin hangi kalemlerden geçtiğini yazıyor;
+        // olduğu gibi kullanıcıya gösteriliyor.
+        callback(false, {}, QJsonDocument::fromJson(data).object()["message"].toString());
+    });
+}
+
+void ApiClient::listCatalogComponentChildren(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonArray, QString)> callback)
+{
+    send("GET", katalogYol("/items/" + id + "/components", sellerId), {},
+         [callback](int status, QByteArray data) {
+        if (status == 200) {
+            callback(true, QJsonDocument::fromJson(data).array(), {});
+        } else {
+            callback(false, {}, QJsonDocument::fromJson(data).object()["message"].toString());
+        }
+    });
+}
+
+void ApiClient::listCatalogItemMovements(
+    const QString &id, const QString &sellerId, bool includeClosed,
+    int limit, int offset,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    const QString path = katalogYol("/items/" + id + "/movements", sellerId) +
+                         "&include_closed=" +
+                         (includeClosed ? QStringLiteral("true")
+                                        : QStringLiteral("false")) +
+                         "&limit=" + QString::number(limit) +
+                         "&offset=" + QString::number(offset);
+
+    send("GET", path, {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::getCatalogMovement(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("GET", katalogYol("/movements/" + id, sellerId), {},
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 200) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::createCatalogItemMovement(
+    const QString &id, const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("POST", "/api/v1/catalog/items/" + id + "/movements",
+         QJsonDocument(body).toJson(), [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 201) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::correctCatalogMovement(
+    const QString &id, const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("POST", "/api/v1/catalog/movements/" + id + "/correct",
+         QJsonDocument(body).toJson(), [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 201) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::listCatalogDocuments(
+    const QString &query, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/documents" + query, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::getCatalogDocument(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("GET", katalogYol("/documents/" + id, sellerId), {},
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 200) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::createCatalogDocument(
+    const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("POST", "/api/v1/catalog/documents", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        // 201 iki sonuç birden taşıyor: kayıt yazıldı ya da onay bekleniyor.
+        // Çağıran taraf needs_confirmation'a bakmak zorunda; "ok" tek başına
+        // "kaydedildi" demiyor.
+        if (status == 201) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::reverseCatalogDocument(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+
+    send("POST", "/api/v1/catalog/documents/" + id + "/reverse",
+         QJsonDocument(body).toJson(), [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 201) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::reverseCatalogMovement(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+
+    send("POST", "/api/v1/catalog/movements/" + id + "/reverse",
+         QJsonDocument(body).toJson(), [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 201) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+void ApiClient::updateCatalogProductionRecord(
+    const QString &id, const QJsonObject &body,
+    std::function<void(bool, QString)> callback)
+{
+    send("PUT", "/api/v1/catalog/production/" + id,
+         QJsonDocument(body).toJson(), [callback](int status, QByteArray data) {
+        if (status == 200) {
+            callback(true, {});
+        } else {
+            callback(false, QJsonDocument::fromJson(data)
+                                .object()["message"].toString());
+        }
+    });
+}
+
+void ApiClient::listCatalogProductionReport(
+    const QString &query, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/reports/production" + query, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listCatalogSupplyReport(
+    const QString &query, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/reports/supply" + query, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listCatalogProduction(
+    const QString &query, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/production" + query, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::getCatalogProduction(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("GET", katalogYol("/production/" + id, sellerId), {},
+         [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        if (status == 200) {
+            callback(true, o, {});
+        } else {
+            callback(false, {}, o["message"].toString());
+        }
+    });
+}
+
+
+
+// ── Ürün ve ürün kategorisi (ADR-0043) ────────────────────────────────────
+
+void ApiClient::listCatalogProducts(
+    const QString &query, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/products" + query, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::getCatalogProduct(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/products/" + id + "?seller_id=" + sellerId, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::createCatalogProduct(
+    const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("POST", "/api/v1/catalog/products", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 201, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::updateCatalogProduct(
+    const QString &id, const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("PUT", "/api/v1/catalog/products/" + id, QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::deleteCatalogProduct(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QString)> callback)
+{
+    send("DELETE", "/api/v1/catalog/products/" + id +
+                   "?seller_id=" + sellerId, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 204, errorMessage(data));
+    });
+}
+
+// ── Kanal kurulumu, şablon ve görsel (change 19) ──────────────────────────
+
+void ApiClient::getCatalogProductChannels(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/listing/products/" + id + "/channels?seller_id=" +
+                enc(sellerId), {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::saveCatalogProductChannels(
+    const QString &id, const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("PUT", "/api/v1/listing/products/" + id + "/channels",
+         QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::listListingCounts(
+    const QString &sellerId, const QStringList &productIds,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    QStringList kodlanmis;
+    for (const QString &id : productIds) kodlanmis << enc(id);
+    send("GET", "/api/v1/listing/products/listing-counts?seller_id=" +
+                enc(sellerId) + "&product_ids=" + kodlanmis.join(","), {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::getCatalogProductListings(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/listing/products/" + id + "/listings?seller_id=" +
+                enc(sellerId), {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listSellerListings(
+    const QString &sellerId, const QString &targetPartnerId,
+    const QString &channel,
+    const QList<QPair<QString, QString>> &filters,
+    const QStringList &reasons,
+    const QString &search, int limit, int offset,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    // SELLER_ID HER ZAMAN GİDİYOR: kayıt sahipliği onunla doğrulanıyor
+    // ve yalnız kimlikle çalışan sorgu yok (ADR-0036).
+    QString yol = "/api/v1/listing/seller-listings?seller_id=" + enc(sellerId);
+
+    // BOŞ SÜZGEÇ HİÇ GÖNDERİLMİYOR: boş bir parametre sunucuda "bu
+    // değere eşit olanlar" diye okunabiliyor ve liste bomboş dönerdi.
+    if (!targetPartnerId.isEmpty())
+        yol += "&target_partner_id=" + enc(targetPartnerId);
+    if (!channel.isEmpty()) yol += "&channel=" + enc(channel);
+
+    // SÜZGEÇ ANAHTARI DA SUNUCUDAN: grup adı burada yazılı değil,
+    // yanıttaki `filters[].key` ne ise o gidiyor.
+    for (const QPair<QString, QString> &f : filters) {
+        if (f.first.isEmpty() || f.second.isEmpty()) continue;
+        yol += "&" + enc(f.first) + "=" + enc(f.second);
+    }
+    // SEBEP BAŞINA BİR PARAMETRE: virgülle birleştirilseydi sebebin
+    // kendi metninde geçen virgül süzgeci ikiye bölerdi. Sebep metni
+    // pazaryerinin elinde ve serbest yazılmış (ADR-0054 §4).
+    for (const QString &sebep : reasons) {
+        if (sebep.isEmpty()) continue;
+        yol += "&reason=" + enc(sebep);
+    }
+    if (!search.isEmpty())       yol += "&search=" + enc(search);
+
+    yol += "&limit=" + QString::number(limit)
+         + "&offset=" + QString::number(offset);
+
+    send("GET", yol, {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listChannelStores(
+    std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/listing/channel-stores", {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listCatalogUnlinkedListings(
+    const QString &sellerId, int limit, int offset,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/listing/listings/unlinked?seller_id=" +
+                enc(sellerId) + "&limit=" + QString::number(limit) +
+                "&offset=" + QString::number(offset), {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::linkCatalogListing(
+    const QString &publicationId, const QJsonObject &body,
+    std::function<void(bool, QString)> callback)
+{
+    send("PUT", "/api/v1/listing/listings/" + publicationId + "/link",
+         QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 200, errorMessage(data));
+    });
+}
+
+void ApiClient::unlinkSellerListing(
+    const QString &publicationId, const QString &sellerId,
+    std::function<void(bool, QString)> callback)
+{
+    // SELLER_ID SORGUDA: gövdesiz bir istek ve sahiplik yine de
+    // doğrulanıyor (ADR-0036).
+    send("DELETE", "/api/v1/listing/listings/" + publicationId +
+                   "/link?seller_id=" + enc(sellerId), {},
+         [callback](int status, QByteArray data) {
+        const bool oldu = (status == 200 || status == 204);
+        callback(oldu, oldu ? QString() : errorMessage(data));
+    });
+}
+
+void ApiClient::previewCatalogChannelValues(
+    const QJsonObject &body,
+    std::function<void(bool, QJsonArray)> callback)
+{
+    send("POST", "/api/v1/listing/channel-preview",
+         QJsonDocument(body).toJson(QJsonDocument::Compact),
+         [callback](int status, QByteArray data) {
+        const QJsonObject o = QJsonDocument::fromJson(data).object();
+        callback(status == 200, o["values"].toArray());
+    });
+}
+
+void ApiClient::listCatalogChannelRules(
+    std::function<void(bool, QJsonArray)> callback)
+{
+    send("GET", "/api/v1/listing/channel-rules", {},
+         [callback](int status, QByteArray data) {
+        const QJsonObject o = QJsonDocument::fromJson(data).object();
+        callback(status == 200, o["rules"].toArray());
+    });
+}
+
+void ApiClient::listCatalogChannelAttributes(
+    const QString &sellerId, const QString &channel,
+    const QString &categoryExternalId, bool refresh,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    QString yol = "/api/v1/listing/channel-attributes?seller_id=" +
+                  enc(sellerId) +
+                  "&channel=" + enc(channel) +
+                  "&category_external_id=" +
+                  enc(categoryExternalId);
+    if (refresh) yol += "&refresh=true";
+    send("GET", yol, {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::checkCatalogBarcodeCatalogs(
+    const QString &sellerId, const QStringList &barcodes,
+    const QStringList &channels,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    QString yol = "/api/v1/listing/barcode-catalog?seller_id=" +
+                  enc(sellerId);
+    for (const QString &b : barcodes) {
+        yol += "&barcode=" + enc(b);
+    }
+    for (const QString &k : channels) {
+        yol += "&channel=" + enc(k);
+    }
+    send("GET", yol, {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listCatalogTransferTemplates(
+    const QString &sellerId, const QString &channel,
+    const QString &targetPartnerId,
+    std::function<void(bool, QJsonObject)> callback)
+{
+    QString yol = "/api/v1/listing/transfer-templates?seller_id=" +
+                  enc(sellerId) +
+                  "&channel=" + enc(channel);
+    if (!targetPartnerId.isEmpty()) {
+        yol += "&target_partner_id=" + enc(targetPartnerId);
+    }
+    send("GET", yol, {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::createCatalogTransferTemplate(
+    const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("POST", "/api/v1/listing/transfer-templates",
+         QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 201, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::updateCatalogTransferTemplate(
+    const QString &id, const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("PUT", "/api/v1/listing/transfer-templates/" + id,
+         QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::deleteCatalogTransferTemplate(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, QString)> callback)
+{
+    send("DELETE", "/api/v1/listing/transfer-templates/" + id +
+                   "?seller_id=" + enc(sellerId), {},
+         [callback](int status, QByteArray data) {
+        callback(status == 204, errorMessage(data));
+    });
+}
+
+void ApiClient::uploadCatalogProductImage(
+    const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("POST", "/api/v1/catalog/product-images", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 201, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::listCatalogProductCategories(
+    const QString &sellerId, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/product-categories?seller_id=" + sellerId, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::createCatalogProductCategory(
+    const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("POST", "/api/v1/catalog/product-categories", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 201, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::updateCatalogProductCategory(
+    const QString &id, const QJsonObject &body,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    send("PUT", "/api/v1/catalog/product-categories/" + id, QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::deleteCatalogProductCategory(
+    const QString &id, const QString &sellerId,
+    std::function<void(bool, int, QString)> callback)
+{
+    send("DELETE", "/api/v1/catalog/product-categories/" + id +
+                   "?seller_id=" + sellerId, {},
+         [callback](int status, QByteArray data) {
+        const QJsonObject o = QJsonDocument::fromJson(data).object();
+        callback(status == 200, o["orphaned_products"].toInt(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::getCatalogCategorySource(
+    const QString &sellerId, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/category-source?seller_id=" + sellerId, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::setCatalogCategorySource(
+    const QString &sellerId, const QString &mode,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+    body["mode"] = mode;
+    send("PUT", "/api/v1/catalog/category-source", QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::listCatalogCategoryTree(
+    const QString &sellerId, const QString &parentExternalId,
+    const QString &marketplace,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    QString path = "/api/v1/catalog/category-tree?seller_id=" + sellerId;
+    if (!parentExternalId.isEmpty()) {
+        path += "&parent_external_id=" +
+                QUrl::toPercentEncoding(parentExternalId);
+    }
+    if (!marketplace.isEmpty()) {
+        path += "&marketplace=" + QUrl::toPercentEncoding(marketplace);
+    }
+    send("GET", path, {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::searchCatalogCategoryTree(
+    const QString &sellerId, const QString &search,
+    const QString &marketplace,
+    std::function<void(bool, QJsonObject, QString)> callback)
+{
+    QString path = "/api/v1/catalog/category-tree/search?seller_id=" +
+                   sellerId + "&q=" + QUrl::toPercentEncoding(search);
+    if (!marketplace.isEmpty()) {
+        path += "&marketplace=" + QUrl::toPercentEncoding(marketplace);
+    }
+    send("GET", path, {},
+         [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object(),
+                 errorMessage(data));
+    });
+}
+
+void ApiClient::listCatalogCategoryChanges(
+    const QString &sellerId, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET", "/api/v1/catalog/category-tree/changes?seller_id=" + sellerId,
+         {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::listCatalogMarketplaceCategoryReport(
+    const QString &sellerId, std::function<void(bool, QJsonObject)> callback)
+{
+    send("GET",
+         "/api/v1/catalog/category-tree/marketplace-report?seller_id=" + sellerId,
+         {}, [callback](int status, QByteArray data) {
+        callback(status == 200, QJsonDocument::fromJson(data).object());
+    });
+}
+
+void ApiClient::markCatalogCategoryChangesSeen(
+    const QString &sellerId, qint64 sequence,
+    std::function<void(bool, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+    body["sequence"] = sequence;
+    send("POST", "/api/v1/catalog/category-tree/changes/seen",
+         QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        callback(status == 200 || status == 204, errorMessage(data));
     });
 }

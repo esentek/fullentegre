@@ -136,7 +136,7 @@ type storedPackage struct {
 }
 
 func upsertPackage(ctx context.Context, tx pgx.Tx, orderID domain.OrderID, p *domain.Package) error {
-	cur, found, err := findPackage(ctx, tx, orderID, p)
+	cur, found, err := resolvePackage(ctx, tx, newPackageClaim(orderID, p))
 	if err != nil {
 		return err
 	}
@@ -186,11 +186,11 @@ func upsertPackage(ctx context.Context, tx pgx.Tx, orderID domain.OrderID, p *do
 				// gitmiyor ve paket orada hazırlanmamış kalıyor.
 				next.packageNo, next.cargoCode, next.trackingNo = "", "", ""
 			} else {
-				next.packageNo = ilkDolu(next.packageNo, cur.packageNo)
-				next.cargoCode = ilkDolu(next.cargoCode, cur.cargoCode)
-				next.trackingNo = ilkDolu(next.trackingNo, cur.trackingNo)
+				next.packageNo = firstNonEmpty(next.packageNo, cur.packageNo)
+				next.cargoCode = firstNonEmpty(next.cargoCode, cur.cargoCode)
+				next.trackingNo = firstNonEmpty(next.trackingNo, cur.trackingNo)
 			}
-			next.carrier = ilkDolu(next.carrier, cur.carrier)
+			next.carrier = firstNonEmpty(next.carrier, cur.carrier)
 			if next.deadline.IsZero() {
 				next.deadline = cur.deadline
 			}
@@ -256,18 +256,18 @@ func upsertPackage(ctx context.Context, tx pgx.Tx, orderID domain.OrderID, p *do
 	return nil
 }
 
-// ilkDolu, boş olmayan ilk değeri verir. Senkron turunun boş getirdiği alan
+// firstNonEmpty, boş olmayan ilk değeri verir. Senkron turunun boş getirdiği alan
 // veritabanındakini ezmesin diye.
-func ilkDolu(yeni, eski string) string {
-	if yeni != "" {
-		return yeni
+func firstNonEmpty(incoming, stored string) string {
+	if incoming != "" {
+		return incoming
 	}
-	return eski
+	return stored
 }
 
-// paketSutunlari, storedPackage'ı dolduran SELECT listesi. Üç aramanın da
+// storedPackageColumns, storedPackage'ı dolduran SELECT listesi. Üç aramanın da
 // aynı kolonları okuması için tek yerde.
-const paketSutunlari = `
+const storedPackageColumns = `
 	p.id,
 	COALESCE(p.marketplace_package_id, ''),
 	COALESCE(p.cargo_code, ''),
@@ -283,20 +283,59 @@ func scanPackage(row pgx.Row) (storedPackage, error) {
 	return s, err
 }
 
-// findPackage, paketin veritabanındaki karşılığını ÜÇ adımda arar:
+// packageClaim, bir paketin "bu bizde hangi satır" sorusuna sunduğu
+// KİMLİK KANITLARI.
 //
-//	1  pazaryeri paket numarasıyla
-//	2  kalemlerin pazaryeri satır kimliğiyle
-//	3  siparişin HENÜZ NUMARASIZ paketiyle
+// Çekilen paket de durum bildirimi de aynı soruyu soruyor, ama ellerindeki
+// kanıt farklı: çekilen paket kalemlerini de taşıyor, durum bildirimi
+// yalnız numara taşıyor. Kanıtları tek bir tipte toplamak, cevabı da tek
+// bir yerde vermeyi mümkün kılıyor.
+type packageClaim struct {
+	sellerID    string
+	marketplace domain.Marketplace
+
+	// orderID biliniyorsa doğrudan kullanılıyor; bilinmiyorsa orderNo ile
+	// çözülüyor. İkisi de boşsa yalnız 1. kural çalışabiliyor.
+	orderID domain.OrderID
+	orderNo string
+
+	packageNo string
+	lineIDs   []string
+}
+
+// resolvePackage, paketin veritabanındaki karşılığını ÜÇ KURALLA arar.
 //
-// İkinci adım Hepsiburada'nın hazırlık anı için: biz paketleme isteği
+// TEK YER OLMASI ŞART. Bu soru daha önce iki yerde, iki farklı kural
+// kümesiyle cevaplanıyordu: çekilen paket üç kural kullanıyor, durum
+// bildirimi yalnız birini. Sonuç canlıda görüldü — paketleme anında
+// sunucu kapalı kalan bir sipariş kargoya çıktığında bildirim satırı
+// bulamadı, yanına ikinci bir paket açıldı ve eskisi sonsuza kadar
+// "yeni" olarak asılı kaldı. Kural ayrıştığı için hata yalnız bir yolda
+// göründü; iki yol tek kurala bağlanınca ayrışacak bir şey kalmıyor.
+//
+//	1  pazaryeri paket numarasıyla          kesin
+//	2  kalemlerin pazaryeri satır kimliğiyle kesin
+//	3  siparişin YER TUTUCU satırıyla        yalnız tekse
+//
+// İkinci kural Hepsiburada'nın hazırlık anı için: biz paketleme isteği
 // atınca paket numarası bizim kaydımıza hemen yazılıyor, ama pazaryerinin
 // kalem ucu aynı kalemleri bir süre daha "paketlenmemiş" diye listeliyor.
-// O numarasız kopya 1. ve 3. adıma takılmaz; satır ikiye bölünür ve aynı
+// O numarasız kopya 1. ve 3. kurala takılmaz; satır ikiye bölünür ve aynı
 // paket panelde iki kere görünürdü. Satır kimliği iki uçta da aynı olduğu
 // için eşleşme oradan kuruluyor.
-func findPackage(ctx context.Context, tx pgx.Tx, orderID domain.OrderID, p *domain.Package) (storedPackage, bool, error) {
-	ara := func(sql string, args ...any) (storedPackage, bool, error) {
+//
+// Üçüncü kural YER TUTUCU içindir: Hepsiburada'da paket numarası
+// PAKETLEME ANINDA doğuyor, o ana kadar sipariş bizde numarasız duruyor.
+// Öteki pazaryerleri numarayı ilk andan veriyor ve bu kurala hiç
+// düşmüyorlar.
+//
+// TEKSE ŞARTI TAHMİNİ ENGELLİYOR. Sipariş bölünmüşse hangi parçanın
+// kargoya çıktığı numarasız satırdan okunamaz; o satıra yapışmak yanlış
+// kalemleri kapatmak olurdu. Belirsizlikte eşleşme YOK deniyor ve çağıran
+// ayrı satır açıyor: fazladan bir satır kullanıcıya görünür ve
+// düzeltilebilir, yanlış birleştirme sessizce yanlış kalır.
+func resolvePackage(ctx context.Context, tx pgx.Tx, c packageClaim) (storedPackage, bool, error) {
+	find := func(sql string, args ...any) (storedPackage, bool, error) {
 		s, err := scanPackage(tx.QueryRow(ctx, sql, args...))
 		switch {
 		case err == nil:
@@ -308,49 +347,100 @@ func findPackage(ctx context.Context, tx pgx.Tx, orderID domain.OrderID, p *doma
 		}
 	}
 
-	// 1 · Pazaryeri paket numarasıyla.
-	if mp := p.MarketplacePackageID(); mp != "" {
-		s, ok, err := ara(`SELECT `+paketSutunlari+`
-			  FROM orders.packages p
-			 WHERE p.order_id = $1 AND p.marketplace_package_id = $2`,
-			string(orderID), mp)
-		if err != nil || ok {
-			return s, ok, err
+	// Sipariş kimliği bilinmiyorsa numarasından çözülüyor. Çözülemezse
+	// 2. ve 3. kural çalışamıyor; 1. kural satıcı ve pazaryeri kapsamında
+	// yine de deneniyor.
+	orderID := c.orderID
+	if orderID == "" && c.orderNo != "" {
+		var foundID string
+		err := tx.QueryRow(ctx, `
+			SELECT o.id FROM orders.orders o
+			 WHERE o.seller_id = $1 AND o.marketplace = $2
+			   AND o.marketplace_order_no = $3`,
+			c.sellerID, string(c.marketplace), c.orderNo).Scan(&foundID)
+		switch {
+		case err == nil:
+			orderID = domain.OrderID(foundID)
+		case errors.Is(err, pgx.ErrNoRows):
+			// Sipariş bizde yok; çağıran karar verecek.
+		default:
+			return storedPackage{}, false, fmt.Errorf("sipariş aranamadı: %w", err)
 		}
 	}
 
-	// 2 · Kalemlerin satır kimliğiyle. YALNIZ numarasız gelen paket için:
-	// numarası olan paket "ben başka bir paketim" diyor demektir, onu
-	// kalemlerine bakıp başka bir kayda yapıştırmak bölünmüş siparişin iki
-	// parçasını birleştirir.
-	if p.MarketplacePackageID() == "" {
-		var satirKimlikleri []string
-		for _, l := range p.Lines() {
-			if l.MarketplaceLineID() != "" {
-				satirKimlikleri = append(satirKimlikleri, l.MarketplaceLineID())
-			}
-		}
-		if len(satirKimlikleri) > 0 {
-			s, ok, err := ara(`SELECT `+paketSutunlari+`
+	// 1 · Pazaryeri paket numarasıyla.
+	//
+	// Sipariş biliniyorsa onun içinde, bilinmiyorsa satıcı ve pazaryeri
+	// kapsamında aranıyor. Yalnız numarayla aramak YASAK (ADR-0036): aynı
+	// numara iki satıcıda çakışabilir.
+	if c.packageNo != "" {
+		if orderID != "" {
+			s, ok, err := find(`SELECT `+storedPackageColumns+`
 				  FROM orders.packages p
-				 WHERE p.order_id = $1
-				   AND EXISTS (SELECT 1 FROM orders.order_lines l
-				                WHERE l.package_id = p.id
-				                  AND l.marketplace_line_id = ANY($2))
-				 LIMIT 1`, string(orderID), satirKimlikleri)
+				 WHERE p.order_id = $1 AND p.marketplace_package_id = $2`,
+				string(orderID), c.packageNo)
+			if err != nil || ok {
+				return s, ok, err
+			}
+		} else {
+			s, ok, err := find(`SELECT `+storedPackageColumns+`
+				  FROM orders.packages p
+				  JOIN orders.orders o ON o.id = p.order_id
+				 WHERE o.seller_id = $1 AND o.marketplace = $2
+				   AND p.marketplace_package_id = $3
+				 LIMIT 1`,
+				c.sellerID, string(c.marketplace), c.packageNo)
 			if err != nil || ok {
 				return s, ok, err
 			}
 		}
 	}
 
-	// 3 · Siparişin henüz numarasız paketi. Hepsiburada'da numara paketleme
-	// sonrası doğuyor; numara geldiğinde aynı kayda yazılmalı.
-	return ara(`SELECT `+paketSutunlari+`
+	if orderID == "" {
+		return storedPackage{}, false, nil
+	}
+
+	// 2 · Kalemlerin satır kimliğiyle. YALNIZ numarasız gelen paket için:
+	// numarası olan paket "ben başka bir paketim" diyor demektir, onu
+	// kalemlerine bakıp başka bir kayda yapıştırmak bölünmüş siparişin iki
+	// parçasını birleştirir.
+	if c.packageNo == "" && len(c.lineIDs) > 0 {
+		s, ok, err := find(`SELECT `+storedPackageColumns+`
+			  FROM orders.packages p
+			 WHERE p.order_id = $1
+			   AND EXISTS (SELECT 1 FROM orders.order_lines l
+			                WHERE l.package_id = p.id
+			                  AND l.marketplace_line_id = ANY($2))
+			 LIMIT 1`, string(orderID), c.lineIDs)
+		if err != nil || ok {
+			return s, ok, err
+		}
+	}
+
+	// 3 · Siparişin YER TUTUCU satırı — yalnız sipariş TEK paket taşıyorsa.
+	return find(`SELECT `+storedPackageColumns+`
 		  FROM orders.packages p
 		 WHERE p.order_id = $1 AND p.marketplace_package_id IS NULL
+		   AND (SELECT count(*) FROM orders.packages x
+		         WHERE x.order_id = $1) = 1
 		 LIMIT 1`, string(orderID))
 }
+
+// newPackageClaim, çekilen paketin kimlik kanıtlarını toplar.
+func newPackageClaim(orderID domain.OrderID, p *domain.Package) packageClaim {
+	var lineIDs []string
+	for _, l := range p.Lines() {
+		if l.MarketplaceLineID() != "" {
+			lineIDs = append(lineIDs, l.MarketplaceLineID())
+		}
+	}
+	return packageClaim{
+		orderID:   orderID,
+		packageNo: p.MarketplacePackageID(),
+		lineIDs:   lineIDs,
+	}
+}
+
 func nullIfEmpty(s string) *string {
 	if s == "" {
 		return nil

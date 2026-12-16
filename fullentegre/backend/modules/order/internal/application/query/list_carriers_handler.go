@@ -86,24 +86,24 @@ func loadForCarrier(
 	capsTable map[domain.Marketplace]application.CapabilityRegistry,
 	sellerID, packageID string,
 ) (*domain.Order, *domain.Package, application.Capabilities, error) {
-	var bos application.Capabilities
+	var empty application.Capabilities
 	if sellerID == "" {
-		return nil, nil, bos, apperr.Invalid("package.seller_required",
+		return nil, nil, empty, apperr.Invalid("package.seller_required",
 			"satıcı kimliği boş olamaz")
 	}
 
 	o, err := repo.FindOrderByPackage(ctx, sellerID, domain.PackageID(packageID))
 	if err != nil {
-		return nil, nil, bos, err
+		return nil, nil, empty, err
 	}
 	p, err := o.FindPackage(domain.PackageID(packageID))
 	if err != nil {
-		return nil, nil, bos, err
+		return nil, nil, empty, err
 	}
 
 	reg, ok := capsTable[o.Marketplace()]
 	if !ok {
-		return nil, nil, bos, apperr.Invalid("cargo.unsupported_marketplace",
+		return nil, nil, empty, apperr.Invalid("cargo.unsupported_marketplace",
 			"bu pazaryeri için işlem tanımlı değil")
 	}
 	return o, p, reg.Capabilities(), nil

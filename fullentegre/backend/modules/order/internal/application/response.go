@@ -207,12 +207,12 @@ func ToPackageResponse(o *domain.Order, p *domain.Package, caps Capabilities, no
 	}
 
 	status := p.LocalStatus()
-	beyanVar := caps.Marketplace != ""
+	hasCapabilities := caps.Marketplace != ""
 
 	// Pazaryerinin ZATEN hazırladığı pakete bildirim gitmiyor. Hepsiburada
 	// paketi kendi panelinden paketlenmiş olabiliyor; bizde hâlâ "yeni"
 	// görünür ama orada değiştirecek bir şey kalmamıştır.
-	zatenHazir := ChannelAlreadyPrepared(caps, p.ChannelStatus())
+	alreadyPrepared := ChannelAlreadyPrepared(caps, p.ChannelStatus())
 	return PackageResponse{
 		ID:                   string(p.ID()),
 		MarketplaceOrderNo:   o.MarketplaceOrderNo(),
@@ -247,15 +247,15 @@ func ToPackageResponse(o *domain.Order, p *domain.Package, caps Capabilities, no
 		Total: p.Total(),
 
 		// Hazırlama yalnız yeni pakette ve beyanı olan pazaryerinde.
-		CanPrepare: beyanVar && status == domain.StatusNew,
+		CanPrepare: hasCapabilities && status == domain.StatusNew,
 		// Bozma, pazaryeri desteklemiyorsa HİÇ gösterilmiyor.
-		CanUnpack: beyanVar && caps.UnpackSupported && status == domain.StatusReadyToShip,
+		CanUnpack: hasCapabilities && caps.UnpackSupported && status == domain.StatusReadyToShip,
 		// Etiket kuralı istisnasız: yalnız gönderime hazır pakete.
 		CanLabel: status == domain.StatusReadyToShip,
 
 		CanChangeCarrier: CarrierChangeAllowed(caps, status),
 
-		PrepareNotifies: caps.PreparePushes && !zatenHazir,
+		PrepareNotifies: caps.PreparePushes && !alreadyPrepared,
 		UnpackNotifies:  caps.UnpackPushes && p.MarketplacePackageID() != "",
 	}
 }

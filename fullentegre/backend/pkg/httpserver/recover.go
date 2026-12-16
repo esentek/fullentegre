@@ -53,7 +53,7 @@ func recoverMiddleware(log *zap.Logger) fiber.Handler {
 			log.Error("istek işlenirken panik",
 				zap.String("yol", c.Path()),
 				zap.String("yontem", c.Method()),
-				zap.String("panik", panikMesaji(r)),
+				zap.String("panik", panicMessage(r)),
 				zap.ByteString("yigin", debug.Stack()))
 
 			// İstemciye 500 (sunucu hatası) döndür.
@@ -84,7 +84,7 @@ func RecoverLoop(log *zap.Logger, name string, fn func()) {
 		}
 		log.Error("arka plan turu panik etti",
 			zap.String("is", name),
-			zap.String("panik", panikMesaji(r)),
+			zap.String("panik", panicMessage(r)),
 			zap.ByteString("yigin", debug.Stack()))
 	}()
 
@@ -92,10 +92,10 @@ func RecoverLoop(log *zap.Logger, name string, fn func()) {
 	fn()
 }
 
-// panikMesaji: panik değerini okunabilir metne çevirir.
+// panicMessage: panik değerini okunabilir metne çevirir.
 // Panik bazen error tipinde, bazen string tipinde olabiliyor —
 // bu fonksiyon ikisini de düz metne dönüştürüyor.
-func panikMesaji(r any) string {
+func panicMessage(r any) string {
 	if err, ok := r.(error); ok {
 		return err.Error()
 	}

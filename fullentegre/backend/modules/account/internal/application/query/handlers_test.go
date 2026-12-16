@@ -42,6 +42,20 @@ func (m *mockRepo) FindByID(_ context.Context, id domain.ConnectionID) (*domain.
 	return c, nil
 }
 
+// FindConnectedByPlatform, pazaryerine bağlı DOĞRULANMIŞ bağlantıları
+// verir (ADR-0047 §2).
+func (m *mockRepo) FindConnectedByPlatform(_ context.Context,
+	platform string) ([]*domain.PlatformConnection, error) {
+
+	var out []*domain.PlatformConnection
+	for _, c := range m.conns {
+		if string(c.Platform()) == platform && c.IsConnected() {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 func (m *mockRepo) FindByBusinessPartnerID(_ context.Context, businessPartnerID string) ([]*domain.PlatformConnection, error) {
 	var result []*domain.PlatformConnection
 	for _, c := range m.conns {
@@ -219,6 +233,35 @@ func TestListPlatforms(t *testing.T) {
 	}
 }
 
+// KARGO ENTEGRASYONU SATIŞ KANALI DEĞİL.
+//
+// Bu testin kırılması, ürün ekleme ekranında "Kargonomi'ye ürün
+// gönder" seçeneğinin çıkması demek — oraya ürün açılmıyor, oradan
+// gönderi oluşturuluyor. Ekran bu bayrağa bakıyor.
+func TestListPlatformsMarksSalesChannels(t *testing.T) {
+	h := NewListPlatformsHandler()
+
+	list, err := h.Handle(context.Background(), &ListPlatformsRequest{})
+	if err != nil {
+		t.Fatalf("platformlar listelenemedi: %v", err)
+	}
+
+	bayrak := map[string]bool{}
+	for _, p := range *list {
+		bayrak[p.Key] = p.SalesChannel
+	}
+
+	for _, kanal := range []string{"trendyol", "hepsiburada", "n11",
+		"pazarama", "ideasoft"} {
+		if !bayrak[kanal] {
+			t.Errorf("%s satış kanalı sayılmamış", kanal)
+		}
+	}
+	if bayrak["kargonomi"] {
+		t.Error("kargo entegrasyonu satış kanalı sayılmış")
+	}
+}
+
 func TestListPlatformsLabelsAreHumanReadable(t *testing.T) {
 	h := NewListPlatformsHandler()
 
@@ -243,7 +286,7 @@ func TestListPlatformsLabelsAreHumanReadable(t *testing.T) {
 // Alan listesi sunucudan geliyor; masaüstü formu buna göre kuruyor. Gizli ve
 // zorunlu bayrakları da gelmeli, yoksa form hangi alanı maskeleyeceğini ve
 // hangisini şart koşacağını bilemez.
-func TestListPlatformsAlanMetaVerisi(t *testing.T) {
+func TestListPlatformsReturnsFieldMetadata(t *testing.T) {
 	h := NewListPlatformsHandler()
 
 	list, err := h.Handle(context.Background(), &ListPlatformsRequest{})
@@ -261,26 +304,26 @@ func TestListPlatformsAlanMetaVerisi(t *testing.T) {
 		t.Fatal("trendyol listede yok")
 	}
 
-	var gizli, zorunlu int
+	var secretCount, requiredCount int
 	for _, f := range trendyol.Fields {
 		if f.Secret {
-			gizli++
+			secretCount++
 		}
 		if f.Required {
-			zorunlu++
+			requiredCount++
 		}
 	}
-	if gizli != 2 {
-		t.Errorf("Trendyol'da 2 gizli alan beklenir, %d geldi", gizli)
+	if secretCount != 2 {
+		t.Errorf("Trendyol'da 2 gizli alan beklenir, %d geldi", secretCount)
 	}
-	if zorunlu != 3 {
-		t.Errorf("Trendyol'da 3 zorunlu alan beklenir, %d geldi", zorunlu)
+	if requiredCount != 3 {
+		t.Errorf("Trendyol'da 3 zorunlu alan beklenir, %d geldi", requiredCount)
 	}
 }
 
 // Bağlantı kurulabilen her platformun yönlendirmesi olmalı: kullanıcı anahtarı
 // nereden alacağını aramak zorunda kalmamalı.
-func TestListPlatformsYonlendirmeGeliyor(t *testing.T) {
+func TestListPlatformsReturnsCredentialGuide(t *testing.T) {
 	h := NewListPlatformsHandler()
 
 	list, _ := h.Handle(context.Background(), &ListPlatformsRequest{})
@@ -293,7 +336,7 @@ func TestListPlatformsYonlendirmeGeliyor(t *testing.T) {
 
 // Üç kullanılabilirlik hâli ayrı ayrı dönmeli: tek bir "yakında" bayrağı
 // IdeaSoft ile Amazon'u aynı kefeye koyardı, oysa sebepleri farklı.
-func TestListPlatformsUcKullanilabilirlikHali(t *testing.T) {
+func TestListPlatformsReturnsThreeAvailabilityStates(t *testing.T) {
 	h := NewListPlatformsHandler()
 
 	list, _ := h.Handle(context.Background(), &ListPlatformsRequest{})
@@ -302,7 +345,7 @@ func TestListPlatformsUcKullanilabilirlikHali(t *testing.T) {
 		byKey[p.Key] = p
 	}
 
-	durumlar := map[string]struct {
+	cases := map[string]struct {
 		availability string
 		canConnect   bool
 	}{
@@ -311,18 +354,18 @@ func TestListPlatformsUcKullanilabilirlikHali(t *testing.T) {
 		string(domain.PlatformIdeaSoft): {"deferred", false},
 	}
 
-	for key, beklenen := range durumlar {
+	for key, want := range cases {
 		p, ok := byKey[key]
 		if !ok {
 			t.Errorf("%s listede yok", key)
 			continue
 		}
-		if p.Availability != beklenen.availability {
+		if p.Availability != want.availability {
 			t.Errorf("%s: availability %q beklenir, %q geldi",
-				key, beklenen.availability, p.Availability)
+				key, want.availability, p.Availability)
 		}
-		if p.CanConnect != beklenen.canConnect {
-			t.Errorf("%s: can_connect %v beklenir", key, beklenen.canConnect)
+		if p.CanConnect != want.canConnect {
+			t.Errorf("%s: can_connect %v beklenir", key, want.canConnect)
 		}
 	}
 }
@@ -331,7 +374,7 @@ func TestListPlatformsUcKullanilabilirlikHali(t *testing.T) {
 
 // Kart "bağlı mı" bilgisini sunucudan almalı; durum dizisini her istemcinin
 // kendi yorumlaması kuralın iki yerde tutulması olurdu.
-func TestListConnectionsBagliAlani(t *testing.T) {
+func TestListConnectionsReturnsConnectedFlag(t *testing.T) {
 	repo := newMockRepo()
 	seed(t, repo, "c1", "p1", domain.PlatformTrendyol, map[string]string{"api_key": "a"})
 	seed(t, repo, "c2", "p1", domain.PlatformN11, map[string]string{"app_key": "b"})
@@ -359,7 +402,7 @@ func TestListConnectionsBagliAlani(t *testing.T) {
 }
 
 // Kesilmiş bağlantı bağlı görünmemeli ama kaydı durmalı.
-func TestListConnectionsKesilmisBaglanti(t *testing.T) {
+func TestListConnectionsKeepsDisconnectedConnection(t *testing.T) {
 	repo := newMockRepo()
 	seed(t, repo, "c1", "p1", domain.PlatformKargonomi, map[string]string{"token": "t"})
 	repo.conns["c1"].MarkOK()

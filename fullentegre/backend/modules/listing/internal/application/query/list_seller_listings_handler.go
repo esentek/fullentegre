@@ -1,0 +1,809 @@
+// ROL:     INBOUND PORT
+//          "Satıcı / Pazaryeri Ürünleri" ekranının sorgusu: bir
+//          mağazanın ilanları, süzgeç grupları ve sayıları
+//          (change 20 · 11).
+// KALIP:   Query Handler (CQRS) — YALNIZ OKUYOR
+
+package query
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"time"
+
+	"fullentegre/modules/listing/internal/application"
+	"fullentegre/modules/listing/internal/domain"
+)
+
+// ListSellerListingsRequest, bir mağazanın ilanlarını isteme.
+type ListSellerListingsRequest struct {
+	// SellerID ZORUNLU (ADR-0036): hiçbir sorgu yalnız kanalla
+	// çalışmıyor.
+	SellerID string `query:"seller_id"`
+
+	// TargetPartnerID, hangi satıcı hesabı. Boşsa bütün hesaplar.
+	TargetPartnerID string `query:"target_partner_id"`
+
+	// Channel, hangi pazaryeri. Boşsa bütün pazaryerleri.
+	//
+	// SÜZGEÇ GRUPLARI KANALA BAĞLI: kanal seçilmemişse gruplar boş
+	// dönüyor, çünkü hangi kanalın kova tanımının çizileceği belli
+	// değil. Ekran zaten sol kenarda tek pazaryeri seçili çalışıyor.
+	Channel string `query:"channel"`
+
+	// StatusFilter, PANEL kovası süzgeci (`&durum=...`).
+	//
+	// ÜST KOVAYLA SÜZMEK BÜTÜN ALTINI SÜZÜYOR: kullanıcı "Onay
+	// Sürecindekiler" seçtiğinde iki çocuğu da görüyor.
+	StatusFilter string `query:"durum"`
+
+	// APIStatusFilter, YALNIZ API'DEN dönen eksenin süzgeci
+	// (`&api_statu=...`).
+	//
+	// İKİ GRUP ARASINDA VE MANTIĞI: ikisi birden verilirse ilan
+	// ikisine de uymak zorunda. Gruplar birbirinden bağımsız eksenler
+	// (Hepsiburada'da bir ilan hem "Satışa Kapalı" hem "Satışa Hazır"
+	// olabiliyor) ve kullanıcı kesişimi arıyor.
+	APIStatusFilter string `query:"api_statu"`
+
+	// Reasons, SEBEBE göre süzgeç (`&reason=...`, tekrarlanabilir).
+	//
+	// ARALARINDA VEYA MANTIĞI: kullanıcı onay kutulu listeden birden
+	// çok sebep seçiyor ve hepsini birden görmek istiyor.
+	//
+	// KODU OLAN SEBEP KODUYLA, OLMAYAN METNİYLE süzülüyor; hangisi
+	// olduğu yanıttaki `reasons[].code` boş olup olmamasından belli.
+	Reasons []string `query:"reason"`
+
+	// Search, ilan başlığında, satıcı kodunda ve barkodda arama.
+	Search string `query:"search"`
+
+	Limit  int `query:"limit"`
+	Offset int `query:"offset"`
+
+	// StatusGroup ve StatusDetail, ÜRÜN DETAYI ekranının kullandığı
+	// eski süzgeç alanları.
+	//
+	// KORUNUYOR: satır başına dönen `status_group` / `status_detail`
+	// alanlarıyla aynı sözlüğü kullanıyorlar ve o alanlara dokunmadık.
+	// `durum` süzgeci bunları kapsıyor; ikisi birden verilirse ikisi
+	// de uygulanıyor.
+	StatusGroup  string `query:"status_group"`
+	StatusDetail string `query:"status_detail"`
+}
+
+// ListSellerListingsHandler, bir mağazanın ilanlarını verir.
+//
+// EKRAN PAZARYERİNİN KENDİ PANELİNİ TAKLİT EDİYOR: kullanıcı Trendyol
+// panelinde ne görüyorsa burada da onu görüyor. Kovalar, adları,
+// renkleri ve ⓘ metinleri sunucudan geliyor; ekranda pazaryeri adına
+// bakan tek bir koşul yok (ADR-0054 §3).
+//
+// BAĞLI VE BAĞLANMAMIŞ İLANLAR AYNI LİSTEDE: mağazadaki ilan,
+// bizde karşılığı olsun olmasın, kullanıcının gözünde aynı şey. Ayrı
+// ekranlarda gösterilseydi kullanıcı mağazasının tamamını hiçbir yerde
+// göremezdi. Hangisinin bağlı olduğu satırdaki "bağlı ana ürün"
+// sütunundan ve üstteki iki sayıdan okunuyor.
+//
+// TEK OKUMA, DOKUZ SAYI: kovalar `Classify` ile Go tarafında türüyor
+// (ham statüden değil, stok ve fiyat sayılarından) ve SQL onları
+// `GROUP BY` ile sayamıyor. Mağazanın satırları bir kez okunuyor,
+// sayım da süzme de o tek okuma üzerinden yapılıyor. Kova başına
+// sorgu açılsaydı dokuz sorgu olurdu ve dokuzu da aynı satırları
+// okurdu.
+type ListSellerListingsHandler struct {
+	publications application.ChannelPublicationRepository
+	unlinked     application.UnlinkedListingRepository
+
+	// pullRuns, son çekme turunun sonucu. Nil verilebilir: tur kaydı
+	// olmadan da liste gösteriliyor.
+	pullRuns application.ChannelPullRunRepository
+
+	// summaries, bağlı ana ürünün adı ve görseli. Nil verilebilir.
+	summaries application.CatalogProductSummaries
+
+	sellers application.SellerDirectory
+
+	actions map[string]application.ChannelListingActions
+}
+
+func NewListSellerListingsHandler(
+	publications application.ChannelPublicationRepository,
+	unlinked application.UnlinkedListingRepository,
+	pullRuns application.ChannelPullRunRepository,
+	summaries application.CatalogProductSummaries,
+	sellers application.SellerDirectory,
+	actions []application.ChannelListingActions,
+) *ListSellerListingsHandler {
+
+	byChannel := make(map[string]application.ChannelListingActions,
+		len(actions))
+	for _, a := range actions {
+		if a != nil {
+			byChannel[a.Channel()] = a
+		}
+	}
+	return &ListSellerListingsHandler{
+		publications: publications, unlinked: unlinked,
+		pullRuns: pullRuns, summaries: summaries, sellers: sellers,
+		actions: byChannel,
+	}
+}
+
+// Handle, mağazanın ilanlarını, süzgeç gruplarını ve sayılarını verir.
+func (h *ListSellerListingsHandler) Handle(ctx context.Context,
+	req *ListSellerListingsRequest) (
+	*application.SellerListingsPageResponse, error) {
+
+	if strings.TrimSpace(req.SellerID) == "" {
+		return nil, domain.ErrOwnerRequired()
+	}
+
+	channel := strings.TrimSpace(req.Channel)
+	partnerID := strings.TrimSpace(req.TargetPartnerID)
+	search := strings.TrimSpace(req.Search)
+
+	rows, err := h.readRows(ctx, req.SellerID, channel, partnerID, search)
+	if err != nil {
+		return nil, err
+	}
+
+	// BAĞLI ÜRÜNLERİN ADI TEK ÇAĞRIDA: satır başına sorulsaydı yüz
+	// satırlık bir sayfa yüz çağrı ederdi.
+	products := h.productSummaries(ctx, req.SellerID, rows)
+	for i := range rows {
+		if p, varsa := products[rows[i].productID]; varsa {
+			rows[i].productTitle = p.Title
+			rows[i].variantCount = p.VariantCount
+			// BAĞLI SATIRIN GÖRSELİ BİZİM ÜRÜNÜMÜZDEN: pazaryerinden
+			// okunan görsel yalnız bağlanmamış ilanda kullanılıyor,
+			// çünkü bağlı ilanda bizim tarifimiz asıl kaynak.
+			if rows[i].imageURL == "" {
+				rows[i].imageURL = p.ImageURL
+			}
+		}
+	}
+
+	out := &application.SellerListingsPageResponse{
+		Channel:         channel,
+		TargetPartnerID: partnerID,
+		Listings:        []application.SellerListingView{},
+		Filters:         []application.ListingFilterGroupView{},
+		Reasons:         []application.ListingReasonCount{},
+	}
+
+	// SÜZGEÇ GRUPLARI VE SAYILARI, SÜZGEÇ UYGULANMADAN ÖNCE
+	// SAYILIYOR: kullanıcı "Tükenenler"i seçtiğinde öteki kovaların
+	// sayısı sıfıra düşmemeli — yoksa başka bir kovaya geçemez.
+	out.Filters = h.filterGroups(channel, rows)
+
+	// SÜZGEÇLER SIRAYLA UYGULANIYOR; aralarında VE mantığı.
+	kalan := filterByCodes(rows, req)
+	kalan = filterByStatusFields(kalan, req)
+
+	// SEBEP LİSTESİ SÜZÜLMÜŞ KÜME ÜZERİNDEN: kullanıcı o anda baktığı
+	// kovanın sebeplerini görüyor. Sebep süzgecinin kendisi
+	// uygulanmadan ÖNCE sayılıyor, aynı gerekçeyle: seçilen sebep
+	// ötekilerin sayısını sıfırlamamalı.
+	out.Reasons = reasonCounts(kalan)
+	kalan = filterByReasons(kalan, req.Reasons)
+
+	out.Page = application.Page{
+		Total:  len(kalan),
+		Limit:  pageSize(req.Limit),
+		Offset: pageOffset(req.Offset),
+	}
+	for _, r := range kalan {
+		if r.linked {
+			out.LinkedCount++
+		} else {
+			out.UnlinkedCount++
+		}
+		// ÇOK VARYANTLI İLAN SAYISI: ekranın üstünde "113 ilan · 2
+		// varyantlı" yazıyor. Bağlanmamış ilanda ürün yok, yani
+		// varyant sayısı da yok — o satırlar sayılmıyor.
+		if r.variantCount > 1 {
+			out.VariantCount++
+		}
+	}
+
+	names := h.sellerNames(ctx)
+	for _, r := range page(kalan, out.Page) {
+		out.Listings = append(out.Listings, r.toView(names))
+	}
+
+	out.Error = h.pullError(ctx, req.SellerID, channel, partnerID)
+	return out, nil
+}
+
+// readRows, bağlı ve bağlanmamış ilanları tek listede toplar.
+//
+// İKİ TABLO, İKİ OKUMA: yayın satırları bizim yönettiğimiz ilanlar,
+// gelen kutusu satırları pazaryerinde olup bizde karşılığı
+// olmayanlar. Anahtarları ayrı olduğu için ayrı tablolarda duruyorlar
+// (migrations/004) ve ekran ikisini birden gösteriyor.
+//
+// BİRİNİN HATASI ÖTEKİNİ DÜŞÜRÜYOR: eksik liste, tam sanılan liste
+// demek — kullanıcı orada olmayan bir ilanı pazaryerinde yeniden
+// açardı.
+func (h *ListSellerListingsHandler) readRows(ctx context.Context,
+	sellerID, channel, partnerID, search string) ([]sellerListingRow, error) {
+
+	pubs, err := h.publications.ForTarget(ctx, sellerID, channel,
+		partnerID, search)
+	if err != nil {
+		return nil, err
+	}
+	unlinked, err := h.unlinked.ForTarget(ctx, sellerID, channel,
+		partnerID, search)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]sellerListingRow, 0, len(pubs)+len(unlinked))
+	for _, p := range pubs {
+		out = append(out, h.fromPublication(p))
+	}
+	for _, u := range unlinked {
+		out = append(out, h.fromUnlinked(u))
+	}
+
+	// SIRA DEĞİŞMEZ OLMAK ZORUNDA: sayfalama kaydırmayla çalışıyor ve
+	// sıra istekten isteğe değişseydi aynı ilan iki sayfada birden
+	// görünür, başka biri hiç görünmezdi.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].channel != out[j].channel {
+			return out[i].channel < out[j].channel
+		}
+		if out[i].targetPartnerID != out[j].targetPartnerID {
+			return out[i].targetPartnerID < out[j].targetPartnerID
+		}
+		return out[i].id < out[j].id
+	})
+	return out, nil
+}
+
+// productSummaries, bağlı satırların ürün özetlerini verir.
+//
+// HATA YUTULUYOR VE BOŞ HARİTA DÖNÜYOR: ürün adı bulunamazsa ekran
+// kimliği gösteriyor. Listeyi hiç göstermemek, ad eksikliğine
+// verilecek çok ağır bir cevap olurdu.
+func (h *ListSellerListingsHandler) productSummaries(ctx context.Context,
+	sellerID string, rows []sellerListingRow) map[string]application.CatalogProductSummary {
+
+	out := map[string]application.CatalogProductSummary{}
+	if h.summaries == nil {
+		return out
+	}
+
+	// KİMLİKLER TEKİLLEŞTİRİLİYOR: çok varyantlı üründe her varyantın
+	// ayrı ilanı var ve hepsi aynı ürünü gösteriyor.
+	gorulen := map[string]bool{}
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if r.productID == "" || gorulen[r.productID] {
+			continue
+		}
+		gorulen[r.productID] = true
+		ids = append(ids, r.productID)
+	}
+	if len(ids) == 0 {
+		return out
+	}
+
+	summaries, err := h.summaries.ByIDs(ctx, sellerID, ids)
+	if err != nil {
+		return out
+	}
+	for _, s := range summaries {
+		out[s.ID] = s
+	}
+	return out
+}
+
+// filterGroups, kanalın süzgeç gruplarını sayılarıyla birlikte verir.
+//
+// KANAL SEÇİLMEMİŞSE BOŞ: hangi kanalın kova tanımının çizileceği
+// belli değil. İki kanalın kovaları birleştirilseydi — Trendyol'un
+// "Onay Sürecindeki Ürünler"i ile Hepsiburada'nın "Satışa Hazır"ı aynı
+// kutuya düşerdi ve kullanıcı ikisini de panelinde bulamazdı.
+func (h *ListSellerListingsHandler) filterGroups(channel string,
+	rows []sellerListingRow) []application.ListingFilterGroupView {
+
+	matrix, known := h.actions[channel]
+	if !known {
+		return []application.ListingFilterGroupView{}
+	}
+
+	// SAYIM TEK GEÇİŞTE: her satır için kodlar bir kez çıkarılıp
+	// sayaçlara işleniyor.
+	//
+	// BİR SATIR AYNI GRUPTA BİRDEN ÇOK KOVAYA DÜŞEBİLİR: Trendyol'da
+	// bir ilan hem arşivde hem kara listede olabiliyor ve panel onu
+	// iki kovada birden sayıyor. Üst kova kodu da listede olduğu için
+	// satır üst kovada yine BİR KEZ sayılıyor.
+	counts := map[string]map[string]int{}
+	for i := range rows {
+		for key, codes := range rows[i].fields.FilterCodes {
+			if counts[key] == nil {
+				counts[key] = map[string]int{}
+			}
+			for _, code := range codes {
+				counts[key][code]++
+			}
+		}
+	}
+
+	groups := matrix.FilterGroups()
+	out := make([]application.ListingFilterGroupView, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, application.ListingFilterGroupView{
+			Key:   g.Key,
+			Label: g.Label,
+			Hint:  g.Hint,
+			Items: itemViews(g.Items, counts[g.Key]),
+		})
+	}
+	return out
+}
+
+// itemViews, süzgeç öğelerini sayılarıyla birlikte verir.
+//
+// ÜST KOVANIN SAYISI ÇOCUKLARININ TOPLAMI DEĞİL, KENDİ SAYISI.
+//
+// Her satır üst kova kodunu da taşıyor ve orada BİR KEZ sayılıyor.
+// Çocukların toplamı alınsaydı, iki çocuğa birden düşen ilan üst
+// kovada iki kez sayılır ve toplam gerçek ilan sayısını aşardı —
+// Trendyol'da bir ilan hem arşivde hem kara listede olabiliyor.
+// Pazaryerinin kendi panelinde de alt kovaların toplamı üst kovadan
+// büyük.
+func itemViews(items []application.ListingFilterItem,
+	counts map[string]int) []application.ListingFilterItemView {
+
+	out := make([]application.ListingFilterItemView, 0, len(items))
+	for _, item := range items {
+		view := application.ListingFilterItemView{
+			Code:       item.Code,
+			Label:      item.Label,
+			Tone:       item.Tone,
+			Count:      counts[item.Code],
+			HasReasons: item.HasReasons,
+		}
+		if len(item.Children) > 0 {
+			view.Children = itemViews(item.Children, counts)
+		}
+		out = append(out, view)
+	}
+	return out
+}
+
+// filterByCodes, süzgeç gruplarının seçimlerini uygular.
+//
+// GRUPLAR ARASINDA VE MANTIĞI: ikisi birden verilirse ilan ikisine de
+// uymak zorunda. Gruplar bağımsız eksenler ve kullanıcı kesişimi
+// arıyor.
+func filterByCodes(rows []sellerListingRow,
+	req *ListSellerListingsRequest) []sellerListingRow {
+
+	secimler := map[string]string{
+		application.ListingFilterKeyStatus:    req.StatusFilter,
+		application.ListingFilterKeyAPIStatus: req.APIStatusFilter,
+	}
+
+	out := rows
+	for key, secim := range secimler {
+		secim = strings.TrimSpace(secim)
+		if secim == "" {
+			continue
+		}
+		kalan := make([]sellerListingRow, 0, len(out))
+		for _, r := range out {
+			if r.matchesFilter(key, secim) {
+				kalan = append(kalan, r)
+			}
+		}
+		out = kalan
+	}
+	return out
+}
+
+// filterByStatusFields, ürün detayı ekranının eski süzgeçlerini
+// uygular.
+//
+// KORUNUYOR: satır başına dönen `status_group` / `status_detail`
+// alanlarıyla aynı sözlüğü kullanıyorlar ve o alanlara dokunulmadı.
+func filterByStatusFields(rows []sellerListingRow,
+	req *ListSellerListingsRequest) []sellerListingRow {
+
+	group := strings.TrimSpace(req.StatusGroup)
+	detail := strings.TrimSpace(req.StatusDetail)
+	if group == "" && detail == "" {
+		return rows
+	}
+
+	out := make([]sellerListingRow, 0, len(rows))
+	for _, r := range rows {
+		if group != "" && r.fields.Status.Group != group {
+			continue
+		}
+		if detail != "" && r.fields.Status.Detail != detail {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// filterByReasons, sebep seçimlerini uygular.
+//
+// ARALARINDA VEYA MANTIĞI: kullanıcı onay kutulu listeden birden çok
+// sebep seçiyor ve hepsini birden görmek istiyor.
+//
+// KOD VE METİN İKİSİ DE KABUL EDİLİYOR: kodu olan sebep koduyla,
+// olmayan metniyle süzülüyor ve istemci hangisini göndereceğini
+// yanıttaki `reasons[].code` alanından biliyor.
+func filterByReasons(rows []sellerListingRow,
+	secimler []string) []sellerListingRow {
+
+	istenen := map[string]bool{}
+	for _, s := range secimler {
+		// METİN SADELEŞTİRİLİYOR: sayımda da aynı sadeleştirme
+		// yapılıyor, yoksa bir boşluk farkı süzgeci hiç
+		// eşleştirmezdi.
+		if t := normalizeFilterText(s); t != "" {
+			istenen[t] = true
+		}
+	}
+	if len(istenen) == 0 {
+		return rows
+	}
+
+	out := make([]sellerListingRow, 0, len(rows))
+	for _, r := range rows {
+		for _, reason := range r.fields.Reasons {
+			if istenen[normalizeFilterText(reason.Code)] ||
+				istenen[normalizeFilterText(reason.Label)] {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// reasonCounts, kümedeki ayrı sebepleri ve sayılarını verir.
+//
+// ANAHTAR KODU VARSA KOD, YOKSA SADELEŞTİRİLMİŞ METİN: metinler
+// serbest ve pazaryerinin elinde; aynı sebep iki ilanda bir boşluk
+// farkıyla gelebiliyor ve sadeleştirilmezse listede iki kez görünürdü.
+//
+// `label` HAM METNİ GÖSTERİYOR: sadeleştirme yalnız anahtar için.
+//
+// SIRA ÇOKTAN AZA: kullanıcı en çok ilanı etkileyen sebebi üstte
+// görüyor. Sayı eşitse metne göre — sıra istekten isteğe değişmesin
+// diye.
+func reasonCounts(rows []sellerListingRow) []application.ListingReasonCount {
+	type sayac struct {
+		code  string
+		label string
+		count int
+	}
+	byKey := map[string]*sayac{}
+
+	for _, r := range rows {
+		// AYNI İLANDA AYNI SEBEP İKİ KEZ SAYILMIYOR: birleştirilmiş
+		// metin aynı parçayı tekrarlayabiliyor.
+		gorulen := map[string]bool{}
+		for _, reason := range r.fields.Reasons {
+			key := normalizeFilterText(reason.Code)
+			if key == "" {
+				key = normalizeFilterText(reason.Label)
+			}
+			if key == "" || gorulen[key] {
+				continue
+			}
+			gorulen[key] = true
+
+			if s, varsa := byKey[key]; varsa {
+				s.count++
+				continue
+			}
+			byKey[key] = &sayac{
+				code: reason.Code, label: reason.Label, count: 1,
+			}
+		}
+	}
+
+	out := make([]application.ListingReasonCount, 0, len(byKey))
+	for _, s := range byKey {
+		out = append(out, application.ListingReasonCount{
+			Code: s.code, Label: s.label, Count: s.count,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Label < out[j].Label
+	})
+	return out
+}
+
+// normalizeFilterText, süzgeç anahtarını sadeleştirir.
+//
+// YALNIZ BOŞLUK SADELEŞTİRİLİYOR: harf, noktalama ve büyük-küçük
+// durumu olduğu gibi kalıyor. Fazlasına dokunmak pazaryerinin metnini
+// değiştirmek olurdu (ADR-0054 §1).
+func normalizeFilterText(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// page, kümenin istenen sayfasını keser.
+//
+// SINIRIN DIŞINDAKİ KAYDIRMA BOŞ SAYFA DÖNÜYOR, hata değil: ekran
+// süzgeç değiştirdiğinde kaydırma eski sayfada kalabiliyor.
+func page(rows []sellerListingRow, p application.Page) []sellerListingRow {
+	if p.Offset >= len(rows) {
+		return []sellerListingRow{}
+	}
+	son := p.Offset + p.Limit
+	if son > len(rows) {
+		son = len(rows)
+	}
+	return rows[p.Offset:son]
+}
+
+// pullError, son çekme turunun hata metnini verir.
+//
+// HAM METİN (ADR-0054 §1, §4): pazaryerinin kendi cevabı olduğu gibi
+// dönüyor. Kullanıcı sebebi görmeden bağlantıyı düzeltemiyor.
+//
+// KANAL YA DA HEDEF SEÇİLMEMİŞSE BOŞ: tur kaydı mağaza başına tutuluyor
+// ve hangi mağazanın hatası gösterileceği belli değil.
+//
+// HATA YUTULUYOR: tur kaydı okunamazsa liste yine gösteriliyor. İkisi
+// ayrı bilgi; biri yoksa öteki hâlâ işe yarıyor.
+func (h *ListSellerListingsHandler) pullError(ctx context.Context,
+	sellerID, channel, partnerID string) string {
+
+	if h.pullRuns == nil || channel == "" || partnerID == "" {
+		return ""
+	}
+	run, err := h.pullRuns.ForTarget(ctx, sellerID, channel, partnerID)
+	if err != nil || run == nil {
+		return ""
+	}
+	return run.LastError
+}
+
+// sellerNames, satıcı kimliğinden adına eşleme verir.
+func (h *ListSellerListingsHandler) sellerNames(
+	ctx context.Context) map[string]string {
+
+	out := map[string]string{}
+	if h.sellers == nil {
+		return out
+	}
+	list, err := h.sellers.List(ctx)
+	if err != nil {
+		return out
+	}
+	for _, s := range list {
+		out[s.ID] = s.Name
+	}
+	return out
+}
+
+// ── Satır ─────────────────────────────────────────────────────────────
+
+// sellerListingRow, bağlı ya da bağlanmamış bir ilanın ekrandan ÖNCEKİ
+// hâli.
+//
+// NEDEN AYRI BİR İÇ TİP: iki ayrı tablodan gelen iki ayrı domain
+// nesnesi (yayın ve gelen kutusu) aynı süzme, sayma ve sıralama
+// işlemlerinden geçiyor. İki tip ayrı ayrı taşınsaydı her süzgeç iki
+// kez yazılır ve biri ötekinden sessizce ayrışırdı.
+//
+// DIŞA AÇIK DEĞİL: yanıt tipi `application.SellerListingView` ve bu
+// tip ona dönüşüyor.
+type sellerListingRow struct {
+	id              string
+	channel         string
+	targetPartnerID string
+
+	// linked, ilanın bir varyanta bağlı olup olmadığı.
+	linked bool
+
+	productID    string
+	variantID    string
+	productTitle string
+	variantCount int
+
+	imageURL     string
+	listingTitle string
+	externalID   string
+	barcode      string
+	merchantSKU  string
+
+	stock     *int64
+	salePrice *domain.Money
+	listPrice *domain.Money
+
+	// externalStatus, pazaryerinin KENDİ statü adı, HAM.
+	externalStatus string
+	statusAt       *time.Time
+
+	// fields, SINIFLANDIRMANIN SONUCU: kova, alt durum, sebepler,
+	// süzgeç kodları ve izin matrisinden çizilen düğmeler.
+	//
+	// ÜRÜN DETAYI EKRANIYLA PAYLAŞILAN KOD ÜRETİYOR
+	// (query/listing_status.go): iki ekran aynı ilan satırlarını
+	// gösteriyor ve sınıflandırma iki yerde yazılsaydı zamanla
+	// ayrışırdı.
+	fields listingStatusFields
+}
+
+// matchesFilter, satırın bir süzgeç seçimine uyup uymadığını söyler.
+//
+// ÜST KOVAYLA SÜZMEK BÜTÜN ALTINI SÜZÜYOR: satır en alt koda düşüyor
+// ama kullanıcı "Onay Sürecindekiler"i seçtiğinde iki çocuğu da
+// görmeli. Bu yüzden satırın `status_group` değeri de kabul ediliyor —
+// üst kovaların kodu zaten o değer.
+func (r sellerListingRow) matchesFilter(key, secim string) bool {
+	for _, code := range r.fields.FilterCodes[key] {
+		if code == secim {
+			return true
+		}
+	}
+	// ÜST KOVA EŞLEŞMESİ yalnız panel grubunda anlamlı: API ekseninin
+	// kovaları düz, altlarında kova yok.
+	return key == application.ListingFilterKeyStatus &&
+		r.fields.Status.Group == secim
+}
+
+// fromPublication, bağlı bir ilanı satıra çevirir.
+func (h *ListSellerListingsHandler) fromPublication(
+	p domain.ChannelPublication) sellerListingRow {
+
+	row := sellerListingRow{
+		id:              p.ID,
+		channel:         p.Channel,
+		targetPartnerID: p.TargetPartnerID,
+		linked:          true,
+		productID:       p.ProductID,
+		variantID:       p.VariantID,
+		listingTitle:    p.ListingTitle,
+		externalID:      p.ExternalID,
+		barcode:         p.Values.Barcode,
+		merchantSKU:     p.Values.MerchantSKU,
+		salePrice:       p.Values.SalePrice,
+		listPrice:       p.Values.ListPrice,
+		externalStatus:  p.ExternalStatus,
+		statusAt:        p.ExternalStatusAt,
+	}
+	row.stock = stockAdedi(p.Values.Stock)
+
+	h.classify(&row, application.ListingStatusInput{
+		ExternalStatus: p.ExternalStatus,
+		// STATÜ OKUNDU MU: zaman damgası varsa mutabakat döngüsü bu
+		// ilanı en az bir kez sormuş demektir. Hepsiburada'nın adsız
+		// kovaları bu ayrıma dayanıyor.
+		StatusRead: p.ExternalStatusAt != nil,
+		Stock:      row.stock,
+		SalePrice:  p.Values.SalePrice,
+		Reason:     p.LastError,
+	})
+	return row
+}
+
+// fromUnlinked, bağlanmamış bir ilanı satıra çevirir.
+//
+// AYNI SINIFLANDIRMADAN GEÇİYOR: ilan bizde bağlı olmasa da
+// pazaryerinde bir statüsü var ve kullanıcı onu aynı kovada görmek
+// istiyor. Sınıflandırılmasaydı bağlanmamış ilanlar hiçbir kovada
+// sayılmaz, ekranın üstündeki sayılar mağazanın yarısını gösterirdi.
+func (h *ListSellerListingsHandler) fromUnlinked(
+	u domain.UnlinkedListing) sellerListingRow {
+
+	row := sellerListingRow{
+		id:              u.ID,
+		channel:         u.Channel,
+		targetPartnerID: u.TargetPartnerID,
+		linked:          false,
+		imageURL:        u.ImageURL,
+		listingTitle:    u.ListingTitle,
+		externalID:      u.ExternalID,
+		barcode:         u.Barcode,
+		merchantSKU:     u.MerchantSKU,
+		stock:           u.Stock,
+		salePrice:       u.SalePrice,
+		listPrice:       u.ListPrice,
+		externalStatus:  u.ExternalStatus,
+	}
+	if !u.SeenAt.IsZero() {
+		gorulme := u.SeenAt
+		row.statusAt = &gorulme
+	}
+
+	h.classify(&row, application.ListingStatusInput{
+		ExternalStatus: u.ExternalStatus,
+		// ÖTEKİ BAYRAKLAR: bir ilan aynı anda hem arşivde hem kara
+		// listede olabiliyor ve pazaryerinin paneli onu iki kovada
+		// birden sayıyor.
+		ExtraStatuses: u.ExtraStatuses,
+		// STATÜ OKUNDU: ilan pazaryerinden çekildi, yani statüsü
+		// soruldu. Hepsiburada'nın adsız kovaları bu ayrıma
+		// dayanıyor.
+		StatusRead: true,
+		Stock:      u.Stock,
+		SalePrice:  u.SalePrice,
+		Reason:     u.StatusReason,
+	})
+	return row
+}
+
+// classify, satırın kova, sebep ve izin alanlarını kanaldan doldurur.
+//
+// ORTAK KOD ÇAĞRILIYOR, KOPYALANMIYOR: aynı hesabı ürün detayındaki
+// "Satıcı ve Pazaryerine Göre" sekmesi de yapıyor
+// (query/listing_status.go). İki kopya zamanla ayrışırdı ve iki ekran
+// aynı ilan için başka kova gösterirdi.
+func (h *ListSellerListingsHandler) classify(row *sellerListingRow,
+	in application.ListingStatusInput) {
+
+	row.fields = classifyListing(h.actions[row.channel], in)
+}
+
+// toView, satırı ekranın okuduğu hâle çevirir.
+func (r sellerListingRow) toView(
+	names map[string]string) application.SellerListingView {
+
+	view := application.SellerListingView{
+		ID:              r.id,
+		Linked:          r.linked,
+		Channel:         r.channel,
+		TargetPartnerID: r.targetPartnerID,
+		TargetName:      names[r.targetPartnerID],
+		ImageURL:        r.imageURL,
+		ListingTitle:    r.listingTitle,
+		ExternalID:      r.externalID,
+		Barcode:         r.barcode,
+		MerchantSKU:     r.merchantSKU,
+		// AYNI DEĞER İKİ ADLA: ekranın "SKU" ve "Stok Kodu" kolonları
+		// ayrı, bizde kolon tek. Gerekçe response.go'da.
+		StockCode: r.merchantSKU,
+		Stock:     r.stock,
+		SalePrice: moneyText(r.salePrice),
+		ListPrice: moneyText(r.listPrice),
+		// HAM STATÜ OLDUĞU GİBİ (ADR-0054 §1). Pazaryeri hiç ad
+		// vermediyse kanalın kendi yazdığı ad geliyor ve ham
+		// karşılığı StatusSource'ta duruyor.
+		ExternalStatus:    displayStatus(r.externalStatus, r.fields.Status),
+		ExternalStatusRaw: rawStatus(r.externalStatus, r.fields.Status),
+		StatusGroup:       r.fields.Status.Group,
+		StatusDetail:      r.fields.Status.Detail,
+		StatusReason:      r.fields.Status.Reason,
+		EditableFields:    r.fields.Status.EditableFields,
+		AllowedActions:    r.fields.Allowed,
+		BlockedActions:    r.fields.Blocked,
+		ProductID:         r.productID,
+		ProductTitle:      r.productTitle,
+		VariantID:         r.variantID,
+		VariantCount:      r.variantCount,
+		Reasons:           make([]application.ListingReasonCount, 0, len(r.fields.Reasons)),
+	}
+	if r.statusAt != nil {
+		view.StatusAt = r.statusAt.UTC().Format(time.RFC3339)
+	}
+	// SATIRIN KENDİ SEBEPLERİ DE DÖNÜYOR: ekran satırın yanına yazıyor
+	// ve süzgeç listesindeki kodla aynı kodu taşıyor. Sayı satır
+	// düzeyinde anlamsız olduğu için bir.
+	for _, reason := range r.fields.Reasons {
+		view.Reasons = append(view.Reasons,
+			application.ListingReasonCount{
+				Code: reason.Code, Label: reason.Label, Count: 1,
+			})
+	}
+	return view
+}

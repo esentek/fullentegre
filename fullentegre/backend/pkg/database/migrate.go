@@ -41,7 +41,7 @@ import (
 )
 
 // ModuleMigrations, bir modülün şema adımlarını tutuyor.
-// Module: modülün adı (mesela "order", "inventory").
+// Module: modülün adı (mesela "order", "catalog").
 // Files: o modülün migrations/ klasöründeki SQL dosyaları.
 // Her modül kendi şema adımlarını kendi taşıyor (ADR-0016).
 type ModuleMigrations struct {
@@ -106,25 +106,25 @@ func migrateModule(url string, m ModuleMigrations) (bool, error) {
 	// pool.go'daki havuzdan ayrı.
 	db, err := stdsql.Open("pgx", url)
 	if err != nil {
-		return false, fmt.Errorf("veritabanı bağlantısı açılamadı: %w", gizle(err, url))
+		return false, fmt.Errorf("veritabanı bağlantısı açılamadı: %w", redact(err, url))
 	}
 	defer func() { _ = db.Close() }()
 
 	// Her modülün kendi sürüm tablosu var (schema_migrations_order,
-	// schema_migrations_inventory gibi). Bu tablo "en son hangi adımı
+	// schema_migrations_catalog gibi). Bu tablo "en son hangi adımı
 	// uyguladım?" sorusunun cevabını tutuyor. Modüller birbirinin
 	// sürümünü görmüyor (ADR-0016).
 	driver, err := postgres.WithInstance(db, &postgres.Config{
 		MigrationsTable: "schema_migrations_" + m.Module,
 	})
 	if err != nil {
-		return false, fmt.Errorf("sürüm tablosu kurulamadı: %w", gizle(err, url))
+		return false, fmt.Errorf("sürüm tablosu kurulamadı: %w", redact(err, url))
 	}
 
 	// Migration yöneticisini kur ve çalıştır.
 	mig, err := migrate.NewWithInstance("iofs", src, m.Module, driver)
 	if err != nil {
-		return false, fmt.Errorf("şema yöneticisi kurulamadı: %w", gizle(err, url))
+		return false, fmt.Errorf("şema yöneticisi kurulamadı: %w", redact(err, url))
 	}
 
 	// Up(): bekleyen adımları çalıştır.
@@ -136,6 +136,6 @@ func migrateModule(url string, m ModuleMigrations) (bool, error) {
 	case errors.Is(err, migrate.ErrNoChange):
 		return false, nil
 	default:
-		return false, gizle(err, url)
+		return false, redact(err, url)
 	}
 }

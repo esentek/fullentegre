@@ -29,12 +29,12 @@ import (
 	"fullentegre/pkg/database"
 )
 
-// ryukKapat, testcontainers'ın "ryuk" temizlik konteynerini devre dışı bırakır.
+// disableRyuk, testcontainers'ın "ryuk" temizlik konteynerini devre dışı bırakır.
 // Ryuk, test süreci çökerse artık konteynerleri silen bir güvenlik ağı; ama bazı
 // Docker kurulumlarında (Docker Desktop) ayağa kalkamıyor ve testi düşürüyor.
 // Biz zaten her konteyneri testcontainers.CleanupContainer ile kendimiz
 // siliyoruz, bu yüzden ryuk olmadan da sızıntı olmuyor.
-var ryukKapat sync.Once
+var disableRyuk sync.Once
 
 // StartBlank, boş bir PostgreSQL konteyneri başlatır ve şema adımı UYGULAMADAN
 // bağlantı adresini döndürür. Migration'ın kendisini test etmek gibi düşük
@@ -45,7 +45,7 @@ func StartBlank(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
 
-	ryukKapat.Do(func() {
+	disableRyuk.Do(func() {
 		_ = os.Setenv("TESTCONTAINERS_RYUK_DISABLED", "true")
 	})
 

@@ -38,19 +38,19 @@ type ListPackagesRequest struct {
 
 // Sayfa boyu sınırları.
 const (
-	// VarsayilanSayfaBoyu, limit verilmediğinde kullanılan değer.
+	// DefaultPageSize, limit verilmediğinde kullanılan değer.
 	//
 	// Niçin sınırsız değil: 500 siparişlik bir günde bütün satırları tek
 	// yanıtta göndermek hem sorguyu hem arayüzü kilitliyor. Masaüstü
 	// 20/50/100 seçeneği sunuyor; öntanımlı ortadaki.
-	VarsayilanSayfaBoyu = 50
+	DefaultPageSize = 50
 
-	// EnFazlaSayfaBoyu, istemcinin isteyebileceği en büyük sayfa.
+	// MaxPageSize, istemcinin isteyebileceği en büyük sayfa.
 	//
 	// Niçin tavan var: limit=999999 gönderen bir istemci sayfalamayı
 	// baypas eder ve sunucuyu kendi isteğiyle yorar. Tavanı AŞAN değer
 	// hata değil, tavana çekiliyor — istemciyi kırmanın faydası yok.
-	EnFazlaSayfaBoyu = 200
+	MaxPageSize = 200
 )
 
 type ListPackagesHandler struct {
@@ -144,7 +144,7 @@ func toFilter(req *ListPackagesRequest) (application.PackageFilter, error) {
 		Barcode:            req.Barcode,
 		SKU:                req.SKU,
 		MarketplaceOrderNo: req.MarketplaceOrderNo,
-		Limit:              sayfaBoyu(req.Limit),
+		Limit:              pageSize(req.Limit),
 		Offset:             max(req.Offset, 0),
 	}
 
@@ -162,19 +162,19 @@ func toFilter(req *ListPackagesRequest) (application.PackageFilter, error) {
 	return f, nil
 }
 
-// sayfaBoyu, istenen limiti sınırlar içine çeker.
+// pageSize, istenen limiti sınırlar içine çeker.
 //
 // Sıfır ve negatif "belirtilmemiş" sayılıyor; tavanı aşan değer hata değil,
 // tavana çekiliyor. İstemciyi kırmanın faydası yok — önemli olan sunucunun
 // sınırsız sorgu çalıştırmaması.
-func sayfaBoyu(istenen int) int {
+func pageSize(requested int) int {
 	switch {
-	case istenen <= 0:
-		return VarsayilanSayfaBoyu
-	case istenen > EnFazlaSayfaBoyu:
-		return EnFazlaSayfaBoyu
+	case requested <= 0:
+		return DefaultPageSize
+	case requested > MaxPageSize:
+		return MaxPageSize
 	default:
-		return istenen
+		return requested
 	}
 }
 

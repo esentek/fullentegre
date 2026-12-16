@@ -11,11 +11,11 @@ import (
 )
 
 func TestRoleValid(t *testing.T) {
-	gecerli := []domain.Role{
-		domain.RoleAdmin, domain.RoleYonetici, domain.RoleDepo,
-		domain.RoleKargoHazirlama, domain.RolePazaryeri,
+	validRoles := []domain.Role{
+		domain.RoleAdmin, domain.RoleManager, domain.RoleWarehouse,
+		domain.RoleFulfillment, domain.RoleMarketplace,
 	}
-	for _, r := range gecerli {
+	for _, r := range validRoles {
 		if !r.Valid() {
 			t.Errorf("%q geçerli olmalı ama değil", r)
 		}
@@ -33,50 +33,50 @@ func TestRoleIsAdmin(t *testing.T) {
 	if !domain.RoleAdmin.IsAdmin() {
 		t.Error("RoleAdmin.IsAdmin() false döndü")
 	}
-	if domain.RoleYonetici.IsAdmin() {
-		t.Error("RoleYonetici admin sayıldı")
+	if domain.RoleManager.IsAdmin() {
+		t.Error("RoleManager admin sayıldı")
 	}
 }
 
 func TestDefaultPermissions(t *testing.T) {
 	// Depo: ürün + ilanlar.
-	depo := domain.DefaultPermissions(domain.RoleDepo)
-	if !izinKumesiEsit(depo, []domain.Permission{domain.PanelUrun, domain.PanelIlanlar}) {
-		t.Errorf("depo varsayılanı yanlış: %v", depo)
+	warehousePerms := domain.DefaultPermissions(domain.RoleWarehouse)
+	if !permSetsEqual(warehousePerms, []domain.Permission{domain.PanelCatalog, domain.PanelListings}) {
+		t.Errorf("depo varsayılanı yanlış: %v", warehousePerms)
 	}
 
 	// Yönetici: Admin Ayarları (panel.admin) hariç her şey.
-	yonetici := domain.DefaultPermissions(domain.RoleYonetici)
-	if izinIceriyor(yonetici, domain.PanelAdmin) {
+	managerPerms := domain.DefaultPermissions(domain.RoleManager)
+	if containsPerm(managerPerms, domain.PanelAdmin) {
 		t.Error("yönetici panel.admin iznini almamalı")
 	}
-	if !izinIceriyor(yonetici, domain.PanelAyarlar) {
+	if !containsPerm(managerPerms, domain.PanelSettings) {
 		t.Error("yönetici panel.ayarlar iznini almalı")
 	}
 
 	// Admin: muaf olduğu için varsayılan izin kümesi boş.
-	admin := domain.DefaultPermissions(domain.RoleAdmin)
-	if len(admin) != 0 {
-		t.Errorf("admin için varsayılan izin boş olmalı, %d geldi", len(admin))
+	adminPerms := domain.DefaultPermissions(domain.RoleAdmin)
+	if len(adminPerms) != 0 {
+		t.Errorf("admin için varsayılan izin boş olmalı, %d geldi", len(adminPerms))
 	}
 }
 
 // Dönen dilim bir kopya olmalı: değiştirmek içteki varsayılanı bozmamalı.
-func TestDefaultPermissionsKopya(t *testing.T) {
-	ilk := domain.DefaultPermissions(domain.RoleDepo)
-	if len(ilk) == 0 {
+func TestDefaultPermissionsReturnsCopy(t *testing.T) {
+	first := domain.DefaultPermissions(domain.RoleWarehouse)
+	if len(first) == 0 {
 		t.Fatal("depo varsayılanı boş gelemez")
 	}
-	ilk[0] = "panel.bozuk" // dönen kopyayı boz
+	first[0] = "panel.bozuk" // dönen kopyayı boz
 
-	ikinci := domain.DefaultPermissions(domain.RoleDepo)
-	if izinIceriyor(ikinci, "panel.bozuk") {
+	second := domain.DefaultPermissions(domain.RoleWarehouse)
+	if containsPerm(second, "panel.bozuk") {
 		t.Error("dönen dilim kopya değil; içteki varsayılan bozuldu")
 	}
 }
 
 func TestValidPermission(t *testing.T) {
-	if !domain.ValidPermission(domain.PanelSiparisler) {
+	if !domain.ValidPermission(domain.PanelOrders) {
 		t.Error("tanımlı panel geçersiz sayıldı")
 	}
 	if domain.ValidPermission("panel.yok") {
@@ -84,8 +84,8 @@ func TestValidPermission(t *testing.T) {
 	}
 }
 
-// izinIceriyor, dilimde verilen iznin olup olmadığını söyler.
-func izinIceriyor(set []domain.Permission, p domain.Permission) bool {
+// containsPerm, dilimde verilen iznin olup olmadığını söyler.
+func containsPerm(set []domain.Permission, p domain.Permission) bool {
 	for _, x := range set {
 		if x == p {
 			return true
@@ -94,13 +94,13 @@ func izinIceriyor(set []domain.Permission, p domain.Permission) bool {
 	return false
 }
 
-// izinKumesiEsit, iki izin kümesinin (sıradan bağımsız) aynı olup olmadığını söyler.
-func izinKumesiEsit(a, b []domain.Permission) bool {
+// permSetsEqual, iki izin kümesinin (sıradan bağımsız) aynı olup olmadığını söyler.
+func permSetsEqual(a, b []domain.Permission) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for _, x := range a {
-		if !izinIceriyor(b, x) {
+		if !containsPerm(b, x) {
 			return false
 		}
 	}

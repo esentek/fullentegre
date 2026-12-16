@@ -18,28 +18,28 @@ import (
 	"go.uber.org/zap"
 )
 
-// kapaliVeritabani, hazırlık kontrolünü her zaman başarısız kılar.
-type kapaliVeritabani struct{}
+// closedDatabase, hazırlık kontrolünü her zaman başarısız kılar.
+type closedDatabase struct{}
 
-func (kapaliVeritabani) Ready(context.Context) error {
+func (closedDatabase) Ready(context.Context) error {
 	return errors.New("veritabanı cevap vermiyor")
 }
 
-// acikVeritabani, hazırlık kontrolünü her zaman başarılı kılar.
-type acikVeritabani struct{}
+// openDatabase, hazırlık kontrolünü her zaman başarılı kılar.
+type openDatabase struct{}
 
-func (acikVeritabani) Ready(context.Context) error { return nil }
+func (openDatabase) Ready(context.Context) error { return nil }
 
-func istek(t *testing.T, s *Server, yol string) *http.Response {
+func doGet(t *testing.T, s *Server, path string) *http.Response {
 	t.Helper()
-	res, err := s.Test(httptest.NewRequest(http.MethodGet, yol, nil), 3000)
+	res, err := s.Test(httptest.NewRequest(http.MethodGet, path, nil), 3000)
 	if err != nil {
-		t.Fatalf("%s isteği gönderilemedi: %v", yol, err)
+		t.Fatalf("%s isteği gönderilemedi: %v", path, err)
 	}
 	return res
 }
 
-func sunucu(checker ReadinessChecker) *Server {
+func newServer(checker ReadinessChecker) *Server {
 	return New(Options{
 		Port:            0,
 		ShutdownTimeout: time.Second,
@@ -49,133 +49,133 @@ func sunucu(checker ReadinessChecker) *Server {
 }
 
 // Senaryo: Süreç ayakta — canlılık ucu veritabanına bağımlı değil.
-func TestCanlilikVeritabaniKapaliykenDe200(t *testing.T) {
-	s := sunucu(kapaliVeritabani{})
+func TestLiveReturns200WhenDatabaseDown(t *testing.T) {
+	s := newServer(closedDatabase{})
 
-	res := istek(t, s, "/health/live")
+	res := doGet(t, s, "/health/live")
 	if res.StatusCode != http.StatusOK {
 		t.Errorf("/health/live durumu %d, 200 bekleniyordu", res.StatusCode)
 	}
 }
 
 // Senaryo: Hazır.
-func TestHazirlikVeritabaniAcikken200(t *testing.T) {
-	s := sunucu(acikVeritabani{})
+func TestReadyReturns200WhenDatabaseUp(t *testing.T) {
+	s := newServer(openDatabase{})
 
-	res := istek(t, s, "/health/ready")
+	res := doGet(t, s, "/health/ready")
 	if res.StatusCode != http.StatusOK {
 		t.Errorf("/health/ready durumu %d, 200 bekleniyordu", res.StatusCode)
 	}
 }
 
 // Senaryo: Ayakta ama hazır değil.
-func TestHazirlikVeritabaniKapaliyken503(t *testing.T) {
-	s := sunucu(kapaliVeritabani{})
+func TestReadyReturns503WhenDatabaseDown(t *testing.T) {
+	s := newServer(closedDatabase{})
 
-	hazir := istek(t, s, "/health/ready")
-	if hazir.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("/health/ready durumu %d, 503 bekleniyordu", hazir.StatusCode)
+	ready := doGet(t, s, "/health/ready")
+	if ready.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("/health/ready durumu %d, 503 bekleniyordu", ready.StatusCode)
 	}
 
 	// Aynı anda canlılık ucu 200 dönmeye devam etmeli.
-	canli := istek(t, s, "/health/live")
-	if canli.StatusCode != http.StatusOK {
-		t.Errorf("/health/live durumu %d, 503 sırasında da 200 bekleniyordu", canli.StatusCode)
+	live := doGet(t, s, "/health/live")
+	if live.StatusCode != http.StatusOK {
+		t.Errorf("/health/live durumu %d, 503 sırasında da 200 bekleniyordu", live.StatusCode)
 	}
 }
 
-func TestHazirlikKontrolYokkenHazirSayilir(t *testing.T) {
-	s := sunucu(nil)
+func TestReadyWithoutCheckerReturns200(t *testing.T) {
+	s := newServer(nil)
 
-	res := istek(t, s, "/health/ready")
+	res := doGet(t, s, "/health/ready")
 	if res.StatusCode != http.StatusOK {
 		t.Errorf("kontrol verilmediğinde 200 bekleniyordu, aldığım %d", res.StatusCode)
 	}
 }
 
 // Sağlık uçları /api/v1 öneki almaz (ADR-0027, ADR-0035).
-func TestSaglikUclariSurumlenmiyor(t *testing.T) {
-	s := sunucu(acikVeritabani{})
+func TestHealthEndpointsAreNotVersioned(t *testing.T) {
+	s := newServer(openDatabase{})
 
-	for _, yol := range []string{"/api/v1/health/live", "/api/v1/health/ready"} {
-		res := istek(t, s, yol)
+	for _, path := range []string{"/api/v1/health/live", "/api/v1/health/ready"} {
+		res := doGet(t, s, path)
 		if res.StatusCode != http.StatusNotFound {
 			t.Errorf("%s durumu %d, 404 bekleniyordu (sağlık uçları sürümlenmez)",
-				yol, res.StatusCode)
+				path, res.StatusCode)
 		}
 	}
 }
 
 // Senaryo: HTTP isteği içinde çökme -> 500, süreç ayakta.
-func TestPanikleyenUc500DonuyorVeSunucuAyaktaKaliyor(t *testing.T) {
-	s := sunucu(acikVeritabani{})
+func TestPanicReturns500AndServerStaysUp(t *testing.T) {
+	s := newServer(openDatabase{})
 	s.API().Get("/panik", func(*fiber.Ctx) error {
 		panic("kasıtlı panik")
 	})
 
-	res := istek(t, s, "/api/v1/panik")
+	res := doGet(t, s, "/api/v1/panik")
 	if res.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("panikleyen uç durumu %d, 500 bekleniyordu", res.StatusCode)
 	}
 
 	// Sunucu ayakta mı: başka bir uç hâlâ cevap veriyor olmalı.
-	sonra := istek(t, s, "/health/live")
-	if sonra.StatusCode != http.StatusOK {
-		t.Errorf("panikten sonra /health/live durumu %d, 200 bekleniyordu", sonra.StatusCode)
+	after := doGet(t, s, "/health/live")
+	if after.StatusCode != http.StatusOK {
+		t.Errorf("panikten sonra /health/live durumu %d, 200 bekleniyordu", after.StatusCode)
 	}
 }
 
 // Panik cevabı yığın izi sızdırmamalı (ADR-0036).
-func TestPanikCevabiYiginSizdirmiyor(t *testing.T) {
-	s := sunucu(acikVeritabani{})
+func TestPanicResponseHidesStackTrace(t *testing.T) {
+	s := newServer(openDatabase{})
 	s.API().Get("/panik", func(*fiber.Ctx) error {
 		panic("gizli-detay-12345")
 	})
 
-	res := istek(t, s, "/api/v1/panik")
-	govde := make([]byte, 4096)
-	n, _ := res.Body.Read(govde)
-	metin := string(govde[:n])
+	res := doGet(t, s, "/api/v1/panik")
+	body := make([]byte, 4096)
+	n, _ := res.Body.Read(body)
+	text := string(body[:n])
 
-	for _, sizinti := range []string{"gizli-detay-12345", "goroutine", ".go:"} {
-		if strings.Contains(metin, sizinti) {
-			t.Errorf("cevap gövdesi %q sızdırıyor: %s", sizinti, metin)
+	for _, leak := range []string{"gizli-detay-12345", "goroutine", ".go:"} {
+		if strings.Contains(text, leak) {
+			t.Errorf("cevap gövdesi %q sızdırıyor: %s", leak, text)
 		}
 	}
 }
 
 // RecoverLoop, arka plan turundaki paniği yutar ve süreci düşürmez.
-func TestRecoverLoopPanigiYutuyor(t *testing.T) {
-	cagrildi := false
+func TestRecoverLoopSwallowsPanic(t *testing.T) {
+	called := false
 
 	RecoverLoop(zap.NewNop(), "test-isi", func() {
-		cagrildi = true
+		called = true
 		panic("arka plan paniği")
 	})
 
-	if !cagrildi {
+	if !called {
 		t.Error("tur fonksiyonu çağrılmadı")
 	}
 	// Buraya ulaşıldıysa panik yutulmuş demektir.
 }
 
-func TestRecoverLoopNormalCalisma(t *testing.T) {
-	sayac := 0
-	RecoverLoop(zap.NewNop(), "test-isi", func() { sayac++ })
+func TestRecoverLoopRunsNormally(t *testing.T) {
+	counter := 0
+	RecoverLoop(zap.NewNop(), "test-isi", func() { counter++ })
 
-	if sayac != 1 {
-		t.Errorf("tur %d kez koştu, 1 bekleniyordu", sayac)
+	if counter != 1 {
+		t.Errorf("tur %d kez koştu, 1 bekleniyordu", counter)
 	}
 }
 
-func TestPanikMesaji(t *testing.T) {
-	if got := panikMesaji(errors.New("hata metni")); got != "hata metni" {
+func TestPanicMessage(t *testing.T) {
+	if got := panicMessage(errors.New("hata metni")); got != "hata metni" {
 		t.Errorf("hata için %q döndü", got)
 	}
-	if got := panikMesaji("düz metin"); got != "düz metin" {
+	if got := panicMessage("düz metin"); got != "düz metin" {
 		t.Errorf("metin için %q döndü", got)
 	}
-	if got := panikMesaji(42); got != "42" {
+	if got := panicMessage(42); got != "42" {
 		t.Errorf("sayı için %q döndü", got)
 	}
 }

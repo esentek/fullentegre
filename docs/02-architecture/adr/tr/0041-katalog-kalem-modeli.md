@@ -4,6 +4,19 @@
 - **Tarih:** 2026-12-06
 - **Karar sahibi:** Yazılım geliştirici ve Claude
 - **Karar türü:** iş gereksinimi
+- **Değişen madde:** Kalem türü listesi ve satılan nihai malın türü →
+  [ADR-0042](0042-al-sat-kalem-turu.md). Aşağıdaki "Üç değer" tablosu dört
+  değere çıktı (dördüncüsü **al-sat bileşeni**) ve "Satılan nihai mal da
+  Katalog'da üretim bileşenidir" cümlesi düştü. **Bu ADR'nin geri kalan
+  kararları — tek kayıt tipi, türün maliyet sınıfı olması, satılabilirliğin
+  ilandan doğması, dokuz context, eldeki miktarın hareketlerden toplanması,
+  kaleme tip alanı konulmaması — yürürlüktedir.**
+- **Değişen madde:** `Product` kod adının düşmesi →
+  [ADR-0043](0043-urun-kaydi.md). Aşağıdaki "ürün, ilanı açılmış bir kalem
+  demek — ayrı bir kayıt değil" tespiti düştü: ürün artık Katalog'da ayrı
+  bir kayıt. **`StockItem`'in düşmesi ve kaleme "ürün / ham madde" tip
+  alanı konulmaması yürürlüktedir**; satılabilirlik hâlâ kalemin bir
+  alanından doğmuyor.
 - **İlgili:** [ADR-0002](0002-moduler-monolit.md), [ADR-0012](0012-gateway.md), [ADR-0016](0016-veritabani.md), [ADR-0020](0020-urun-ve-ilan-gecmisi.md), [ADR-0037](0037-kod-ve-belge-dili.md), [03-bounded-contexts](../../../01-domain-design/03-bounded-contexts/03-bounded-contexts.md)
 
 ## Bağlam

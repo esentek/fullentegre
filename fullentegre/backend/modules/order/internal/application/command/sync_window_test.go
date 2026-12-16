@@ -19,7 +19,7 @@ import (
 	"fullentegre/modules/order/internal/domain"
 )
 
-func syncKur(t *testing.T, repo *mockRepo, fetcher *mockFetcher) *SyncOrdersHandler {
+func newSyncHandler(t *testing.T, repo *mockRepo, fetcher *mockFetcher) *SyncOrdersHandler {
 	t.Helper()
 	return NewSyncOrdersHandler(repo,
 		map[domain.Marketplace]application.OrderFetcher{domain.Trendyol: fetcher},
@@ -28,7 +28,7 @@ func syncKur(t *testing.T, repo *mockRepo, fetcher *mockFetcher) *SyncOrdersHand
 		mockSellers{})
 }
 
-func sonPencere(t *testing.T, f *mockFetcher) application.SyncWindow {
+func lastWindow(t *testing.T, f *mockFetcher) application.SyncWindow {
 	t.Helper()
 	if len(f.windows) == 0 {
 		t.Fatal("Fetch hiç çağrılmadı")
@@ -41,16 +41,16 @@ func sonPencere(t *testing.T, f *mockFetcher) application.SyncWindow {
 // Pay niçin: imleci yazdığımız an ile pazaryerinin siparişi listeye koyduğu
 // an aynı değil. Pay olmazsa tam sınırda duran sipariş iki turun arasına
 // düşüp hiç görünmüyor.
-func TestPencereImlectenBasliyor(t *testing.T) {
+func TestWindowStartsFromCursor(t *testing.T) {
 	repo := newMockRepo()
-	imlec := time.Now().UTC().Add(-2 * time.Hour)
+	cursor := time.Now().UTC().Add(-2 * time.Hour)
 	repo.cursors["satici-1"+string(domain.Trendyol)+"orders"] =
-		application.SyncCursor{LastSynced: imlec}
+		application.SyncCursor{LastSynced: cursor}
 
 	fetcher := &mockFetcher{caps: application.Capabilities{
 		Marketplace: domain.Trendyol, MaxHistory: 180 * 24 * time.Hour,
 	}}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -58,11 +58,11 @@ func TestPencereImlectenBasliyor(t *testing.T) {
 		t.Fatalf("tur hatası: %v", err)
 	}
 
-	w := sonPencere(t, fetcher)
-	beklenen := imlec.Add(-cakismaPayi)
-	if !w.Since.Equal(beklenen) {
+	w := lastWindow(t, fetcher)
+	want := cursor.Add(-overlapMargin)
+	if !w.Since.Equal(want) {
 		t.Errorf("pencere imleçten çakışma payıyla başlamalı.\nbeklenen: %v\ngelen:    %v",
-			beklenen, w.Since)
+			want, w.Since)
 	}
 }
 
@@ -71,17 +71,17 @@ func TestPencereImlectenBasliyor(t *testing.T) {
 // İmleç dün akşama kadar gelmiş olabilir ama üç haftalık açık siparişimiz
 // hâlâ duruyorsa onun akıbeti sorulmadan tur tamamlanmış sayılmaz
 // (ADR-0023 kural 5).
-func TestPencereEnEskiAcikSiparisiKapsiyor(t *testing.T) {
+func TestWindowCoversOldestOpenOrder(t *testing.T) {
 	repo := newMockRepo()
 	repo.cursors["satici-1"+string(domain.Trendyol)+"orders"] =
 		application.SyncCursor{LastSynced: time.Now().UTC().Add(-1 * time.Hour)}
-	enEski := time.Now().UTC().Add(-21 * 24 * time.Hour)
-	repo.oldest = enEski
+	oldest := time.Now().UTC().Add(-21 * 24 * time.Hour)
+	repo.oldest = oldest
 
 	fetcher := &mockFetcher{caps: application.Capabilities{
 		Marketplace: domain.Trendyol, MaxHistory: 180 * 24 * time.Hour,
 	}}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -89,35 +89,35 @@ func TestPencereEnEskiAcikSiparisiKapsiyor(t *testing.T) {
 		t.Fatalf("tur hatası: %v", err)
 	}
 
-	w := sonPencere(t, fetcher)
-	if w.Since.After(enEski) {
+	w := lastWindow(t, fetcher)
+	if w.Since.After(oldest) {
 		t.Errorf("pencere en eski açık siparişi kapsamalı.\n"+
-			"en eski açık: %v\npencere başı: %v", enEski, w.Since)
+			"en eski açık: %v\npencere başı: %v", oldest, w.Since)
 	}
 }
 
 // İlk bağlantı: ne imleç ne açık sipariş var. Pencere pazaryerinin beyan
 // ettiği geçmişten başlıyor.
-func TestPencereIlkBaglantidaBeyandanTuruyor(t *testing.T) {
+func TestWindowDerivesFromDeclarationOnFirstConnect(t *testing.T) {
 	repo := newMockRepo()
 	fetcher := &mockFetcher{caps: application.Capabilities{
 		Marketplace: domain.Trendyol, MaxHistory: 30 * 24 * time.Hour,
 	}}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
-	once := time.Now().UTC()
+	before := time.Now().UTC()
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
 	}); err != nil {
 		t.Fatalf("tur hatası: %v", err)
 	}
 
-	w := sonPencere(t, fetcher)
-	gecmis := w.Until.Sub(w.Since)
-	if gecmis < 29*24*time.Hour || gecmis > 31*24*time.Hour {
-		t.Errorf("ilk bağlantı penceresi beyan edilen 30 güne yakın olmalı, %v geldi", gecmis)
+	w := lastWindow(t, fetcher)
+	span := w.Until.Sub(w.Since)
+	if span < 29*24*time.Hour || span > 31*24*time.Hour {
+		t.Errorf("ilk bağlantı penceresi beyan edilen 30 güne yakın olmalı, %v geldi", span)
 	}
-	if w.Until.Before(once) {
+	if w.Until.Before(before) {
 		t.Errorf("pencere sonu tur anından geride olmamalı: %v", w.Until)
 	}
 }
@@ -126,7 +126,7 @@ func TestPencereIlkBaglantidaBeyandanTuruyor(t *testing.T) {
 //
 // N11 SOAP 14 günden uzun aralıkta BÜTÜN turu reddediyor; kısmi sonuç bile
 // dönmüyor. Pencere beyandan büyük çıkarsa her tur boşa giderdi.
-func TestPencereBeyandanBuyukOlmuyor(t *testing.T) {
+func TestWindowNeverExceedsDeclaredHistory(t *testing.T) {
 	repo := newMockRepo()
 	// Altı aylık açık sipariş: pencere normalde 180 güne açılırdı.
 	repo.oldest = time.Now().UTC().Add(-180 * 24 * time.Hour)
@@ -134,7 +134,7 @@ func TestPencereBeyandanBuyukOlmuyor(t *testing.T) {
 	fetcher := &mockFetcher{caps: application.Capabilities{
 		Marketplace: domain.Trendyol, MaxHistory: 14 * 24 * time.Hour,
 	}}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -142,7 +142,7 @@ func TestPencereBeyandanBuyukOlmuyor(t *testing.T) {
 		t.Fatalf("tur hatası: %v", err)
 	}
 
-	w := sonPencere(t, fetcher)
+	w := lastWindow(t, fetcher)
 	if w.Span() > 15*24*time.Hour {
 		t.Errorf("pencere beyan edilen 14 günü aşmamalı, %v istendi", w.Span())
 	}
@@ -154,18 +154,18 @@ func TestPencereBeyandanBuyukOlmuyor(t *testing.T) {
 //
 // Yarım tur (N11 statü turu, dilimlenmiş pencere) böyle bildiriyor. İmleç
 // "şimdi"ye atlatılırsa sorulmamış aralık bir daha hiç istenmez.
-func TestImlecSifirDonusteKorunuyor(t *testing.T) {
+func TestKeepsCursorWhenSyncReportsZero(t *testing.T) {
 	repo := newMockRepo()
-	anahtar := "satici-1" + string(domain.Trendyol) + "orders"
-	eski := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
-	repo.cursors[anahtar] = application.SyncCursor{LastSynced: eski}
+	key := "satici-1" + string(domain.Trendyol) + "orders"
+	prev := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
+	repo.cursors[key] = application.SyncCursor{LastSynced: prev}
 
 	fetcher := &mockFetcher{
 		caps:   application.Capabilities{Marketplace: domain.Trendyol},
 		cursor: application.SyncCursor{State: "Shipped"}, // LastSynced sıfır
 		more:   true,
 	}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -177,30 +177,30 @@ func TestImlecSifirDonusteKorunuyor(t *testing.T) {
 		t.Error("yarım tur HasMore true dönmeli")
 	}
 
-	yazilan := repo.cursors[anahtar]
-	if !yazilan.LastSynced.Equal(eski) {
+	saved := repo.cursors[key]
+	if !saved.LastSynced.Equal(prev) {
 		t.Errorf("sıfır dönüşte zaman imleci korunmalı.\nbeklenen: %v\ngelen:    %v",
-			eski, yazilan.LastSynced)
+			prev, saved.LastSynced)
 	}
-	if yazilan.State != "Shipped" {
-		t.Errorf("adapter'ın kendi defteri her zaman yazılmalı, %q geldi", yazilan.State)
+	if saved.State != "Shipped" {
+		t.Errorf("adapter'ın kendi defteri her zaman yazılmalı, %q geldi", saved.State)
 	}
 }
 
 // Dolu LastSynced yazılıyor: tamamlanan dilimin sonu.
-func TestImlecTamamlananDilimeIlerliyor(t *testing.T) {
+func TestCursorAdvancesToCompletedSlice(t *testing.T) {
 	repo := newMockRepo()
-	anahtar := "satici-1" + string(domain.Trendyol) + "orders"
-	repo.cursors[anahtar] = application.SyncCursor{
+	key := "satici-1" + string(domain.Trendyol) + "orders"
+	repo.cursors[key] = application.SyncCursor{
 		LastSynced: time.Now().UTC().Add(-5 * time.Hour),
 	}
 
-	dilimSonu := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Second)
+	sliceEnd := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Second)
 	fetcher := &mockFetcher{
 		caps:   application.Capabilities{Marketplace: domain.Trendyol},
-		cursor: application.SyncCursor{LastSynced: dilimSonu},
+		cursor: application.SyncCursor{LastSynced: sliceEnd},
 	}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -208,9 +208,9 @@ func TestImlecTamamlananDilimeIlerliyor(t *testing.T) {
 		t.Fatalf("tur hatası: %v", err)
 	}
 
-	if yazilan := repo.cursors[anahtar]; !yazilan.LastSynced.Equal(dilimSonu) {
+	if saved := repo.cursors[key]; !saved.LastSynced.Equal(sliceEnd) {
 		t.Errorf("imleç tamamlanan dilimin sonuna gitmeli.\nbeklenen: %v\ngelen:    %v",
-			dilimSonu, yazilan.LastSynced)
+			sliceEnd, saved.LastSynced)
 	}
 }
 
@@ -218,24 +218,24 @@ func TestImlecTamamlananDilimeIlerliyor(t *testing.T) {
 //
 // Adapter uzun pencereyi dilimliyor; üçüncü dilimde patlasa bile ilk
 // ikisinin siparişleri elinde. Erken çıkılsa her turda baştan başlanırdı.
-func TestHataliTurdaElderkilerYaziliyor(t *testing.T) {
+func TestStoresFetchedOrdersWhenRoundFails(t *testing.T) {
 	repo := newMockRepo()
-	anahtar := "satici-1" + string(domain.Trendyol) + "orders"
+	key := "satici-1" + string(domain.Trendyol) + "orders"
 
-	o := siparis(t, domain.Trendyol, domain.StatusNew)
-	dilimSonu := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	o := newOrder(t, domain.Trendyol, domain.StatusNew)
+	sliceEnd := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
 
 	fetcher := &mockFetcher{
 		caps:   application.Capabilities{Marketplace: domain.Trendyol},
 		orders: []*domain.Order{o},
-		cursor: application.SyncCursor{LastSynced: dilimSonu},
+		cursor: application.SyncCursor{LastSynced: sliceEnd},
 		more:   true,
 	}
 	// mockFetcher err alanı sonucu da boşaltıyor; bu test kısmi sonuçla
 	// birlikte hata dönen adapter'ı taklit ediyor.
 	fetcher.partialErr = errors.New("üçüncü dilim patladı")
 
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -252,9 +252,9 @@ func TestHataliTurdaElderkilerYaziliyor(t *testing.T) {
 	if !res.HasMore {
 		t.Error("kalan dilim var; HasMore true olmalı")
 	}
-	if yazilan := repo.cursors[anahtar]; !yazilan.LastSynced.Equal(dilimSonu) {
+	if saved := repo.cursors[key]; !saved.LastSynced.Equal(sliceEnd) {
 		t.Errorf("tamamlanan dilimin ilerlemesi saklanmalı.\nbeklenen: %v\ngelen:    %v",
-			dilimSonu, yazilan.LastSynced)
+			sliceEnd, saved.LastSynced)
 	}
 }
 
@@ -262,10 +262,10 @@ func TestHataliTurdaElderkilerYaziliyor(t *testing.T) {
 
 // AÇIK SİPARİŞİMİZ YOKSA KAPALI TUR İSTEK ATMIYOR: sorulacak bir şey yok
 // (ADR-0023 kural 5).
-func TestKapaliTurAcikSiparisYokkenIstekAtmiyor(t *testing.T) {
+func TestClosedRoundSkipsRequestWithoutOpenOrders(t *testing.T) {
 	repo := newMockRepo() // oldest sıfır
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: true,
@@ -283,15 +283,15 @@ func TestKapaliTurAcikSiparisYokkenIstekAtmiyor(t *testing.T) {
 
 // Açık siparişimiz varsa kapalı tur çalışıyor ve penceresi o siparişi
 // kapsıyor.
-func TestKapaliTurEnEskiAcigaKadarIniyor(t *testing.T) {
+func TestClosedRoundReachesBackToOldestOpenOrder(t *testing.T) {
 	repo := newMockRepo()
-	enEski := time.Now().UTC().Add(-10 * 24 * time.Hour)
-	repo.oldest = enEski
+	oldest := time.Now().UTC().Add(-10 * 24 * time.Hour)
+	repo.oldest = oldest
 
 	fetcher := &mockFetcher{caps: application.Capabilities{
 		Marketplace: domain.Trendyol, MaxHistory: 180 * 24 * time.Hour,
 	}}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: true,
@@ -303,16 +303,16 @@ func TestKapaliTurEnEskiAcigaKadarIniyor(t *testing.T) {
 		t.Fatal("açık siparişimiz var; tur atlanmamalı")
 	}
 
-	w := sonPencere(t, fetcher)
-	if w.Since.After(enEski) {
+	w := lastWindow(t, fetcher)
+	if w.Since.After(oldest) {
 		t.Errorf("kapalı tur en eski açık siparişe kadar inmeli.\n"+
-			"en eski: %v\npencere: %v", enEski, w.Since)
+			"en eski: %v\npencere: %v", oldest, w.Since)
 	}
 }
 
 // İKİ TUR AYRI DEFTER TUTUYOR. Aynı imleci paylaşsalar açık turun hızlı
 // ilerlemesi kapalı turun penceresini kapatırdı.
-func TestIkiTurAyriImlecKullaniyor(t *testing.T) {
+func TestRoundsUseSeparateCursors(t *testing.T) {
 	repo := newMockRepo()
 	repo.oldest = time.Now().UTC().Add(-5 * 24 * time.Hour)
 
@@ -320,13 +320,13 @@ func TestIkiTurAyriImlecKullaniyor(t *testing.T) {
 		caps:   application.Capabilities{Marketplace: domain.Trendyol, MaxHistory: 180 * 24 * time.Hour},
 		cursor: application.SyncCursor{LastSynced: time.Now().UTC()},
 	}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
-	for _, kapali := range []bool{false, true} {
+	for _, closed := range []bool{false, true} {
 		if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
-			SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: kapali,
+			SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: closed,
 		}); err != nil {
-			t.Fatalf("tur hatası (kapali=%v): %v", kapali, err)
+			t.Fatalf("tur hatası (kapali=%v): %v", closed, err)
 		}
 	}
 
@@ -340,7 +340,7 @@ func TestIkiTurAyriImlecKullaniyor(t *testing.T) {
 
 // --- İade talebi turu ---
 
-func iadeKur(t *testing.T, repo *mockRepo, fetcher *mockFetcher,
+func newClaimHandler(t *testing.T, repo *mockRepo, fetcher *mockFetcher,
 	cf *mockClaimFetcher) *SyncOrdersHandler {
 	t.Helper()
 	return NewSyncOrdersHandler(repo,
@@ -355,13 +355,13 @@ func iadeKur(t *testing.T, repo *mockRepo, fetcher *mockFetcher,
 // ADR-0023 iade ve iptal talebini 60 saniyelik işe koyuyor. Açık tur 10
 // saniyede bir çalışıyor; iadeyi oraya koymak pazaryerine altı kat fazla
 // istek demek ve karşılığı yok — iade o hızda değişmiyor.
-func TestIadeAcikTurdaSorulmuyor(t *testing.T) {
+func TestSkipsReturnsInOpenRound(t *testing.T) {
 	repo := newMockRepo()
 	repo.oldest = time.Now().UTC().Add(-2 * 24 * time.Hour)
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
 	cf := &mockClaimFetcher{}
 
-	h := iadeKur(t, repo, fetcher, cf)
+	h := newClaimHandler(t, repo, fetcher, cf)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: false,
@@ -374,7 +374,7 @@ func TestIadeAcikTurdaSorulmuyor(t *testing.T) {
 }
 
 // Kapalı turda sorulur ve bildirimler uygulanır.
-func TestIadeKapaliTurdaSoruluyor(t *testing.T) {
+func TestFetchesReturnsInClosedRound(t *testing.T) {
 	repo := newMockRepo()
 	repo.oldest = time.Now().UTC().Add(-2 * 24 * time.Hour)
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
@@ -386,7 +386,7 @@ func TestIadeKapaliTurdaSoruluyor(t *testing.T) {
 		ClaimDeadline:        time.Now().UTC().Add(48 * time.Hour),
 	}}}
 
-	h := iadeKur(t, repo, fetcher, cf)
+	h := newClaimHandler(t, repo, fetcher, cf)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: true,
@@ -415,7 +415,7 @@ func TestIadeKapaliTurdaSoruluyor(t *testing.T) {
 // düşmez — sessiz kayıp.
 //
 // Sipariş LİSTESİ yine sorulmuyor; sorulacak bir şey yok.
-func TestIadeAcikSiparisYokkenDeSoruluyor(t *testing.T) {
+func TestFetchesReturnsWithoutOpenOrders(t *testing.T) {
 	repo := newMockRepo() // oldest sıfır
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
 	cf := &mockClaimFetcher{reports: []application.PackageStatusReport{{
@@ -424,7 +424,7 @@ func TestIadeAcikSiparisYokkenDeSoruluyor(t *testing.T) {
 		Target:               domain.StatusReturned,
 	}}}
 
-	h := iadeKur(t, repo, fetcher, cf)
+	h := newClaimHandler(t, repo, fetcher, cf)
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: true,
@@ -447,7 +447,7 @@ func TestIadeAcikSiparisYokkenDeSoruluyor(t *testing.T) {
 }
 
 // İade talebi OLMAYAN pazaryerinde açık sipariş yoksa hiç istek atılmaz.
-func TestIadesizPazaryerindeAcikSiparisYoksaIstekYok(t *testing.T) {
+func TestSkipsRequestWithoutReturnSupportAndOpenOrders(t *testing.T) {
 	repo := newMockRepo() // oldest sıfır
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
 
@@ -472,13 +472,13 @@ func TestIadesizPazaryerindeAcikSiparisYoksaIstekYok(t *testing.T) {
 
 // İADE KENDİ İMLECİNİ KULLANIR. Sipariş turunun imlecini paylaşsalar,
 // sipariş turunun hızlı ilerlemesi iadenin penceresini kapatırdı.
-func TestIadeKendiImleciniKullaniyor(t *testing.T) {
+func TestReturnsUseOwnCursor(t *testing.T) {
 	repo := newMockRepo()
 	repo.oldest = time.Now().UTC().Add(-2 * 24 * time.Hour)
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
 	cf := &mockClaimFetcher{}
 
-	h := iadeKur(t, repo, fetcher, cf)
+	h := newClaimHandler(t, repo, fetcher, cf)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: true,
@@ -486,7 +486,7 @@ func TestIadeKendiImleciniKullaniyor(t *testing.T) {
 		t.Fatalf("tur hatası: %v", err)
 	}
 
-	if _, ok := repo.cursors["satici-1"+string(domain.Trendyol)+iadeIsi]; !ok {
+	if _, ok := repo.cursors["satici-1"+string(domain.Trendyol)+claimsJob]; !ok {
 		t.Error("iade kendi imlecini yazmalı")
 	}
 	if _, ok := repo.cursors["satici-1"+string(domain.Trendyol)+"closed-orders"]; !ok {
@@ -495,13 +495,13 @@ func TestIadeKendiImleciniKullaniyor(t *testing.T) {
 }
 
 // Yarıda kalan iade turu imleci İLERLETMEZ.
-func TestIadeYarimTurdaImlecIlerlemiyor(t *testing.T) {
+func TestKeepsReturnCursorOnPartialRound(t *testing.T) {
 	repo := newMockRepo()
 	repo.oldest = time.Now().UTC().Add(-2 * 24 * time.Hour)
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
 	cf := &mockClaimFetcher{err: errors.New("iade ucu patladı")}
 
-	h := iadeKur(t, repo, fetcher, cf)
+	h := newClaimHandler(t, repo, fetcher, cf)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: true,
@@ -509,25 +509,25 @@ func TestIadeYarimTurdaImlecIlerlemiyor(t *testing.T) {
 		t.Fatal("iade ucu patladı, hata dönmeliydi")
 	}
 
-	if _, ok := repo.cursors["satici-1"+string(domain.Trendyol)+iadeIsi]; ok {
+	if _, ok := repo.cursors["satici-1"+string(domain.Trendyol)+claimsJob]; ok {
 		t.Error("yarıda kalan iade turu imleç yazmamalı; atlanan talepler " +
 			"bir daha sorulmaz")
 	}
 }
 
 // İade ucu patlarsa çekme turunun sonuçları KAYBOLMAZ.
-func TestIadeHatasiCekmeSonucunuDusurmuyor(t *testing.T) {
+func TestReturnFailureKeepsFetchedOrders(t *testing.T) {
 	repo := newMockRepo()
 	repo.oldest = time.Now().UTC().Add(-2 * 24 * time.Hour)
 
-	o := siparis(t, domain.Trendyol, domain.StatusNew)
+	o := newOrder(t, domain.Trendyol, domain.StatusNew)
 	fetcher := &mockFetcher{
 		caps:   application.Capabilities{Marketplace: domain.Trendyol},
 		orders: []*domain.Order{o},
 	}
 	cf := &mockClaimFetcher{err: errors.New("iade ucu patladı")}
 
-	h := iadeKur(t, repo, fetcher, cf)
+	h := newClaimHandler(t, repo, fetcher, cf)
 
 	res, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: true,
@@ -547,13 +547,13 @@ func TestIadeHatasiCekmeSonucunuDusurmuyor(t *testing.T) {
 // Tur yarıda kaldıysa elimizdeki liste eksiktir; görülmeyen her paket
 // kayıp sayılırdı. Bir ağ hatası yüzünden bütün siparişleri iptal etmek,
 // kaybolan siparişten çok daha kötü bir hata.
-func TestHataliTurKayipAdayiIsaretlemiyor(t *testing.T) {
+func TestFailedRoundMarksNoMissingCandidate(t *testing.T) {
 	repo := newMockRepo()
 	fetcher := &mockFetcher{
 		caps:       application.Capabilities{Marketplace: domain.Trendyol},
 		partialErr: errors.New("üçüncü dilim patladı"),
 	}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -567,16 +567,16 @@ func TestHataliTurKayipAdayiIsaretlemiyor(t *testing.T) {
 }
 
 // Temiz tur kayıp tespitini çalıştırır ve O TURDA GÖRÜLEN paketleri verir.
-func TestTemizTurKayipTespitiniCalistiriyor(t *testing.T) {
+func TestCleanRoundRunsMissingDetection(t *testing.T) {
 	repo := newMockRepo()
-	o := siparis(t, domain.Trendyol, domain.StatusNew)
+	o := newOrder(t, domain.Trendyol, domain.StatusNew)
 	o.Packages()[0].AssignCargo("PKT-1", "KRG-1", "Sürat", "TRK-1")
 
 	fetcher := &mockFetcher{
 		caps:   application.Capabilities{Marketplace: domain.Trendyol, FullOpenListing: true},
 		orders: []*domain.Order{o},
 	}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -596,7 +596,7 @@ func TestTemizTurKayipTespitiniCalistiriyor(t *testing.T) {
 //
 // Hepsiburada'nın kargo ve teslim uçları paket değil bildirim döndürüyor;
 // o paketler listeye girmezse her turda kayıp sayılırlar.
-func TestDurumBildirimiGorulduSayiliyor(t *testing.T) {
+func TestStatusReportCountsPackageAsSeen(t *testing.T) {
 	repo := newMockRepo()
 	fetcher := &mockFetcher{
 		caps: application.Capabilities{Marketplace: domain.Trendyol, FullOpenListing: true},
@@ -604,20 +604,20 @@ func TestDurumBildirimiGorulduSayiliyor(t *testing.T) {
 			{MarketplacePackageID: "PKT-9", Target: domain.StatusInTransit},
 		},
 	}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
 	}); err != nil {
 		t.Fatalf("tur hatası: %v", err)
 	}
-	var bulundu bool
+	var found bool
 	for _, s := range repo.lastSeen {
 		if s == "PKT-9" {
-			bulundu = true
+			found = true
 		}
 	}
-	if !bulundu {
+	if !found {
 		t.Errorf("bildirimden gelen paket görüldü sayılmalı, %v geldi",
 			repo.lastSeen)
 	}
@@ -625,11 +625,11 @@ func TestDurumBildirimiGorulduSayiliyor(t *testing.T) {
 
 // KAPALI TURDA ÇALIŞMIYOR: o tur yalnız kapalı listeleri soruyor, açık
 // paketlerin orada görünmemesi normal.
-func TestKapaliTurdaKayipTespitiCalismiyor(t *testing.T) {
+func TestClosedRoundSkipsMissingDetection(t *testing.T) {
 	repo := newMockRepo()
 	repo.oldest = time.Now().UTC().Add(-2 * 24 * time.Hour)
 	fetcher := &mockFetcher{caps: application.Capabilities{Marketplace: domain.Trendyol}}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol, ClosedOnly: true,
@@ -651,13 +651,13 @@ func TestKapaliTurdaKayipTespitiCalismiyor(t *testing.T) {
 //
 // Canlıda tam bunu gördük: kullanıcının kendi hazırladığı bir Trendyol
 // paketi kayıp adayı işaretlendi ve iptal edilmek üzereydi.
-func TestPencereliCekmedeKayipTespitiCalismiyor(t *testing.T) {
+func TestWindowedFetchSkipsMissingDetection(t *testing.T) {
 	repo := newMockRepo()
 	fetcher := &mockFetcher{caps: application.Capabilities{
 		Marketplace:     domain.Trendyol,
 		FullOpenListing: false, // pencereli
 	}}
-	h := syncKur(t, repo, fetcher)
+	h := newSyncHandler(t, repo, fetcher)
 
 	if _, err := h.Handle(context.Background(), &SyncOrdersRequest{
 		SellerID: "satici-1", Marketplace: domain.Trendyol,
@@ -671,7 +671,7 @@ func TestPencereliCekmedeKayipTespitiCalismiyor(t *testing.T) {
 }
 
 // Listesi EKSİKSİZ olan pazaryerinde çalışır.
-func TestTamListedeKayipTespitiCalisiyor(t *testing.T) {
+func TestRunsMissingDetectionOnFullListing(t *testing.T) {
 	repo := newMockRepo()
 	fetcher := &mockFetcher{caps: application.Capabilities{
 		Marketplace:     domain.Hepsiburada,
@@ -698,14 +698,14 @@ func TestTamListedeKayipTespitiCalisiyor(t *testing.T) {
 // Hepsiburada'nın açık paket ucu timespan verilmeyince son 24 saati
 // döndürüyordu, beyan yine true duruyordu ve 25 saatlik açık bir paket
 // iptal edildi. İkinci koşul ölçülmüş bir değere dayanıyor.
-func TestKapsananAralikYoksaKayipTespitiAtlaniyor(t *testing.T) {
+func TestSkipsMissingDetectionWithoutCoveredSince(t *testing.T) {
 	repo := newMockRepo()
 	fetcher := &mockFetcher{
 		caps: application.Capabilities{
 			Marketplace:     domain.Hepsiburada,
 			FullOpenListing: true,
 		},
-		kapsananBildirmiyor: true,
+		noCoveredSince: true,
 	}
 	h := NewSyncOrdersHandler(repo,
 		map[domain.Marketplace]application.OrderFetcher{domain.Hepsiburada: fetcher},
@@ -728,7 +728,7 @@ func TestKapsananAralikYoksaKayipTespitiAtlaniyor(t *testing.T) {
 }
 
 // Kapsanan aralık bildirilmişse tespite TABAN olarak geçiyor.
-func TestKapsananAralikTespiteGeciyor(t *testing.T) {
+func TestPassesCoveredSinceToMissingDetection(t *testing.T) {
 	repo := newMockRepo()
 	fetcher := &mockFetcher{caps: application.Capabilities{
 		Marketplace:     domain.Hepsiburada,

@@ -32,13 +32,13 @@ func testPool(t *testing.T) *pgxpool.Pool {
 
 // --- UserRepo testleri ---
 
-func TestKullaniciOlusturVeBul(t *testing.T) {
+func TestCreateAndFindUser(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewUserRepo(p)
 
-	u, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleDepo)
+	u, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleWarehouse)
 	cred := application.Credential{Salt: []byte("tuz"), Hash: []byte("ozut"), Iterations: 1}
-	perms := []domain.Permission{domain.PanelUrun, domain.PanelIlanlar}
+	perms := []domain.Permission{domain.PanelCatalog, domain.PanelListings}
 
 	ctx := context.Background()
 	if err := repo.Create(ctx, u, cred, perms); err != nil {
@@ -53,7 +53,7 @@ func TestKullaniciOlusturVeBul(t *testing.T) {
 	if row.User.FirstName() != "Ali" || row.User.LastName() != "Yılmaz" {
 		t.Error("ad-soyad yanlış")
 	}
-	if row.User.Role() != domain.RoleDepo {
+	if row.User.Role() != domain.RoleWarehouse {
 		t.Errorf("rol yanlış: %s", row.User.Role())
 	}
 	if len(row.Permissions) != 2 {
@@ -73,23 +73,23 @@ func TestKullaniciOlusturVeBul(t *testing.T) {
 	}
 }
 
-func TestBenzersizlikIhlali(t *testing.T) {
+func TestDuplicateUserConflict(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewUserRepo(p)
 	ctx := context.Background()
 
-	u1, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleDepo)
+	u1, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleWarehouse)
 	cred := application.Credential{Salt: []byte("t"), Hash: []byte("h"), Iterations: 1}
 	_ = repo.Create(ctx, u1, cred, nil)
 
-	u2, _ := domain.NewUser(domain.UserID(testUID2), "Ali", "Yılmaz", domain.RoleYonetici)
+	u2, _ := domain.NewUser(domain.UserID(testUID2), "Ali", "Yılmaz", domain.RoleManager)
 	err := repo.Create(ctx, u2, cred, nil)
 	if !apperr.IsConflict(err) {
 		t.Errorf("benzersizlik ihlalinde Conflict beklendi, aldık: %v", err)
 	}
 }
 
-func TestKullaniciBulunamadiNotFound(t *testing.T) {
+func TestFindMissingUserReturnsNotFound(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewUserRepo(p)
 	ctx := context.Background()
@@ -100,37 +100,37 @@ func TestKullaniciBulunamadiNotFound(t *testing.T) {
 	}
 }
 
-func TestKullaniciGuncelle(t *testing.T) {
+func TestUpdateUser(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewUserRepo(p)
 	ctx := context.Background()
 
-	u, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleDepo)
+	u, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleWarehouse)
 	cred := application.Credential{Salt: []byte("t"), Hash: []byte("h"), Iterations: 1}
 	_ = repo.Create(ctx, u, cred, nil)
 
-	_ = u.ChangeRole(domain.RoleYonetici)
+	_ = u.ChangeRole(domain.RoleManager)
 	if err := repo.Update(ctx, u); err != nil {
 		t.Fatalf("güncellenemedi: %v", err)
 	}
 
 	row, _ := repo.FindByID(ctx, domain.UserID(testUID1))
-	if row.User.Role() != domain.RoleYonetici {
+	if row.User.Role() != domain.RoleManager {
 		t.Errorf("rol güncellenmedi: %s", row.User.Role())
 	}
 }
 
-func TestIzinGuncelle(t *testing.T) {
+func TestUpdatePermissions(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewUserRepo(p)
 	ctx := context.Background()
 
-	u, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleDepo)
+	u, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleWarehouse)
 	cred := application.Credential{Salt: []byte("t"), Hash: []byte("h"), Iterations: 1}
-	_ = repo.Create(ctx, u, cred, []domain.Permission{domain.PanelUrun})
+	_ = repo.Create(ctx, u, cred, []domain.Permission{domain.PanelCatalog})
 
-	yeniPerms := []domain.Permission{domain.PanelSiparisler, domain.PanelMusteri}
-	if err := repo.UpdatePermissions(ctx, domain.UserID(testUID1), yeniPerms); err != nil {
+	newPerms := []domain.Permission{domain.PanelOrders, domain.PanelPartners}
+	if err := repo.UpdatePermissions(ctx, domain.UserID(testUID1), newPerms); err != nil {
 		t.Fatalf("izinler güncellenemedi: %v", err)
 	}
 
@@ -140,14 +140,14 @@ func TestIzinGuncelle(t *testing.T) {
 	}
 }
 
-func TestKullaniciListele(t *testing.T) {
+func TestListUsers(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewUserRepo(p)
 	ctx := context.Background()
 
 	cred := application.Credential{Salt: []byte("t"), Hash: []byte("h"), Iterations: 1}
-	u1, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleDepo)
-	u2, _ := domain.NewUser(domain.UserID(testUID2), "Veli", "Kara", domain.RoleYonetici)
+	u1, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleWarehouse)
+	u2, _ := domain.NewUser(domain.UserID(testUID2), "Veli", "Kara", domain.RoleManager)
 	_ = repo.Create(ctx, u1, cred, nil)
 	_ = repo.Create(ctx, u2, cred, nil)
 
@@ -162,7 +162,7 @@ func TestKullaniciListele(t *testing.T) {
 
 // --- RevokedTokenRepo testleri ---
 
-func TestIptalVeKontrol(t *testing.T) {
+func TestRevokeAndCheckToken(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewRevokedTokenRepo(p)
 	ctx := context.Background()
@@ -188,7 +188,7 @@ func TestIptalVeKontrol(t *testing.T) {
 	}
 }
 
-func TestSuresiDolanIptalTemizligi(t *testing.T) {
+func TestDeleteExpiredRevocations(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewRevokedTokenRepo(p)
 	ctx := context.Background()
@@ -215,7 +215,7 @@ func TestSuresiDolanIptalTemizligi(t *testing.T) {
 
 // --- LoginAttemptRepo testleri ---
 
-func TestDenemeKaydıVeSayimi(t *testing.T) {
+func TestRecordAndCountLoginAttempts(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewLoginAttemptRepo(p)
 	ctx := context.Background()
@@ -238,7 +238,7 @@ func TestDenemeKaydıVeSayimi(t *testing.T) {
 
 // --- ActivityLogRepo testleri ---
 
-func TestEtkinlikKaydiVeListele(t *testing.T) {
+func TestLogAndListActivity(t *testing.T) {
 	p := testPool(t)
 
 	// Etkinlik kaydında actor_id FK ile users'a bağlı; önce bir kullanıcı oluştur.

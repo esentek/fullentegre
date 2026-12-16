@@ -21,7 +21,7 @@ func testKey(t *testing.T) []byte {
 	return key
 }
 
-func TestSifreleCozDongusu(t *testing.T) {
+func TestEncryptDecryptRoundTrip(t *testing.T) {
 	key := testKey(t)
 	enc, err := infrastructure.NewAESEncryptor(key)
 	if err != nil {
@@ -48,7 +48,7 @@ func TestSifreleCozDongusu(t *testing.T) {
 	}
 }
 
-func TestYanlisAnahtarReddi(t *testing.T) {
+func TestDecryptRejectsWrongKey(t *testing.T) {
 	key1 := testKey(t)
 	key2 := testKey(t)
 
@@ -62,14 +62,14 @@ func TestYanlisAnahtarReddi(t *testing.T) {
 	}
 }
 
-func TestGecersizAnahtarUzunlugu(t *testing.T) {
+func TestRejectsInvalidKeyLength(t *testing.T) {
 	_, err := infrastructure.NewAESEncryptor([]byte("kisa"))
 	if err == nil {
 		t.Error("kısa anahtar kabul edilmemeli")
 	}
 }
 
-func TestBosMetinSifreleme(t *testing.T) {
+func TestEncryptsEmptyPlaintext(t *testing.T) {
 	key := testKey(t)
 	enc, _ := infrastructure.NewAESEncryptor(key)
 

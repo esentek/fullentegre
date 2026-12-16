@@ -2,6 +2,7 @@
 
 #include "apiclient.h"
 
+#include <QPointer>
 #include <QDateEdit>
 #include <QDialog>
 #include <QColor>
@@ -913,7 +914,9 @@ void OrderPanel::buildTable(QVBoxLayout *lay)
 
 void OrderPanel::loadSellers()
 {
-    m_api->listOrderSellers([this](bool ok, QJsonArray sellers) {
+    m_api->listOrderSellers([this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonArray sellers) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             m_emptyLabel->setText(QString::fromUtf8(
                 "Satıcı listesi alınamadı. Sunucu bağlantısını kontrol edin."));
@@ -953,7 +956,9 @@ void OrderPanel::loadPackages()
         return;
     }
 
-    m_api->listOrderPackages(buildQuery(), [this](bool ok, QJsonObject data) {
+    m_api->listOrderPackages(buildQuery(), [this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonObject data) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             m_emptyLabel->setText(QString::fromUtf8("Siparişler alınamadı."));
             m_emptyLabel->show();
@@ -1126,7 +1131,9 @@ void OrderPanel::resetPage()
 
 void OrderPanel::loadPendingCount()
 {
-    m_api->pendingShipmentCount([this](bool ok, int count) {
+    m_api->pendingShipmentCount([this, kendim = QPointer<OrderPanel>(this)](bool ok, int count) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             return;
         }
@@ -1142,7 +1149,9 @@ void OrderPanel::loadPendingCount()
 // hâlde onay kutusu çıkmazdı.
 void OrderPanel::loadCapabilities()
 {
-    m_api->listMarketplaceCapabilities([this](bool ok, QJsonArray caps) {
+    m_api->listMarketplaceCapabilities([this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonArray caps) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (ok) {
             m_capabilities = caps;
         }
@@ -1879,7 +1888,9 @@ void OrderPanel::preparePackage(const QString &id)
     }
 
     m_api->preparePackage(id, m_sellerID,
-        [this](bool ok, QJsonObject, QString err) {
+        [this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonObject, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             uyari(this, QString::fromUtf8("Paket hazırlanamadı"),
                   err.isEmpty()
@@ -1919,7 +1930,9 @@ void OrderPanel::unpackPackage(const QString &id)
     }
 
     m_api->unpackPackage(id, m_sellerID,
-        [this](bool ok, QJsonObject, QString err) {
+        [this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonObject, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             uyari(this, QString::fromUtf8("Paket bozulamadı"),
                   err.isEmpty()
@@ -1976,7 +1989,9 @@ void OrderPanel::prepareSelected()
     }
 
     m_api->preparePackages(m_sellerID, m_selected,
-        [this](bool ok, QJsonArray results, QString err) {
+        [this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonArray results, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             uyari(this, QString::fromUtf8("Toplu işlem yapılamadı"),
                   err.isEmpty()
@@ -2061,7 +2076,9 @@ void OrderPanel::unpackSelected()
     }
 
     m_api->unpackPackages(m_sellerID, bozulacaklar,
-        [this](bool ok, QJsonArray results, QString err) {
+        [this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonArray results, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             uyari(this, QString::fromUtf8("Toplu işlem yapılamadı"),
                   err.isEmpty()
@@ -2313,7 +2330,9 @@ void OrderPanel::showDetail(const QJsonObject &pkg)
 
 void OrderPanel::showCapabilityTable()
 {
-    m_api->listMarketplaceCapabilities([this](bool ok, QJsonArray caps) {
+    m_api->listMarketplaceCapabilities([this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonArray caps) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             uyari(this, QString::fromUtf8("Pazaryeri bilgileri alınamadı"),
                   QString::fromUtf8("Pazaryeri bilgileri alınamadı."),
@@ -2662,8 +2681,10 @@ void OrderPanel::carrierSonucu(bool ok, const QString &errorCode,
 void OrderPanel::changeCarrier(const QString &packageID)
 {
     m_api->listCarriers(packageID, m_sellerID,
-        [this, packageID](bool ok, QString mevcut, QJsonArray firmalar,
+        [this, packageID, kendim = QPointer<OrderPanel>(this)](bool ok, QString mevcut, QJsonArray firmalar,
                           QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             uyari(this, QString::fromUtf8("Kargo firmaları alınamadı"),
                   err.isEmpty()
@@ -2680,7 +2701,9 @@ void OrderPanel::changeCarrier(const QString &packageID)
         }
 
         m_api->changeCarrier(packageID, m_sellerID, kod, ad,
-            [this, ad](bool ok2, QJsonObject pkg, QString kodHata, QString msg) {
+            [this, ad, kendim = QPointer<OrderPanel>(this)](bool ok2, QJsonObject pkg, QString kodHata, QString msg) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
             const QString yeni = ok2 ? pkg["cargo_carrier"].toString() : ad;
             carrierSonucu(ok2, kodHata, msg, yeni);
         });
@@ -2727,7 +2750,9 @@ void OrderPanel::carrierBulkSonraki(const QMap<QString, QStringList> &gruplar,
             return;
         }
         m_api->changeCarriers(m_sellerID, toplanan,
-            [this](bool ok, QJsonArray results, QString err) {
+            [this, kendim = QPointer<OrderPanel>(this)](bool ok, QJsonArray results, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
             if (!ok) {
                 uyari(this, QString::fromUtf8("Toplu değiştirme başarısız"),
                       err, QString(), true);
@@ -2743,8 +2768,10 @@ void OrderPanel::carrierBulkSonraki(const QMap<QString, QStringList> &gruplar,
     const QString ilk = ids.first();
 
     m_api->listCarriers(ilk, m_sellerID,
-        [this, gruplar, sira, i, toplanan, mp, ids](
+        [this, gruplar, sira, i, toplanan, mp, ids, kendim = QPointer<OrderPanel>(this)](
             bool ok, QString mevcut, QJsonArray firmalar, QString err) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (!ok) {
             uyari(this, QString::fromUtf8("%1 kargo firmaları alınamadı").arg(mp),
                   err, QString(), true);

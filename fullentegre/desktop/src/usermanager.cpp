@@ -149,7 +149,9 @@ void UserManager::setupUi()
 
 void UserManager::refreshList()
 {
-    m_api->listUsers([this](bool ok, QJsonArray users) {
+    m_api->listUsers([this, kendim = QPointer<UserManager>(this)](bool ok, QJsonArray users) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         m_table->setRowCount(0);
         if (!ok) {
             QMessageBox::warning(this, "Hata",
@@ -394,7 +396,9 @@ void UserManager::onToggleActive()
     QJsonObject body;
     body["is_active"] = !active;
 
-    m_api->updateUser(id, body, [this](bool ok, QString error) {
+    m_api->updateUser(id, body, [this, kendim = QPointer<UserManager>(this)](bool ok, QString error) {
+        // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
+        if (!kendim) return;
         if (ok) {
             refreshList();
         } else {

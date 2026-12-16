@@ -24,9 +24,9 @@ import (
 // için anahtarlar birbirine karışmıyor.
 var testKey = Key{Source: "testkaynak", Seller: "satici1"}
 
-// hizliAyar, beklemeyi en aza indiren varsayılanlar. Testin saniyelerce
+// fastDefaults, beklemeyi en aza indiren varsayılanlar. Testin saniyelerce
 // sürmemesi için geri çekilme süreleri kısa.
-func hizliAyar(retryMax int) Defaults {
+func fastDefaults(retryMax int) Defaults {
 	return Defaults{
 		Timeout:      2 * time.Second,
 		RetryMax:     retryMax,
@@ -35,8 +35,8 @@ func hizliAyar(retryMax int) Defaults {
 	}
 }
 
-// istek, verilen adrese GET isteği hazırlar.
-func istek(t *testing.T, url string) *http.Request {
+// newRequest, verilen adrese GET isteği hazırlar.
+func newRequest(t *testing.T, url string) *http.Request {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -47,7 +47,7 @@ func istek(t *testing.T, url string) *http.Request {
 
 // --- Zaman aşımı ---
 
-func TestZamanAsimi(t *testing.T) {
+func TestTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		// Sunucu kasten geç yanıt veriyor.
 		time.Sleep(300 * time.Millisecond)
@@ -62,7 +62,7 @@ func TestZamanAsimi(t *testing.T) {
 		RetryWaitMax: time.Millisecond,
 	}})
 
-	_, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	_, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err == nil {
 		t.Fatal("zaman aşımında hata beklenir")
 	}
@@ -71,40 +71,40 @@ func TestZamanAsimi(t *testing.T) {
 	}
 }
 
-func TestCagiranIptalEderseIstekAtilmaz(t *testing.T) {
-	var cagri int32
+func TestCanceledContextSendsNoRequest(t *testing.T) {
+	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&cagri, 1)
+		atomic.AddInt32(&calls, 1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
-	c := New(Options{Defaults: hizliAyar(0)})
+	c := New(Options{Defaults: fastDefaults(0)})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // istek atılmadan iptal
 
-	if _, err := c.Do(ctx, testKey, istek(t, srv.URL)); err == nil {
+	if _, err := c.Do(ctx, testKey, newRequest(t, srv.URL)); err == nil {
 		t.Fatal("iptal edilmiş context'te hata beklenir")
 	}
-	if n := atomic.LoadInt32(&cagri); n != 0 {
+	if n := atomic.LoadInt32(&calls); n != 0 {
 		t.Errorf("iptal edilmiş istek sunucuya gitmemeliydi, %d çağrı oldu", n)
 	}
 }
 
 // --- Yeniden deneme ---
 
-func TestBasariliIstekTekSeferde(t *testing.T) {
-	var cagri int32
+func TestSuccessfulRequestSentOnce(t *testing.T) {
+	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&cagri, 1)
+		atomic.AddInt32(&calls, 1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
-	c := New(Options{Defaults: hizliAyar(3)})
+	c := New(Options{Defaults: fastDefaults(3)})
 
-	resp, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	resp, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err != nil {
 		t.Fatalf("istek başarısız: %v", err)
 	}
@@ -113,46 +113,46 @@ func TestBasariliIstekTekSeferde(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("200 beklenir, %d geldi", resp.StatusCode)
 	}
-	if n := atomic.LoadInt32(&cagri); n != 1 {
+	if n := atomic.LoadInt32(&calls); n != 1 {
 		t.Errorf("başarılı istek bir kez atılmalı, %d kez atıldı", n)
 	}
 }
 
-func TestSunucuHatasindaYenidenDenenir(t *testing.T) {
-	var cagri int32
+func TestRetriesOnServerError(t *testing.T) {
+	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&cagri, 1)
+		atomic.AddInt32(&calls, 1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
 	const retryMax = 2
-	c := New(Options{Defaults: hizliAyar(retryMax)})
+	c := New(Options{Defaults: fastDefaults(retryMax)})
 
-	_, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	_, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err == nil {
 		t.Fatal("5xx sonrası hata beklenir")
 	}
 
 	// İlk deneme + retryMax kadar yeniden deneme.
-	if n := atomic.LoadInt32(&cagri); n != retryMax+1 {
+	if n := atomic.LoadInt32(&calls); n != retryMax+1 {
 		t.Errorf("%d çağrı beklenir, %d oldu", retryMax+1, n)
 	}
 }
 
 // 4xx bir hata değil: istek ulaştı, karşı taraf cevap verdi. Yeniden
 // denenmemesi gerekir — aynı yanlış istek on kez atılsa da sonuç değişmez.
-func TestIstemciHatasindaYenidenDenenmez(t *testing.T) {
-	var cagri int32
+func TestNoRetryOnClientError(t *testing.T) {
+	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&cagri, 1)
+		atomic.AddInt32(&calls, 1)
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
 
-	c := New(Options{Defaults: hizliAyar(3)})
+	c := New(Options{Defaults: fastDefaults(3)})
 
-	resp, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	resp, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err != nil {
 		t.Fatalf("4xx hata olarak dönmemeli: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestIstemciHatasindaYenidenDenenmez(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("401 beklenir, %d geldi", resp.StatusCode)
 	}
-	if n := atomic.LoadInt32(&cagri); n != 1 {
+	if n := atomic.LoadInt32(&calls); n != 1 {
 		t.Errorf("4xx için yeniden denenmemeli, %d çağrı oldu", n)
 	}
 	if !IsAuthFailure(resp) {
@@ -169,15 +169,15 @@ func TestIstemciHatasindaYenidenDenenmez(t *testing.T) {
 	}
 }
 
-func TestUlasilamayanAdres(t *testing.T) {
+func TestUnreachableAddress(t *testing.T) {
 	// Kapatılmış bir sunucunun adresi: bağlantı reddedilir.
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	adres := srv.URL
+	addr := srv.URL
 	srv.Close()
 
-	c := New(Options{Defaults: hizliAyar(1)})
+	c := New(Options{Defaults: fastDefaults(1)})
 
-	_, err := c.Do(context.Background(), testKey, istek(t, adres))
+	_, err := c.Do(context.Background(), testKey, newRequest(t, addr))
 	if err == nil {
 		t.Fatal("ulaşılamayan adreste hata beklenir")
 	}
@@ -188,34 +188,34 @@ func TestUlasilamayanAdres(t *testing.T) {
 
 // --- Devre kesici ---
 
-func TestDevreEsikteAcilir(t *testing.T) {
-	var cagri int32
+func TestBreakerOpensAtThreshold(t *testing.T) {
+	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&cagri, 1)
+		atomic.AddInt32(&calls, 1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
-	const esik = 3
+	const threshold = 3
 	c := New(Options{
-		Defaults: hizliAyar(0), // yeniden deneme yok: sayım karışmasın
+		Defaults: fastDefaults(0), // yeniden deneme yok: sayım karışmasın
 		Sources: map[string]SourceSettings{
-			testKey.Source: {BreakerThreshold: esik, BreakerTimeout: time.Hour},
+			testKey.Source: {BreakerThreshold: threshold, BreakerTimeout: time.Hour},
 		},
 	})
 
 	// Eşiğe kadar istekler sunucuya gider.
-	for i := 0; i < esik; i++ {
-		if _, err := c.Do(context.Background(), testKey, istek(t, srv.URL)); err == nil {
+	for i := 0; i < threshold; i++ {
+		if _, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL)); err == nil {
 			t.Fatalf("%d. istekte hata beklenir", i+1)
 		}
 	}
-	if n := atomic.LoadInt32(&cagri); n != esik {
-		t.Fatalf("eşiğe kadar %d çağrı beklenir, %d oldu", esik, n)
+	if n := atomic.LoadInt32(&calls); n != threshold {
+		t.Fatalf("eşiğe kadar %d çağrı beklenir, %d oldu", threshold, n)
 	}
 
 	// Devre açık: bundan sonraki istek sunucuya HİÇ gitmemeli.
-	_, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	_, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err == nil {
 		t.Fatal("devre açıkken hata beklenir")
 	}
@@ -223,19 +223,19 @@ func TestDevreEsikteAcilir(t *testing.T) {
 	if !errors.As(err, &ae) || ae.Code != CodeCircuitOpen {
 		t.Errorf("kod %s beklenir: %v", CodeCircuitOpen, err)
 	}
-	if n := atomic.LoadInt32(&cagri); n != esik {
+	if n := atomic.LoadInt32(&calls); n != threshold {
 		t.Errorf("devre açıkken istek atılmamalı, çağrı %d'e çıktı", n)
 	}
 }
 
-func TestDevreSureSonundaYenidenDener(t *testing.T) {
-	var basarisizKalsin atomic.Bool
-	basarisizKalsin.Store(true)
+func TestBreakerRetriesAfterTimeout(t *testing.T) {
+	var keepFailing atomic.Bool
+	keepFailing.Store(true)
 
-	var cagri int32
+	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&cagri, 1)
-		if basarisizKalsin.Load() {
+		atomic.AddInt32(&calls, 1)
+		if keepFailing.Load() {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -244,26 +244,26 @@ func TestDevreSureSonundaYenidenDener(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Options{
-		Defaults: hizliAyar(0),
+		Defaults: fastDefaults(0),
 		Sources: map[string]SourceSettings{
 			testKey.Source: {BreakerThreshold: 1, BreakerTimeout: 50 * time.Millisecond},
 		},
 	})
 
 	// Devreyi aç.
-	if _, err := c.Do(context.Background(), testKey, istek(t, srv.URL)); err == nil {
+	if _, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL)); err == nil {
 		t.Fatal("ilk istekte hata beklenir")
 	}
 	// Açıkken istek atılmıyor.
-	if _, err := c.Do(context.Background(), testKey, istek(t, srv.URL)); err == nil {
+	if _, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL)); err == nil {
 		t.Fatal("devre açıkken hata beklenir")
 	}
 
 	// Süre dolsun ve sunucu düzelsin.
-	basarisizKalsin.Store(false)
+	keepFailing.Store(false)
 	time.Sleep(80 * time.Millisecond)
 
-	resp, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	resp, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err != nil {
 		t.Fatalf("süre sonunda yeniden denenmeliydi: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestDevreSureSonundaYenidenDener(t *testing.T) {
 
 // Bir anahtarın devresi açıldığında diğeri etkilenmemeli — ADR-0021'in
 // anahtar başına tutma gerekçesi tam olarak bu.
-func TestDevreAnahtarBasinaAyri(t *testing.T) {
+func TestBreakerIsolatedPerKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/bozuk" {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -287,25 +287,25 @@ func TestDevreAnahtarBasinaAyri(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Options{
-		Defaults: hizliAyar(0),
+		Defaults: fastDefaults(0),
 		Sources: map[string]SourceSettings{
 			"kaynak": {BreakerThreshold: 1, BreakerTimeout: time.Hour},
 		},
 	})
 
-	satici1 := Key{Source: "kaynak", Seller: "satici1"}
-	satici2 := Key{Source: "kaynak", Seller: "satici2"}
+	seller1 := Key{Source: "kaynak", Seller: "satici1"}
+	seller2 := Key{Source: "kaynak", Seller: "satici2"}
 
-	// satici1'in devresini aç.
-	if _, err := c.Do(context.Background(), satici1, istek(t, srv.URL+"/bozuk")); err == nil {
+	// seller1'in devresini aç.
+	if _, err := c.Do(context.Background(), seller1, newRequest(t, srv.URL+"/bozuk")); err == nil {
 		t.Fatal("hata beklenir")
 	}
-	if _, err := c.Do(context.Background(), satici1, istek(t, srv.URL+"/bozuk")); err == nil {
+	if _, err := c.Do(context.Background(), seller1, newRequest(t, srv.URL+"/bozuk")); err == nil {
 		t.Fatal("devre açık olmalı")
 	}
 
-	// satici2 hâlâ çalışmalı.
-	resp, err := c.Do(context.Background(), satici2, istek(t, srv.URL+"/iyi"))
+	// seller2 hâlâ çalışmalı.
+	resp, err := c.Do(context.Background(), seller2, newRequest(t, srv.URL+"/iyi"))
 	if err != nil {
 		t.Fatalf("başka satıcının devresi etkilenmemeliydi: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestDevreAnahtarBasinaAyri(t *testing.T) {
 
 // --- Hız sınırı ---
 
-func TestHizSiniriIkinciIstegiBekletir(t *testing.T) {
+func TestRateLimitDelaysSecondRequest(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -326,63 +326,63 @@ func TestHizSiniriIkinciIstegiBekletir(t *testing.T) {
 
 	// Saniyede 10 istek, ani istek payı 1: ikinci istek ~100 ms beklemeli.
 	c := New(Options{
-		Defaults: hizliAyar(0),
+		Defaults: fastDefaults(0),
 		Sources: map[string]SourceSettings{
 			testKey.Source: {RequestsPerSecond: 10, Burst: 1},
 		},
 	})
 
-	ilk, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	first, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err != nil {
 		t.Fatalf("ilk istek başarısız: %v", err)
 	}
-	_ = ilk.Body.Close()
+	_ = first.Body.Close()
 
-	basla := time.Now()
-	ikinci, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	start := time.Now()
+	second, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err != nil {
 		t.Fatalf("ikinci istek başarısız: %v", err)
 	}
-	_ = ikinci.Body.Close()
+	_ = second.Body.Close()
 
-	gecen := time.Since(basla)
-	if gecen < 50*time.Millisecond {
-		t.Errorf("ikinci istek beklememiş, geçen süre %v", gecen)
+	elapsed := time.Since(start)
+	if elapsed < 50*time.Millisecond {
+		t.Errorf("ikinci istek beklememiş, geçen süre %v", elapsed)
 	}
 }
 
-func TestHizSiniriAnahtarBasinaAyri(t *testing.T) {
+func TestRateLimitIsolatedPerKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
 	c := New(Options{
-		Defaults: hizliAyar(0),
+		Defaults: fastDefaults(0),
 		Sources: map[string]SourceSettings{
 			"kaynak": {RequestsPerSecond: 2, Burst: 1},
 		},
 	})
 
-	satici1 := Key{Source: "kaynak", Seller: "satici1"}
-	satici2 := Key{Source: "kaynak", Seller: "satici2"}
+	seller1 := Key{Source: "kaynak", Seller: "satici1"}
+	seller2 := Key{Source: "kaynak", Seller: "satici2"}
 
 	// Her satıcının kendi kovası dolu başlar; ikisi de beklemeden geçmeli.
-	basla := time.Now()
-	for _, k := range []Key{satici1, satici2} {
-		resp, err := c.Do(context.Background(), k, istek(t, srv.URL))
+	start := time.Now()
+	for _, k := range []Key{seller1, seller2} {
+		resp, err := c.Do(context.Background(), k, newRequest(t, srv.URL))
 		if err != nil {
 			t.Fatalf("%s isteği başarısız: %v", k, err)
 		}
 		_ = resp.Body.Close()
 	}
 
-	if gecen := time.Since(basla); gecen > 200*time.Millisecond {
-		t.Errorf("farklı satıcılar birbirini beklememeliydi, geçen süre %v", gecen)
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Errorf("farklı satıcılar birbirini beklememeliydi, geçen süre %v", elapsed)
 	}
 }
 
-func TestHizSiniriBeklerkenIptal(t *testing.T) {
+func TestRateLimitCanceledWhileWaiting(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -390,22 +390,22 @@ func TestHizSiniriBeklerkenIptal(t *testing.T) {
 
 	// Saniyede 1 istek: ikinci istek uzun süre bekler.
 	c := New(Options{
-		Defaults: hizliAyar(0),
+		Defaults: fastDefaults(0),
 		Sources: map[string]SourceSettings{
 			testKey.Source: {RequestsPerSecond: 1, Burst: 1},
 		},
 	})
 
-	ilk, err := c.Do(context.Background(), testKey, istek(t, srv.URL))
+	first, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL))
 	if err != nil {
 		t.Fatalf("ilk istek başarısız: %v", err)
 	}
-	_ = ilk.Body.Close()
+	_ = first.Body.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 
-	if _, err := c.Do(ctx, testKey, istek(t, srv.URL)); err == nil {
+	if _, err := c.Do(ctx, testKey, newRequest(t, srv.URL)); err == nil {
 		t.Fatal("beklerken süre dolunca hata beklenir")
 	} else if !apperr.IsExternal(err) {
 		t.Errorf("KindExternal beklenir: %v", err)
@@ -414,7 +414,7 @@ func TestHizSiniriBeklerkenIptal(t *testing.T) {
 
 // --- Anahtar biçimi ---
 
-func TestAnahtarBicimi(t *testing.T) {
+func TestKeyString(t *testing.T) {
 	if got := (Key{Source: "trendyol", Seller: "satici7"}).String(); got != "trendyol:satici7" {
 		t.Errorf("anahtar biçimi yanlış: %s", got)
 	}
@@ -431,19 +431,19 @@ func TestAnahtarBicimi(t *testing.T) {
 // tamponlandığı için bu hata ancak AKAN bir gövdede görünür — gerçek
 // pazaryeri trafiğinde de öyle ortaya çıktı: sipariş listesi hiç
 // çözümlenemiyordu.
-func TestGovdeDonusSonrasiOkunabiliyor(t *testing.T) {
-	const bas = `{"orders":[`
-	const son = `{"id":1}]}`
+func TestBodyReadableAfterDoReturns(t *testing.T) {
+	const head = `{"orders":[`
+	const tail = `{"id":1}]}`
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		// İlk parça gönderilip akış açık bırakılıyor; ikinci parça kısa bir
 		// beklemeden sonra geliyor. Okuyucu beklemek zorunda kalıyor.
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(bas))
+		_, _ = w.Write([]byte(head))
 		w.(http.Flusher).Flush()
 
 		time.Sleep(150 * time.Millisecond)
-		_, _ = w.Write([]byte(son))
+		_, _ = w.Write([]byte(tail))
 	}))
 	defer srv.Close()
 
@@ -462,13 +462,13 @@ func TestGovdeDonusSonrasiOkunabiliyor(t *testing.T) {
 		t.Fatalf("gövde okunamadı: %v — zaman aşımı context'i gövde "+
 			"okunmadan kapanmış olabilir", err)
 	}
-	if string(body) != bas+son {
+	if string(body) != head+tail {
 		t.Errorf("gövde eksik okundu: %q", string(body))
 	}
 }
 
 // Gövde kapandıktan sonra context sızmamalı.
-func TestGovdeKapanincaKaynakBirakiliyor(t *testing.T) {
+func TestBodyCloseReleasesResources(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	}))

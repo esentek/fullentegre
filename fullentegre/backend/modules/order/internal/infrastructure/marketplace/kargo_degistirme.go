@@ -31,86 +31,86 @@ import (
 // Tek mesaj verilirse kullanıcı yanlış şeyi yapar: beklemesi gerekirken
 // firma değiştirir, ya da firma değiştirmesi gerekirken bekler.
 const (
-	kargoReddedildi  = "cargo.carrier_rejected"
-	kargoCokSik      = "cargo.change_too_soon"
-	kargoUlasilamadi = "cargo.marketplace_unreachable"
+	carrierRejectedCode = "cargo.carrier_rejected"
+	changeTooSoonCode   = "cargo.change_too_soon"
+	unreachableCode     = "cargo.marketplace_unreachable"
 )
 
-// kargoHatasi, pazaryeri yanıtını kullanıcının anlayacağı hataya çevirir.
+// carrierChangeError, pazaryeri yanıtını kullanıcının anlayacağı hataya çevirir.
 //
-// pazaryeri: kullanıcıya gösterilecek ad.
-// bekleme: pazaryerinin bildirdiği soğuma süresi; sıfırsa mesaja süre
+// marketplaceName: kullanıcıya gösterilecek ad.
+// cooldown: pazaryerinin bildirdiği soğuma süresi; sıfırsa mesaja süre
 // yazılmıyor.
-func kargoHatasi(err error, pazaryeri string, bekleme time.Duration) error {
+func carrierChangeError(err error, marketplaceName string, cooldown time.Duration) error {
 	if err == nil {
 		return nil
 	}
 
-	var he *httpDurumHatasi
-	if !errors.As(err, &he) {
+	var statusErr *httpStatusError
+	if !errors.As(err, &statusErr) {
 		// HTTP durumu okunamadı: ağ hatası, zaman aşımı, devre kesici.
-		return apperr.Invalid(kargoUlasilamadi, fmt.Sprintf(
-			"%s'e ulaşılamadı. Lütfen biraz sonra tekrar deneyin.", pazaryeri))
+		return apperr.Invalid(unreachableCode, fmt.Sprintf(
+			"%s'e ulaşılamadı. Lütfen biraz sonra tekrar deneyin.", marketplaceName))
 	}
 
 	switch {
-	case he.durum == http.StatusTooManyRequests || he.cokSik:
-		return apperr.TooManyRequests(kargoCokSik, kargoBeklemeMesaji(bekleme))
-	case he.durum == http.StatusConflict || he.durum == http.StatusBadRequest:
-		return apperr.Conflict(kargoReddedildi, fmt.Sprintf(
+	case statusErr.status == http.StatusTooManyRequests || statusErr.tooSoon:
+		return apperr.TooManyRequests(changeTooSoonCode, cooldownMessage(cooldown))
+	case statusErr.status == http.StatusConflict || statusErr.status == http.StatusBadRequest:
+		return apperr.Conflict(carrierRejectedCode, fmt.Sprintf(
 			"Bu kargo firması %s tarafından kabul edilmedi. "+
-				"Listeden başka bir firma seçebilirsiniz.", pazaryeri))
+				"Listeden başka bir firma seçebilirsiniz.", marketplaceName))
 	default:
-		return apperr.Invalid(kargoUlasilamadi, fmt.Sprintf(
+		return apperr.Invalid(unreachableCode, fmt.Sprintf(
 			"%s isteği kabul etmedi (%d). Lütfen biraz sonra tekrar deneyin.",
-			pazaryeri, he.durum))
+			marketplaceName, statusErr.status))
 	}
 }
 
-// kargoBeklemeMesaji, soğuma süresini kullanıcı diline çevirir.
-func kargoBeklemeMesaji(bekleme time.Duration) string {
-	if bekleme <= 0 {
+// cooldownMessage, soğuma süresini kullanıcı diline çevirir.
+func cooldownMessage(cooldown time.Duration) string {
+	if cooldown <= 0 {
 		return "Çok sık denediniz. Lütfen biraz sonra tekrar deneyin."
 	}
-	dk := int(bekleme.Minutes())
-	if dk < 1 {
-		dk = 1
+	minutes := int(cooldown.Minutes())
+	if minutes < 1 {
+		minutes = 1
 	}
 	return fmt.Sprintf(
 		"Aynı paketin kargo firması %d dakikada bir değiştirilebiliyor. "+
-			"Lütfen %d dakika sonra tekrar deneyin.", dk, dk)
+			"Lütfen %d dakika sonra tekrar deneyin.", minutes, minutes)
 }
 
-// httpDurumHatasi, pazaryerinin döndürdüğü HTTP durumunu taşır.
+// httpStatusError, pazaryerinin döndürdüğü HTTP durumunu taşır.
 //
 // Niçin gerekli: request() yardımcısı hatayı metne çeviriyor ve durum
 // kodu kayboluyordu. Taşıyıcı değiştirmede 409 ile 429 arasındaki fark
 // kullanıcıya gösterilecek mesajı belirliyor; kaybolamaz.
-type httpDurumHatasi struct {
-	durum int
-	// cokSik, pazaryeri soğuma süresini durum kodu yerine gövdedeki bir
+type httpStatusError struct {
+	status int
+	// tooSoon, pazaryeri soğuma süresini durum kodu yerine gövdedeki bir
 	// kodla bildirdiğinde doğru olur. Trendyol 409 + RTE003 gönderiyor.
-	cokSik bool
-	govde  string
+	tooSoon bool
+	body    string
 }
 
-func (e *httpDurumHatasi) Error() string {
-	return fmt.Sprintf("pazaryeri %d döndü: %s", e.durum, e.govde)
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("pazaryeri %d döndü: %s", e.status, e.body)
 }
 
-// requestDurumlu, isteği atar ve hata hâlinde HTTP DURUMUNU KORUYARAK
+// requestWithStatus, isteği atar ve hata hâlinde HTTP DURUMUNU KORUYARAK
 // döndürür.
 //
 // Niçin request()'ten ayrı: oradaki yardımcı hatayı metne çeviriyor ve
 // durum kodu kayboluyor. Taşıyıcı değiştirmede 409 ile 429 arasındaki
 // fark kullanıcıya gösterilecek mesajı belirliyor.
 //
-// cokSik: gövdeye bakıp "soğuma süresi" hatası olup olmadığına karar
+// tooSoon: gövdeye bakıp "soğuma süresi" hatası olup olmadığına karar
 // veren işlev. Her pazaryeri bunu başka türlü bildiriyor; Trendyol 409 +
 // RTE003 gönderiyor. nil verilebilir.
-func requestDurumlu(
+func requestWithStatus(
 	ctx context.Context, c doer, k httpclient.Key, req *http.Request,
-	cokSik func(govde string) bool,
+	tooSoon func(body string) bool,
 ) error {
 	resp, err := c.Do(ctx, k, req)
 	if resp != nil {
@@ -124,24 +124,24 @@ func requestDurumlu(
 		return nil
 	}
 
-	govde, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	metin := strings.TrimSpace(string(govde))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+	text := strings.TrimSpace(string(body))
 
-	return &httpDurumHatasi{
-		durum:  resp.StatusCode,
-		cokSik: cokSik != nil && cokSik(metin),
-		govde:  metin,
+	return &httpStatusError{
+		status:  resp.StatusCode,
+		tooSoon: tooSoon != nil && tooSoon(text),
+		body:    text,
 	}
 }
 
-// requestDurumluJSON, requestDurumlu'nun yanıt gövdesini de çözen hâli.
+// requestWithStatusJSON, requestWithStatus'nun yanıt gövdesini de çözen hâli.
 //
 // Niçin gerekli: Pazarama taşıyıcı değiştirince PAKET NUMARASINI
 // yeniliyor ve yenisini yanıtta veriyor. Okunmazsa bizim kaydımız ölü
 // bir numarayla kalır ve sonraki işlemler eşleşmez.
-func requestDurumluJSON(
+func requestWithStatusJSON(
 	ctx context.Context, c doer, k httpclient.Key, req *http.Request,
-	cokSik func(govde string) bool, dest any,
+	tooSoon func(body string) bool, dest any,
 ) error {
 	resp, err := c.Do(ctx, k, req)
 	if resp != nil {
@@ -151,22 +151,22 @@ func requestDurumluJSON(
 		return err
 	}
 
-	govde, _ := io.ReadAll(io.LimitReader(resp.Body, maxYanitBoyu))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		metin := strings.TrimSpace(string(govde))
-		return &httpDurumHatasi{
-			durum:  resp.StatusCode,
-			cokSik: cokSik != nil && cokSik(metin),
-			govde:  metin,
+		text := strings.TrimSpace(string(body))
+		return &httpStatusError{
+			status:  resp.StatusCode,
+			tooSoon: tooSoon != nil && tooSoon(text),
+			body:    text,
 		}
 	}
 
 	// Gövde boş ya da çözümlenemiyorsa işlem YİNE BAŞARILI: 204 dönen
 	// uçlar var ve yanıt gövdesi işin sonucunu değiştirmiyor.
-	if dest == nil || len(govde) == 0 {
+	if dest == nil || len(body) == 0 {
 		return nil
 	}
-	_ = json.Unmarshal(govde, dest)
+	_ = json.Unmarshal(body, dest)
 	return nil
 }
