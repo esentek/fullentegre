@@ -284,10 +284,10 @@ func (h *PullChannelListingsHandler) write(ctx context.Context,
 			// BASKIN AD DIŞINDAKİ BAYRAKLAR: kova sayılarının
 			// pazaryerinin kendi paneliyle tutması buna bağlı.
 			ExtraStatuses: rec.ExtraStatuses,
-			StatusReason:   strings.TrimSpace(rec.Reason),
-			Stock:          rec.Stock,
-			ListPrice:      rec.ListPrice,
-			SalePrice:      rec.SalePrice,
+			StatusReason:  strings.TrimSpace(rec.Reason),
+			Stock:         rec.Stock,
+			ListPrice:     rec.ListPrice,
+			SalePrice:     rec.SalePrice,
 			// GÖRSEL PAZARYERİNDEN: bağlanmamış ilanın bizde ürünü
 			// yok, yani Katalog'dan çözülecek bir görsel de yok.
 			ImageURL: strings.TrimSpace(rec.ImageURL),
