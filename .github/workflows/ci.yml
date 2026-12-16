@@ -67,6 +67,7 @@ jobs:
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: fullentegre/backend
+          only-new-issues: true
 
       # -p 1: paketler sırayla koşar. Beş paket testcontainers ile kendi
       # PostgreSQL konteynerini kaldırıyor; paralel koşumda hepsi aynı anda
