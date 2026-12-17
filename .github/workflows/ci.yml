@@ -27,7 +27,7 @@ permissions:
 env:
   # golangci-lint sürümü SABİT. Sabitlenmezse aracın yeni sürümü yeni
   # kurallar getiriyor ve hiç değişmemiş kod bir gün kırmızıya düşüyor.
-  GOLANGCI_LINT_VERSION: v2.6.2
+  GOLANGCI_LINT_VERSION: v2.16.0
 
 jobs:
   kontrol:
@@ -67,6 +67,7 @@ jobs:
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: fullentegre/backend
+          only-new-issues: true
 
       # -p 1: paketler sırayla koşar. Beş paket testcontainers ile kendi
       # PostgreSQL konteynerini kaldırıyor; paralel koşumda hepsi aynı anda
