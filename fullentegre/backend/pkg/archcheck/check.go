@@ -8,7 +8,6 @@ package archcheck
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -63,7 +62,15 @@ func (v Violation) String() string {
 // Katman, yolda geçen "internal/<katman>/" parçasından okunur. Bu yüzden
 // yol ayırıcısı ister "/" ister "\" olsun fark etmez.
 func LayerOf(path string) Layer {
-	parts := strings.Split(filepath.ToSlash(path), "/")
+	// İKİ AYIRICI DA ELLE ÇEVRİLİYOR, filepath.ToSlash YETMİYOR.
+	//
+	// ToSlash yalnız ÇALIŞTIĞI işletim sisteminin ayırıcısını
+	// çeviriyor. Windows'ta `\` ayırıcı ve çevriliyor; Linux'ta
+	// dosya adının sıradan bir harfi ve olduğu gibi kalıyor. Yaşanmış
+	// hata: Windows biçimindeki yol yerelde (Windows) doğru katmanı
+	// buluyor, GitHub'daki CI'da (Linux) tek parça kalıp "katman yok"
+	// dönüyordu — test yalnız orada, her yüklemede düşüyordu.
+	parts := strings.Split(strings.ReplaceAll(path, `\`, "/"), "/")
 	for i, p := range parts {
 		if p != "internal" || i+1 >= len(parts) {
 			continue

@@ -24,6 +24,16 @@ concurrency:
 permissions:
   contents: read
 
+# EYLEM SÜRÜMLERİ node24 ÇALIŞTIRAN BÜYÜK SÜRÜMLER.
+#
+# GitHub, Node.js 20 ile yazılmış eylemleri emekliye ayırdı ve her koşuda
+# "Node.js 20 is deprecated" uyarısı basıyordu (checkout@v4, setup-go@v5,
+# golangci-lint-action@v7, setup-buildx-action@v3, build-push-action@v6).
+# Aşağıdaki sürümlerin hepsi `runs.using: node24`; kullanılan girdilerin
+# (go-version-file, cache-dependency-path, version, working-directory,
+# only-new-issues, context, file, push, cache-from, cache-to) yeni
+# sürümlerde de durduğu tek tek doğrulandı.
+
 env:
   # golangci-lint sürümü SABİT. Sabitlenmezse aracın yeni sürümü yeni
   # kurallar getiriyor ve hiç değişmemiş kod bir gün kırmızıya düşüyor.
@@ -39,10 +49,10 @@ jobs:
 
     steps:
       - name: Kodu al
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Go kur
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           # Sürüm go.mod'dan okunuyor; iki yerde tutulup birbirinden
           # ayrı düşmesin.
@@ -63,7 +73,7 @@ jobs:
         run: go vet ./...
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: fullentegre/backend
@@ -92,13 +102,13 @@ jobs:
 
     steps:
       - name: Kodu al
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Buildx kur
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: İmajı derle
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile

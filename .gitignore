@@ -54,6 +54,8 @@ desktop.ini
 *_log.txt
 *_err.txt
 build_log.txt
+# Derleme ve araç günlükleri: makineye özel, depoya girmez.
+*.log
 build_err.txt
 aqtinstall.log
 

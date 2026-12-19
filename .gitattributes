@@ -1,4 +1,12 @@
-# Depo LF kullanıyor (core.autocrlf=false).
+# Depo LF kullanıyor.
+#
+# KURAL DOSYADA, MAKİNE AYARINDA DEĞİL. Eskiden yalnız deponun kendi
+# ayarında `core.autocrlf=false` vardı. Bilgisayarın genel ayarı
+# `autocrlf=true` olduğu için depoyu SIFIRDAN kopyalayan her araç Go
+# dosyalarını CRLF ile alıyordu ve `gofmt -l` 387 dosyanın hepsini
+# biçimsiz sayıyordu — CI'daki biçim denetimini yerelde tekrarlamak
+# imkânsız hâle geliyordu. Bu satır o kopyada da LF'yi zorluyor.
+* text=auto eol=lf
 #
 # TOPLU İŞ DOSYALARI İSTİSNA: cmd.exe LF satır sonlu .bat dosyasında
 # uzun bir satırdan sonra satır başını kaçırıyor ve sonraki komutun ilk
