@@ -674,6 +674,7 @@ private slots:
     void pazaryeriUrunleriGecKalmisYanitiYutuyor();
     void pazaryeriUrunleriSecimIkinciTiklamadaKalkmiyor();
     void pazaryeriUrunleriSebepSuzgeciSebepliKovadaCikiyor();
+    void pazaryeriUrunleriSebepSuzgeciDuzListedeYerinde();
     void pazaryeriUrunleriKovalariSunucudanCiziyor();
     void pazaryeriUrunleriEtiketliGrupKutuVeBilgiDugmesiyleCiziliyor();
     void pazaryeriUrunleriAltKovalariUstSecilinceAciyor();
@@ -7564,6 +7565,16 @@ void sayfayiCiz(UnlinkedListingsPage *sayfa, const QJsonObject &yanit)
     }
 }
 
+// kilitliKova, Hepsiburada'nın "Kilitli" kovası — SEBEP SÜZGECİ
+// İŞARETLİ, sunucudaki tabloyla aynı (`has_reasons`).
+QJsonObject kilitliKova()
+{
+    QJsonObject k = kovaOgesi("kilitli", QString::fromUtf8("Kilitli"), 1,
+                              "engel");
+    k["has_reasons"] = true;
+    return k;
+}
+
 // dortKova, Hepsiburada'nın üst sırasındaki dört kova.
 QJsonArray dortKova()
 {
@@ -7572,7 +7583,7 @@ QJsonArray dortKova()
         kovaOgesi("tukendi", QString::fromUtf8("Tükendi"), 34, "uyari"),
         kovaOgesi("satisa_kapali", QString::fromUtf8("Satışa Kapalı"), 16,
                   "notr"),
-        kovaOgesi("kilitli", QString::fromUtf8("Kilitli"), 1, "engel")};
+        kilitliKova()};
 }
 
 } // namespace
@@ -7946,6 +7957,67 @@ void EkranTestleri::pazaryeriUrunleriSebepSuzgeciSebepliKovadaCikiyor()
     delete api;
 }
 
+// ALT KOVASI OLMAYAN PAZARYERİNDE SEBEP SÜZGECİ ÜST SIRADA.
+//
+// Yaşanmış hata: düğme yalnız alt rozet şeridine takılıyordu.
+// Hepsiburada'nın kovaları düz liste, alt şerit hiç kurulmuyor; düğme
+// hiçbir düzene girmedi, sayfanın (0, 0) noktasında kaldı ve
+// pencerenin sol üst köşesinde, sekmelerin üstünde göründü.
+void EkranTestleri::pazaryeriUrunleriSebepSuzgeciDuzListedeYerinde()
+{
+    auto *api = pazaryeriApisi();
+    auto *sayfa = pazaryeriSayfasi(api);
+
+    QJsonObject kilitli = kovaOgesi(
+        "kilitli", QString::fromUtf8("Kilitli"), 1, "engel");
+    kilitli["has_reasons"] = true;
+
+    QJsonObject yanit;
+    yanit["filters"] = QJsonArray{
+        kovaGrubu("durum", "", "", QJsonArray{
+            kovaOgesi("aktif", QString::fromUtf8("Satışta"), 9, "aktif"),
+            kovaOgesi("tukendi", QString::fromUtf8("Tükendi"), 0, "uyari"),
+            kilitli}),
+        kovaGrubu("api_statu", QString::fromUtf8("API STATÜSÜ"),
+                  QString::fromUtf8("Yalnız API'de görünen eksen."),
+                  QJsonArray{kovaOgesi("WAITING",
+                                       QString::fromUtf8("İncelenecek"),
+                                       0, "notr")})};
+    yanit["reasons"] = QJsonArray{
+        sebepKaydi("", QString::fromUtf8("Fiyat eşiği dışında"), 1)};
+    yanit["listings"] = QJsonArray{};
+    yanit["page"] = ilanSayfaBilgisi(0);
+    sayfayiCiz(sayfa, yanit);
+
+    QPushButton *sebep = sayfa->sebepKutusu();
+    QVERIFY2(sebep, "sebep düğmesi yok");
+
+    // KOVA SEÇİLMEDEN GÖRÜNMÜYOR — ekran görüntüsündeki hata buydu.
+    QVERIFY2(!sebep->isVisible(),
+             "kova seçilmeden sebep süzgeci görünüyor");
+
+    // SEBEPLİ KOVA SEÇİLİ: görünüyor ve ÜST ROZETLERLE AYNI ŞERİTTE.
+    sayfa->filtreSec("durum", "kilitli");
+    QCoreApplication::processEvents();
+    sayfayiCiz(sayfa, yanit);
+    QVERIFY2(sebep->isVisible(),
+             "kilitli kovasında sebep süzgeci görünmüyor");
+
+    const QVector<QAbstractButton *> ustler = sayfa->rozetler("durum");
+    QVERIFY2(!ustler.isEmpty(), "üst rozet yok");
+    QVERIFY2(sebep->parentWidget() == ustler.first()->parentWidget(),
+             "sebep süzgeci üst rozetlerin şeridinde değil");
+
+    // SAYFANIN SOL ÜST KÖŞESİNDE DEĞİL.
+    const QPoint konum = sebep->mapTo(sayfa, QPoint(0, 0));
+    QVERIFY2(konum.y() > 40,
+             qPrintable(QString("sebep düğmesi sayfanın tepesinde: %1, %2")
+                            .arg(konum.x()).arg(konum.y())));
+
+    delete sayfa;
+    delete api;
+}
+
 // KOVALAR SUNUCUDAN GELİYOR: ad, sayı ve renk veriden.
 //
 // EKRANDA "Satışta" GİBİ BİR KOVA ADI YAZILI OLSAYDI bu test yine
@@ -8166,12 +8238,13 @@ void EkranTestleri::pazaryeriUrunleriSuzgeciGrupAnahtariylaGonderiyor()
     delete api;
 }
 
-// SEBEP KUTUSU YALNIZ SUNUCU SEBEP BİLDİRDİĞİNDE GÖRÜNÜYOR.
+// SEBEP KUTUSU YALNIZ SEBEPLİ KOVA SEÇİLİ VE SUNUCU SEBEP
+// BİLDİRDİĞİNDE GÖRÜNÜYOR.
 //
 // Kilitli ve satışa kapalı kovalarında pazaryeri bir neden döndürüyor,
 // ötekilerde döndürmüyor. Ekranda "kilitli kovası seçiliyse" diye bir
 // koşul yok — kova kodları pazaryerine göre değişiyor (ADR-0054 §3) —
-// süzgeç `reasons` alanı doluysa açılıyor.
+// hangi kovanın sebebi olduğunu sunucu `has_reasons` ile söylüyor.
 void EkranTestleri::pazaryeriUrunleriSebepKutusuYalnizSebepGelinceGorunuyor()
 {
     auto *api = pazaryeriApisi();
@@ -8198,7 +8271,6 @@ void EkranTestleri::pazaryeriUrunleriSebepKutusuYalnizSebepGelinceGorunuyor()
              "boş sebep listesinde kutu görünüyor");
     QCOMPARE(sayfa->tablo()->rowCount(), 1);
 
-    // KİLİTLİ KOVASI: sunucu sebep bildiriyor, kutu açılıyor.
     QJsonObject sebepli = temel;
     sebepli["reasons"] = QJsonArray{
         sebepKaydi("PriceIsLessThanThreshold",
@@ -8206,6 +8278,16 @@ void EkranTestleri::pazaryeriUrunleriSebepKutusuYalnizSebepGelinceGorunuyor()
         sebepKaydi("", QString::fromUtf8(
                            "Marka ihlali nedeniyle ürün satışa kapatıldı"),
                    3)};
+
+    // SEBEP GELDİ AMA KOVA SEÇİLMEDİ: kutu yine gizli. Kullanıcı
+    // nedeni yalnız onun anlamlı olduğu kovada görüyor.
+    sayfayiCiz(sayfa, sebepli);
+    QVERIFY2(!sayfa->sebepKutusu()->isVisible(),
+             "kova seçilmeden süzgeç kutusu görünüyor");
+
+    // KİLİTLİ KOVASI SEÇİLDİ: sunucu sebep bildiriyor, kutu açılıyor.
+    sayfa->filtreSec("durum", "kilitli");
+    QCoreApplication::processEvents();
     sayfayiCiz(sayfa, sebepli);
     QVERIFY2(sayfa->sebepKutusu()->isVisible(),
              "sebep geldiği hâlde süzgeç kutusu gizli");
@@ -8245,6 +8327,10 @@ void EkranTestleri::pazaryeriUrunleriIkiSebepBirlikteIstegeGiriyor()
                    QString::fromUtf8("Fiyat alt eşiğin altında"), 12),
         sebepKaydi("", kodsuz, 3)};
     api->ilanYaniti = yanit;
+    sayfayiCiz(sayfa, yanit);
+    // SEBEP SÜZGECİ YALNIZ SEBEPLİ KOVADA: kilitli seçiliyor.
+    sayfa->filtreSec("durum", "kilitli");
+    QCoreApplication::processEvents();
     sayfayiCiz(sayfa, yanit);
 
     QVector<QCheckBox *> kutular = sayfa->sebepSecenekleri();
@@ -8731,6 +8817,12 @@ void EkranTestleri::pazaryeriUrunleriDugmeleriCakismiyor()
         kovaOgesi("f", QString::fromUtf8("Kilitliler"), 1, "engel"),
         kovaOgesi("g", QString::fromUtf8("Arşivdekiler"), 9, "notr"),
         kovaOgesi("h", QString::fromUtf8("Satışa Kapananlar"), 16, "notr")};
+    // SEBEP SÜZGECİ "Kilitliler"de: sunucunun tablosuyla aynı.
+    {
+        QJsonObject f = sekizKova[5].toObject();
+        f["has_reasons"] = true;
+        sekizKova[5] = f;
+    }
 
     QJsonObject yanit;
     yanit["filters"] = QJsonArray{kovaGrubu("durum", "", "", sekizKova)};
@@ -8740,6 +8832,12 @@ void EkranTestleri::pazaryeriUrunleriDugmeleriCakismiyor()
     yanit["reasons"] = QJsonArray{
         sebepKaydi("PriceIsLessThanThreshold",
                    QString::fromUtf8("Fiyat alt eşiğin altında"), 12)};
+    api->ilanYaniti = yanit;
+    sayfayiCiz(sayfa, yanit);
+    // SEBEP DÜĞMESİ YALNIZ SEBEPLİ KOVADA GÖRÜNÜYOR: ölçülebilsin diye
+    // o kova seçiliyor.
+    sayfa->filtreSec("durum", "f");
+    QCoreApplication::processEvents();
     sayfayiCiz(sayfa, yanit);
 
     QVector<QAbstractButton *> rozetler = sayfa->rozetler("durum");

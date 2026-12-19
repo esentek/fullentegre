@@ -1347,10 +1347,10 @@ type ListingFilterItem struct {
 	// bayrağına bakıyor. Pazaryeri başına kovalar başka ve ekranın
 	// onları adıyla tanıması yasak.
 	//
-	// HİÇBİR KOVADA İŞARETLİ DEĞİLSE ESKİ DAVRANIŞ: sunucu sebep
-	// bildirdiği sürece süzgeç görünüyor. Tablosu henüz
-	// işaretlenmemiş bir pazaryerinde süzgeç sessizce kaybolmasın
-	// diye.
+	// İŞARETLİ KOVASI OLMAYAN PAZARYERİNDE SÜZGEÇ HİÇ ÇIKMIYOR:
+	// ekran düğmeyi işaretli kovanın şeridine takıyor ve takılacak
+	// yer yoksa göstermiyor. Yeni bir pazaryeri eklenirken sebep
+	// metni taşıyan kovası burada işaretlenmeli.
 	HasReasons bool
 }
 

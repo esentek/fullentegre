@@ -1469,18 +1469,34 @@ void UnlinkedListingsPage::gruplariCiz(const QJsonArray &gruplar)
         // GRUBU SUNUCU SEÇİYOR: `has_reasons` işaretli kovası olan
         // grup hangisiyse düğme oraya takılıyor. Ekranda kova adına
         // bakan koşul yok (ADR-0054 §3).
-        bool sebepliKova = false;
+        //
+        // HANGİ ŞERİT: işaretli kova alt kovaysa alt şerit, üst
+        // kovaysa üst şerit. Hepsiburada, n11 ve Pazarama'da alt kova
+        // yok; işaretli kova üst sırada duruyor ve düğme de onun
+        // yanına geliyor.
+        //
+        // Yaşanmış hata: düğme yalnız alt şeride takılıyordu.
+        // Hepsiburada'da alt şerit hiç kurulmadığı için düğme hiçbir
+        // düzene girmedi, sayfanın çocuğu olarak (0, 0) noktasında
+        // kaldı ve pencerenin sol üst köşesinde, sekmelerin üstünde
+        // göründü.
+        bool ustteSebepli = false;
+        bool altdaSebepli = false;
         for (const auto &iv : g["items"].toArray()) {
             const QJsonObject oge = iv.toObject();
-            if (oge["has_reasons"].toBool()) sebepliKova = true;
+            if (oge["has_reasons"].toBool()) ustteSebepli = true;
             for (const auto &cv : oge["children"].toArray()) {
                 if (cv.toObject()["has_reasons"].toBool()) {
-                    sebepliKova = true;
+                    altdaSebepli = true;
                 }
             }
         }
-        if (sebepliKova && altVar && m_sebepBtn) {
-            altAkis->addWidget(m_sebepBtn);
+        if (m_sebepBtn && m_sebepBtn->parentWidget() == this) {
+            if (altdaSebepli && altVar) {
+                altAkis->addWidget(m_sebepBtn);
+            } else if (ustteSebepli) {
+                ustAkis->addWidget(m_sebepBtn);
+            }
         }
 
         if (altVar) {
@@ -2360,27 +2376,31 @@ void UnlinkedListingsPage::sebepBasliginiTazele()
 {
     if (!m_sebepBtn) return;
 
-    // İKİ KOŞUL: sunucu sebep bildirecek VE seçili kova sebep
-    // süzgecinin anlamlı olduğu kovalardan olacak.
+    // ÜÇ KOŞUL: düğme bir şeride takılmış olacak, sunucu sebep
+    // bildirecek ve seçili kova sebep süzgecinin anlamlı olduğu
+    // kovalardan olacak.
     //
     // EKRANDA KOVA ADI YAZILI DEĞİL (ADR-0054 §3): "kilitli kovası
     // seçiliyse" diye bir koşul yok; hangi kovanın sebebi olduğunu
     // sunucu `has_reasons` ile söylüyor. Kova kodları pazaryerine göre
     // değişiyor ve ekranın onları tanıması yasak.
     //
-    // HİÇBİR KOVA İŞARETLİ DEĞİLSE ESKİ DAVRANIŞ: tablosu henüz
-    // işaretlenmemiş bir pazaryerinde süzgeç sessizce kaybolmasın
-    // diye, sunucu sebep bildirdiği sürece görünüyor.
-    bool isaretliKovaVar = false;
+    // ŞERİDE TAKILMAMIŞ DÜĞME HİÇ GÖRÜNMÜYOR. Düğme yalnız sebepli
+    // kovanın şeridine takılıyor; takılmadıysa hâlâ sayfanın doğrudan
+    // çocuğu ve bir düzenin içinde değil. Gösterilseydi (0, 0)
+    // noktasında, pencerenin sol üst köşesinde sekmelerin üstüne
+    // binerek çizilirdi — Hepsiburada'da tam olarak bu oldu.
+    const bool yerinde = m_sebepBtn->parentWidget() != this;
+
     bool seciliKovaSebepli = false;
     for (const FiltreRozeti &r : m_rozetler) {
-        if (!r.sebepli) continue;
-        isaretliKovaVar = true;
-        if (m_secim.value(r.grup) == r.kod) seciliKovaSebepli = true;
+        if (r.sebepli && m_secim.value(r.grup) == r.kod) {
+            seciliKovaSebepli = true;
+        }
     }
 
-    const bool gorunsun = !m_sebepKutulari.isEmpty()
-                          && (!isaretliKovaVar || seciliKovaSebepli);
+    const bool gorunsun = yerinde && seciliKovaSebepli
+                          && !m_sebepKutulari.isEmpty();
     m_sebepBtn->setVisible(gorunsun);
     if (!gorunsun) return;
 

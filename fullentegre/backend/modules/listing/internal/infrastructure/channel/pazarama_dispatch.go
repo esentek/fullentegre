@@ -1169,6 +1169,10 @@ var pzFilterGroups = []application.ListingFilterGroup{{
 			Code:  application.ListingDetailSaleClosed,
 			Label: "Satışa Kapalı Ürünler",
 			Tone:  application.ListingToneNeutral,
+			// SEBEP SÜZGECİ BURADA: panelin "Marka İhlali"
+			// kovasının ilanları bu kovada ve sebep metniyle
+			// duruyor; kullanıcı marka ihlalini buradan süzüyor.
+			HasReasons: true,
 		},
 		{
 			// STOĞU BİTEN UYARI RENGİ: stok yazılınca ilan satıştaki
@@ -1182,6 +1186,9 @@ var pzFilterGroups = []application.ListingFilterGroup{{
 			Code:  application.ListingDetailPendingApproval,
 			Label: "Onay Bekleyenler",
 			Tone:  application.ListingToneNeutral,
+			// SEBEP SÜZGECİ BURADA: bekleme açıklaması
+			// `waitingApproveExp` ile geliyor.
+			HasReasons: true,
 		},
 	},
 }}

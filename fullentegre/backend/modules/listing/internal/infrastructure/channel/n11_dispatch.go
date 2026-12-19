@@ -1022,6 +1022,9 @@ var n11FilterGroups = []application.ListingFilterGroup{{
 			Code:  n11StatusCatalogRejected,
 			Label: "Katalogda Reddedilen",
 			Tone:  application.ListingToneBlocked,
+			// SEBEP SÜZGECİ BURADA: ret sebebi `rejectInfo` ile
+			// geliyor. Öteki kovalarda n11 sebep metni vermiyor.
+			HasReasons: true,
 		},
 		{
 			Code:  n11StatusInCatalogApproval,

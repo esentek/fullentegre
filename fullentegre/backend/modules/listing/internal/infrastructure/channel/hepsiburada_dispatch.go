@@ -1688,6 +1688,10 @@ var hbFilterGroups = []application.ListingFilterGroup{
 				Code:  application.ListingDetailLocked,
 				Label: "Kilitli",
 				Tone:  application.ListingToneBlocked,
+				// SEBEP SÜZGECİ BURADA: kilidin sebebi
+				// `lockReasons` ile geliyor (fiyat eşiği, belge
+				// eksikliği…) ve bir kovada birkaç ayrı sebep var.
+				HasReasons: true,
 			},
 		},
 	},
