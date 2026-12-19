@@ -61,3 +61,10 @@ aqtinstall.log
 
 # Kurulum verisi — GitHub'a gitmez (CLAUDE.md "Yayınlama")
 /veri/
+
+# Pazaryeri API belgeleri: pazaryerlerinin kendi belgelerinin kopyası,
+# yeniden yayımlanmaları telif açısından uygun değil. Yerelde duruyor.
+docs/04-api/api_dokumantasyonlari/
+
+# Kategori eşleştirme yöntemi: yayında yer almıyor.
+.claude/skills/kategori-eslestirme/
