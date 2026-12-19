@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"fullentegre/modules/identity/internal/application"
 	"fullentegre/modules/identity/internal/domain"
 	"fullentegre/pkg/apperr"
 	"fullentegre/pkg/httpserver"
@@ -73,13 +74,18 @@ func AuthMiddleware(verifier TokenVerifier, revoked RevokeChecker) fiber.Handler
 
 		c.Locals(string(ctxUserID), claims.Subject)
 		c.Locals(string(ctxRole), claims.Role)
+		// Handler'lar isteği yapanı context'ten okur (application.ActorFrom).
+		// Fiber'da c.Locals ile konan değer handler'a giden c.Context()'in
+		// Value() çağrısından okunur.
+		c.Locals(application.ActorKey{}, application.Actor{ID: domain.UserID(claims.Subject)})
 
 		return c.Next()
 	}
 }
 
 // RequirePerm, verilen panel iznini kontrol eden middleware üreteci.
-// Admin ise hiç kontrol yapmadan geçer (ADR-0038 admin muafiyeti).
+// Admin muafiyeti (ADR-0038) PermChecker'da, veritabanındaki güncel role göre
+// uygulanır; jetondaki role güvenilmez.
 func RequirePerm(checker PermChecker, perm domain.Permission) fiber.Handler {
 	return RequireAnyPerm(checker, perm)
 }

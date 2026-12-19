@@ -53,7 +53,12 @@ paths:
     post:
       operationId: refreshToken
       summary: Access jeton yenileme
-      description: Geçerli bir refresh jeton ile yeni access jeton alır.
+      description: |
+        Geçerli bir refresh jeton ile yeni access jeton VE yeni refresh jeton
+        alır (refresh jeton döndürme). Her refresh jeton tek kullanımlıktır:
+        istemci yanıttaki yeni refresh_token'ı saklar, gönderdiği eskisi
+        iptal edilir. Aynı refresh jeton ikinci kez gönderilirse 401
+        (refresh.revoked) döner.
       tags: [auth]
       requestBody:
         required: true
@@ -80,16 +85,37 @@ paths:
       operationId: logout
       summary: Çıkış
       description: |
-        Mevcut access jetonun jti'sini iptal listesine yazar. İptal süresi
-        jetonun kalan ömrüyle sınırlıdır.
+        Mevcut access jetonun jti'sini iptal listesine yazar. Gövdede
+        refresh_token gönderilirse onu da iptal eder; gövde isteğe bağlıdır
+        (gövdesiz çağrı yalnız access jetonu iptal eder). İptal süresi
+        jetonun kalan ömrüyle sınırlıdır. Süresi dolmuş refresh jeton sessizce
+        geçilir.
       tags: [auth]
       security:
         - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutRequest"
       responses:
         "204":
           description: Çıkış başarılı
+        "400":
+          description: İstek gövdesi okunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: Jeton bulunamadı veya geçersiz
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Refresh jeton bu oturumun kullanıcısına ait değil
           content:
             application/json:
               schema:
@@ -130,7 +156,9 @@ paths:
       summary: Kullanıcı oluştur
       description: |
         Yeni kullanıcı ekler. İzinler verilmezse rolün varsayılan izinleri
-        atanır. Ad+soyad çifti benzersiz olmalıdır.
+        atanır. Ad+soyad çifti benzersiz olmalıdır. Şifre en az 12
+        karakterdir. Admin rolünü ve panel.admin iznini yalnız admin
+        verebilir; başkası denerse 403 (user.admin_only).
       tags: [users]
       security:
         - bearerAuth: []
@@ -177,7 +205,12 @@ paths:
       operationId: updateUser
       summary: Kullanıcı güncelle
       description: |
-        Mevcut kullanıcının rol, aktiflik durumu ve/veya izinlerini günceller.
+        Mevcut kullanıcının rol, aktiflik durumu ve/veya izinlerini tek
+        işlemde günceller. Yetki kuralları (ihlalde 403):
+        kimse kendi rolünü, aktifliğini ya da izinlerini değiştiremez
+        (user.self_change); admin hesabını ya da panel.admin izni taşıyan
+        hesabı, admin rolünü ve panel.admin iznini yalnız admin değiştirir
+        (user.admin_only). Tanımsız izin anahtarı 400 (user.invalid_permission).
       tags: [users]
       security:
         - bearerAuth: []
@@ -447,7 +480,9 @@ paths:
       summary: İş ortağı sil
       description: |
         İş ortağı kaydını veritabanından kalıcı olarak siler. Firma sahibi
-        (Owner) silinemez; pasife almak için ayrı uç vardır.
+        (Owner) silinemez; pasife almak için ayrı uç vardır. Pazaryeri
+        bağlantısı duran iş ortağı silinemez (409); önce bağlantıları
+        silinir.
       tags: [business partners]
       security:
         - bearerAuth: []
@@ -470,6 +505,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: İş ortağı bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: İş ortağının pazaryeri bağlantıları var
           content:
             application/json:
               schema:
@@ -659,8 +700,9 @@ paths:
       operationId: getConnection
       summary: Bağlantı detayı
       description: |
-        Bağlantı detayını döner. Kimlik bilgileri maskelenmiş olarak gelir
-        (son 4 karakter hariç).
+        Bağlantı detayını döner. Kimlik bilgileri maskelenmiş olarak gelir:
+        gizli alanlar (platform alan tanımında `secret: true`) tamamen
+        `****`, açık alanlar son 4 karakter görünür biçimde.
       tags: [connections]
       security:
         - bearerAuth: []
@@ -672,6 +714,15 @@ paths:
             type: string
             format: uuid
           description: Bağlantı kimliği (UUIDv7)
+        - name: business_partner_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: |
+            Bağlantının sahibi olan iş ortağı (ADR-0036 kural 10). Bağlantı bu
+            iş ortağına ait değilse 404 döner.
       responses:
         "200":
           description: Bağlantı detayı
@@ -679,8 +730,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConnectionDetailResponse"
+        "400":
+          description: business_partner_id eksik ya da UUID değil
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Bağlantı bulunamadı
+          description: Bağlantı bulunamadı ya da bu iş ortağına ait değil
           content:
             application/json:
               schema:
@@ -701,7 +758,10 @@ paths:
     put:
       operationId: updateConnection
       summary: Bağlantı güncelle
-      description: Kimlik bilgilerini günceller. Durum otomatik olarak "untested"a döner.
+      description: |
+        Kimlik bilgilerini günceller. Durum otomatik olarak "untested"a döner.
+        Gövdedeki `business_partner_id` bağlantının sahibi olmalı (ADR-0036
+        kural 10); değilse 404 döner.
       tags: [connections]
       security:
         - bearerAuth: []
@@ -726,8 +786,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConnectionResponse"
+        "400":
+          description: |
+            business_partner_id eksik/UUID değil, tanımsız alan, çok uzun
+            değer ya da alan biçimi hatalı
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Bağlantı bulunamadı
+          description: Bağlantı bulunamadı ya da bu iş ortağına ait değil
           content:
             application/json:
               schema:
@@ -760,11 +828,26 @@ paths:
             type: string
             format: uuid
           description: Bağlantı kimliği (UUIDv7)
+        - name: business_partner_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: |
+            Bağlantının sahibi olan iş ortağı (ADR-0036 kural 10). Bağlantı bu
+            iş ortağına ait değilse 404 döner.
       responses:
         "204":
           description: Bağlantı silindi
+        "400":
+          description: business_partner_id eksik ya da UUID değil
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Bağlantı bulunamadı
+          description: Bağlantı bulunamadı ya da bu iş ortağına ait değil
           content:
             application/json:
               schema:
@@ -812,6 +895,15 @@ paths:
             type: string
             format: uuid
           description: Bağlantı kimliği (UUIDv7)
+        - name: business_partner_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: |
+            Bağlantının sahibi olan iş ortağı (ADR-0036 kural 10). Bağlantı bu
+            iş ortağına ait değilse 404 döner.
       responses:
         "200":
           description: Doğrulama sonucu (başarılı ya da başarısız)
@@ -830,13 +922,15 @@ paths:
                     description: Kullanıcıya gösterilecek açıklama
                     example: Bağlantı doğrulandı.
         "400":
-          description: Zorunlu alan eksik ya da platformun doğrulaması yok
+          description: |
+            Zorunlu alan eksik, platformun doğrulaması yok ya da
+            business_partner_id eksik/UUID değil
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Bağlantı bulunamadı
+          description: Bağlantı bulunamadı ya da bu iş ortağına ait değil
           content:
             application/json:
               schema:
@@ -878,6 +972,15 @@ paths:
             type: string
             format: uuid
           description: Bağlantı kimliği (UUIDv7)
+        - name: business_partner_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: |
+            Bağlantının sahibi olan iş ortağı (ADR-0036 kural 10). Bağlantı bu
+            iş ortağına ait değilse 404 döner.
       responses:
         "200":
           description: Bağlantı kesildi
@@ -885,8 +988,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConnectionResponse"
+        "400":
+          description: business_partner_id eksik ya da UUID değil
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Bağlantı bulunamadı
+          description: Bağlantı bulunamadı ya da bu iş ortağına ait değil
           content:
             application/json:
               schema:
@@ -1181,7 +1290,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/PrepareBatchResponse"
         "400":
-          description: Boş seçim ya da satıcı kimliği eksik
+          description: Boş seçim, 200'den fazla paket ya da satıcı kimliği eksik
           content:
             application/json:
               schema:
@@ -1224,7 +1333,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CarrierChangeBatchResponse"
         "400":
-          description: Boş seçim ya da satıcı kimliği eksik
+          description: Boş seçim, 200'den fazla paket ya da satıcı kimliği eksik
           content:
             application/json:
               schema:
@@ -1344,7 +1453,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/PackageResponse"
         "400":
-          description: Firma seçilmedi, bu durumda değiştirilemiyor ya da pazaryerine ulaşılamadı
+          description: >
+            Firma seçilmedi, kod pazaryerinin listesinde yok
+            (cargo.unknown_carrier), bu durumda değiştirilemiyor ya da
+            pazaryerine ulaşılamadı
           content:
             application/json:
               schema:
@@ -1408,7 +1520,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/PrepareBatchResponse"
         "400":
-          description: Boş seçim ya da satıcı kimliği eksik
+          description: Boş seçim, 200'den fazla paket ya da satıcı kimliği eksik
           content:
             application/json:
               schema:
@@ -1524,6 +1636,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: >
+            Paketin durumu bu sırada başka bir istekle ya da senkron turuyla
+            değişti (package.status_changed). Pazaryerine istek atılmadı;
+            liste yenilenip tekrar denenir.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Paket bulunamadı
           content:
@@ -1580,6 +1701,15 @@ paths:
                 $ref: "#/components/schemas/PackageResponse"
         "400":
           description: Pazaryeri bozmayı desteklemiyor ya da paket hazır değil
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: >
+            Paketin durumu bu sırada başka bir istekle ya da senkron turuyla
+            değişti (package.status_changed). Pazaryerine istek atılmadı;
+            liste yenilenip tekrar denenir.
           content:
             application/json:
               schema:
@@ -5651,7 +5781,11 @@ components:
         original_url: { type: string }
         public_url:
           type: string
-          description: Kanalin erisecegi adres. Yuklenen dosyada uretiliyor.
+          description: >-
+            Kanalin erisecegi adres. Yuklenen dosyada sunucu uretiyor;
+            yalniz silinebilir (0x0.st) ya da suresi kendiliginden dolan
+            (litterbox, uguu) host'lara yukleniyor. Silme anahtari bu
+            cevapta YOK, sunucuda kaliyor.
         content_type: { type: string }
         byte_size: { type: integer, format: int64 }
 
@@ -5703,9 +5837,20 @@ components:
 
     RefreshResponse:
       type: object
+      required: [access_token, refresh_token]
       properties:
         access_token:
           type: string
+        refresh_token:
+          type: string
+          description: Yeni refresh jeton. Gönderilen eski refresh jeton artık geçmez.
+
+    LogoutRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          description: İsteğe bağlı. Gönderilirse bu refresh jeton da iptal edilir.
 
     CreateUserRequest:
       type: object
@@ -5718,29 +5863,27 @@ components:
         password:
           type: string
           format: password
-          minLength: 8
-        phone:
-          type: string
+          minLength: 12
         role:
           type: string
           enum: [admin, yonetici, depo, kargo_hazirlama, pazaryeri]
         permissions:
           type: array
+          uniqueItems: true
           items:
-            type: string
-            enum:
-              - siparis_listesi
-              - siparis_detay
-              - stok_takibi
-              - urun_yonetimi
-              - kargo_hazirlama
-              - iade_yonetimi
-              - musteri_mesajlari
-              - finans_rapor
-              - pazaryeri_ayarlari
-              - kullanici_yonetimi
-              - sistem_ayarlari
-              - etkinlik_kaydi
+            $ref: "#/components/schemas/PanelPermission"
+
+    PanelPermission:
+      type: string
+      description: Panel izin anahtarı. Bunların dışındaki anahtar 400 döner.
+      enum:
+        - panel.siparisler
+        - panel.musteri
+        - panel.urun
+        - panel.ilanlar
+        - panel.marka
+        - panel.ayarlar
+        - panel.admin
 
     UpdateUserRequest:
       type: object
@@ -5752,8 +5895,9 @@ components:
           type: boolean
         permissions:
           type: array
+          uniqueItems: true
           items:
-            type: string
+            $ref: "#/components/schemas/PanelPermission"
 
     UserResponse:
       type: object
@@ -5891,16 +6035,29 @@ components:
           type: object
           additionalProperties:
             type: string
-          description: Platform için gereken kimlik bilgileri (alan adı → değer)
+            maxLength: 512
+          description: |
+            Platform için gereken kimlik bilgileri (alan adı → değer). Yalnız
+            platformun alan listesindeki anahtarlar kabul edilir; Trendyol
+            `supplier_id` yalnız rakam, Hepsiburada `store_id` GUID olmalı.
 
     UpdateConnectionRequest:
       type: object
-      required: [credentials]
+      required: [business_partner_id, credentials]
       properties:
+        business_partner_id:
+          type: string
+          format: uuid
+          description: Bağlantının sahibi olan iş ortağı (ADR-0036 kural 10)
         credentials:
           type: object
           additionalProperties:
             type: string
+            maxLength: 512
+          description: |
+            Yalnız platformun alan listesindeki anahtarlar kabul edilir.
+            Maskeli hâliyle (gizli alanda `****`) gelen alan değiştirilmemiş
+            sayılır.
 
     ConnectionResponse:
       type: object
@@ -5947,8 +6104,9 @@ components:
           additionalProperties:
             type: string
           description: |
-            Maskelenmiş kimlik bilgileri (son 4 karakter görünür). Çözülmüş
-            hâli hiçbir koşulda gönderilmez.
+            Maskelenmiş kimlik bilgileri. Gizli alanlar tamamen `****`, açık
+            alanlar son 4 karakter görünür biçimde. Çözülmüş hâli hiçbir
+            koşulda gönderilmez.
 
             Güncellemede bir alan maskeli hâliyle geri gönderilirse
             "değiştirilmedi" sayılır ve saklı değer korunur; böylece kullanıcı
@@ -6292,7 +6450,11 @@ components:
             yazılmaz; her pazaryerinde biçimi farklıdır.
         carrier_name:
           type: string
-          description: Panelde gösterilecek ad. Boşsa kod gösterilir.
+          deprecated: true
+          description: >
+            YOK SAYILIR. Panelde gösterilecek ad sunucuda, pazaryerinin
+            taşıyıcı listesinden koda göre çözülür. Eski istemciler
+            gönderebilsin diye alan duruyor.
 
     ChangeCarriersRequest:
       type: object
@@ -6303,6 +6465,8 @@ components:
           format: uuid
         selections:
           type: array
+          maxItems: 200
+          description: En çok 200 paket; fazlası 400 (package.batch_too_large).
           items:
             $ref: "#/components/schemas/CarrierSelection"
 
@@ -6318,8 +6482,11 @@ components:
           format: uuid
         carrier_code:
           type: string
+          maxLength: 64
         carrier_name:
           type: string
+          deprecated: true
+          description: YOK SAYILIR; ad sunucuda koda göre çözülür.
 
     CarrierResponse:
       type: object
@@ -6380,6 +6547,8 @@ components:
           format: uuid
         package_ids:
           type: array
+          maxItems: 200
+          description: En çok 200 paket; fazlası 400 (package.batch_too_large).
           items:
             type: string
             format: uuid
@@ -6393,6 +6562,8 @@ components:
           format: uuid
         package_ids:
           type: array
+          maxItems: 200
+          description: En çok 200 paket; fazlası 400 (package.batch_too_large).
           items:
             type: string
             format: uuid
@@ -8096,7 +8267,16 @@ components:
             Yalniz "file" kaynaginda dolu: yukleme ucunun dondurdugu
             KIMLIK. Yerel yol istemciden ALINMIYOR; sunucunun dosya yolu
             istemciye sizmamali ve istemci istedigi yolu yazamamali.
-        public_url: { type: string }
+            Kimlik ya bu urunun zaten bagli gorseli ya da AYNI SATICININ
+            yukledigi gorsel olmali; degilse 400
+            catalog.product_image_unknown doner.
+        public_url:
+          type: string
+          deprecated: true
+          description: >-
+            OKUNMUYOR, yalniz geriye uyum icin kabul ediliyor. Herkese
+            acik adres sunucunun kendi yukleme kaydindan geliyor;
+            istemcinin yazdigi adrese sunucu istek atmiyor.
         content_type: { type: string }
         byte_size: { type: integer, format: int64 }
 

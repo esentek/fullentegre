@@ -189,6 +189,12 @@ func (m *Module) SyncTargets(ctx context.Context) ([]SyncTarget, error) {
 	}
 	var out []SyncTarget
 	for _, s := range sellers {
+		// PASİF İŞ ORTAĞI ATLANIYOR. Pasife alınan satıcının bağlantısı
+		// hâlâ kayıtlı olabiliyor; atlanmazsa her turda onun kimlik
+		// bilgileriyle pazaryerine istek atılmaya devam ediyordu.
+		if !s.Active {
+			continue
+		}
 		for _, mp := range s.Marketplaces {
 			if _, ok := m.fetchers[mp]; !ok {
 				continue // sipariş çekmesi yazılmamış pazaryeri atlanıyor

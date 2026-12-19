@@ -1,6 +1,7 @@
 @echo off
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
-set HEDEF=c:\Users\omery\Desktop\FullEntegre\fullentegre\desktop\build
+rem Hedef betigin kendi klasorunden (%~dp0) turetiliyor.
+set "HEDEF=%~dp0build"
 C:\Qt\6.8.3\msvc2022_64\bin\windeployqt6.exe "%HEDEF%\fullentegre.exe" --no-translations
 rem EKRAN TESTLERI DE DAGITILIYOR: test ikilisi Qt6Test.dll istiyor ve
 rem windeployqt yalnizca kendisine verilen exe'yi tarıyor. Eskiden bu

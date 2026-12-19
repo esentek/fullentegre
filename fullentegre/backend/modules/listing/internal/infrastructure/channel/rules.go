@@ -47,6 +47,19 @@ type doer interface {
 // tamamını belleğe almanın faydası yok.
 const errorBodyLimit = 2048
 
+// Pazaryeri cevaplarının BAŞARILI gövdesinden okunacak azami bayt.
+//
+// SINIRSIZ OKUNMUYOR: bozuk ya da kötü niyetli bir cevap sonu gelmeyen bir
+// gövde gönderebilir ve tamamı belleğe alınırsa süreç düşer. Sınırlar
+// gerçek cevapların çok üstünde tutuldu; aşılırsa çözümleme hata veriyor.
+const (
+	// schemaBodyLimit, kategori öznitelik şeması gibi büyük listeler için.
+	schemaBodyLimit = 32 << 20
+
+	// smallBodyLimit, marka, jeton ve barkod sorgusu gibi küçük cevaplar.
+	smallBodyLimit = 4 << 20
+)
+
 // readErrorBody, hata cevabının gövdesini sınırlı okur.
 func readErrorBody(r io.Reader) string {
 	body, _ := io.ReadAll(io.LimitReader(r, errorBodyLimit))
@@ -349,6 +362,29 @@ func requireCreds(channelName string, creds map[string]string,
 			strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// numericCategoryID, adrese girecek kategori kimliğini doğrular.
+//
+// KİMLİK SORGU DİZESİNDEN GELİYOR ve pazaryeri adresinin YOLUNA
+// yazılıyor. Dört pazaryerinde de kategori kimliği yalnız rakam. Rakam
+// dışı bir değer ("../", "?", "#") adresi başka bir uca çevirebilirdi;
+// öyle bir değer istek atılmadan reddediliyor.
+func numericCategoryID(channelName, raw string) (string, error) {
+	category := strings.TrimSpace(raw)
+	if category == "" {
+		return "", fmt.Errorf("%s: kategori boş", channelName)
+	}
+	if len(category) > 20 {
+		return "", fmt.Errorf("%s: kategori kimliği geçersiz", channelName)
+	}
+	for _, r := range category {
+		if r < '0' || r > '9' {
+			return "", fmt.Errorf("%s: kategori kimliği yalnız rakam olabilir",
+				channelName)
+		}
+	}
+	return category, nil
 }
 
 // firstNonEmpty, dolu olan ilk değeri verir.

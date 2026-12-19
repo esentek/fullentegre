@@ -1,6 +1,8 @@
 // ROL:     OUTBOUND PORT
-//          partners modülünün infrastructure'dan beklediği depo sözleşmesi.
-//          Handler'lar yalnız bu arayüzü çağırır; infrastructure karşılar.
+//          partners modülünün infrastructure'dan beklediği depo sözleşmesi
+//          ve başka modülden beklediği bağlantı sorusu. Handler'lar yalnız
+//          bu arayüzleri çağırır; depoyu infrastructure, bağlantı sorusunu
+//          account modülünün dışa açık yüzü karşılar (ADR-0012).
 // KALIP:   Repository (DDD) + Strategy (GoF)
 
 package application
@@ -30,4 +32,14 @@ type BusinessPartnerRepository interface {
 		name string,
 		excludeID domain.BusinessPartnerID,
 	) (bool, error)
+}
+
+// ConnectionChecker, bir iş ortağının pazaryeri bağlantısı olup olmadığını
+// söyleyen outbound port. account modülünün HasConnections metodu karşılar;
+// partners account'u tanımaz.
+//
+// İş ortağı silinmeden önce soruluyor: bağlantıları duran bir iş ortağı
+// silinirse şifreli kimlik bilgileri sahipsiz kalır.
+type ConnectionChecker interface {
+	HasConnections(ctx context.Context, businessPartnerID string) (bool, error)
 }

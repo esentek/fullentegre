@@ -25,8 +25,19 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/helmet"
 	"go.uber.org/zap"
 )
+
+// BodyLimit, bir isteğin gövdesinin en büyük boyutu (bayt).
+//
+// AÇIKÇA YAZILIYOR: Fiber'in kendi varsayılanı 4 MB ve sessizce uygulanıyordu.
+// Ürün görseli JSON içinde base64 olarak geliyor; base64 veriyi yaklaşık üçte
+// bir büyütüyor ve 10 MB'lık bir görsel (n11'in sınırı) gövdede ~13,4 MB
+// tutuyor. 4 MB'da bu görseller sunucuya hiç ulaşmadan reddediliyordu.
+// 16 MB, en büyük görseli ve çevresindeki JSON'u taşıyor; bundan büyüğü
+// 413 ile hemen reddediliyor ve belleği doldurmuyor.
+const BodyLimit = 16 << 20
 
 // Server, HTTP sunucusunu temsil eden struct.
 // app: Fiber uygulaması (istekleri karşılayan motor).
@@ -82,7 +93,21 @@ func New(opts Options) *Server {
 
 		// Bağlantı 60 saniye hiç kullanılmazsa kapat — boş yere açık kalmasın.
 		IdleTimeout: 60 * time.Second,
+
+		// Gövde sınırı (yukarıdaki BodyLimit açıklaması).
+		BodyLimit: BodyLimit,
 	})
+
+	// GÜVENLİK BAŞLIKLARI. Sunucu yalnız JSON dönüyor, HTML sayfa yok; ama
+	// bir tarayıcı bu adresi açarsa yanıt sayfa gibi yorumlanmasın, başka
+	// bir sitenin içine gömülemesin ve tür tahmini yapılmasın diye başlıklar
+	// her yanıta ekleniyor. HSTS yalnız https bağlantıda gönderiliyor.
+	app.Use(helmet.New(helmet.Config{
+		ContentSecurityPolicy: "default-src 'none'; frame-ancestors 'none'",
+		XFrameOptions:         "DENY",
+		ReferrerPolicy:        "no-referrer",
+		HSTSMaxAge:            31536000,
+	}))
 
 	// recoverMiddleware: beklenmeyen hata (panic) olursa sunucuyu ayakta tutar
 	// (detay recover.go'da).

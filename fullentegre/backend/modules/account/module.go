@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"context"
-	"encoding/json"
 	"fullentegre/modules/account/internal/api"
 	"fullentegre/modules/account/internal/application/command"
 	"fullentegre/modules/account/internal/application/query"
@@ -84,7 +83,7 @@ func New(d Deps) (*Module, error) {
 				UpdateConnection:     command.NewUpdateConnectionHandler(repo, enc),
 				DeleteConnection:     command.NewDeleteConnectionHandler(repo),
 				TestConnection:       command.NewTestConnectionHandler(repo, enc, verifier),
-				DisconnectConnection: command.NewDisconnectConnectionHandler(repo),
+				DisconnectConnection: command.NewDisconnectConnectionHandler(repo, enc),
 			},
 			Queries: api.Queries{
 				GetConnection:   query.NewGetConnectionHandler(repo, enc),
@@ -165,15 +164,24 @@ func (m *Module) AnyConnectedCredentials(ctx context.Context,
 	// denemek, ilki geçici olarak düşse bile ikincinin çalışacağı
 	// varsayımına dayanırdı; o varsayımın karşılığı yok çünkü düşen şey
 	// genelde pazaryerinin kendisi.
-	plain, err := m.encryptor.Decrypt(conns[0].Credentials())
+	creds, _, err := application.OpenCredentials(m.encryptor, conns[0])
 	if err != nil {
 		return nil, err
 	}
-	var creds map[string]string
-	if err := json.Unmarshal(plain, &creds); err != nil {
-		return nil, err
-	}
 	return creds, nil
+}
+
+// HasConnections, bir iş ortağının herhangi bir pazaryeri bağlantısı (durumu
+// ne olursa olsun) olup olmadığını söyler (ADR-0012 gateway).
+//
+// Partners modülü iş ortağını silmeden önce soruyor: bağlantısı duran bir iş
+// ortağı silinirse şifreli kimlik bilgileri sahipsiz kalır.
+func (m *Module) HasConnections(ctx context.Context, businessPartnerID string) (bool, error) {
+	conns, err := m.repo.FindByBusinessPartnerID(ctx, businessPartnerID)
+	if err != nil {
+		return false, err
+	}
+	return len(conns) > 0, nil
 }
 
 func (m *Module) ResolveCredentials(ctx context.Context, businessPartnerID, platform string) (map[string]string, error) {
@@ -189,13 +197,11 @@ func (m *Module) ResolveCredentials(ctx context.Context, businessPartnerID, plat
 			return nil, apperr.Invalid("connection.not_verified",
 				"bu pazaryeri bağlantısı henüz doğrulanmadı")
 		}
-		plain, err := m.encryptor.Decrypt(c.Credentials())
+		// Okuma yazmaz: eski (AAD'siz) biçimdeki kayıt bir sonraki
+		// yazımda (doğrulama, kesme, güncelleme) yeni biçime geçer.
+		creds, _, err := application.OpenCredentials(m.encryptor, c)
 		if err != nil {
 			return nil, fmt.Errorf("kimlik bilgisi çözülemedi: %w", err)
-		}
-		var creds map[string]string
-		if err := json.Unmarshal(plain, &creds); err != nil {
-			return nil, fmt.Errorf("kimlik bilgisi okunamadı: %w", err)
 		}
 		return creds, nil
 	}

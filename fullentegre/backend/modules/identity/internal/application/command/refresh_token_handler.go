@@ -37,13 +37,18 @@ func NewRefreshTokenHandler(
 	return &RefreshTokenHandler{users: users, revoked: revoked, tokens: tokens}
 }
 
-// Handle akışı:
+// Handle akışı (refresh jetonu döndürme, "rotation"):
 //
 //  1. Refresh jetonunu doğrula (imza + süre + tür).
-//  2. Jeton iptal edilmiş mi.
+//  2. Jetonun jti'sini iptal listesine yaz (Consume). Daha önce yazılmışsa
+//     jeton ya çıkışta iptal edilmiş ya da İKİNCİ kez kullanılıyor demektir —
+//     çalınmış bir jetonun tekrar kullanımı. İkisi de reddedilir.
 //  3. Kullanıcı hâlâ var ve aktif mi.
-//  4. Yeni access jetonu üret — rol kullanıcının GÜNCEL rolünden okunur, eski
-//     jetonun içindekinden değil.
+//  4. Yeni access VE yeni refresh jetonu üret — rol kullanıcının GÜNCEL
+//     rolünden okunur, eski jetonun içindekinden değil.
+//
+// Her refresh jetonu tek kullanımlık: istemci yanıttaki yeni refresh_token'ı
+// saklamak zorunda, eskisi artık geçmez.
 func (h *RefreshTokenHandler) Handle(ctx context.Context, req *RefreshTokenRequest) (*application.RefreshResponse, error) {
 	if req.RefreshToken == "" {
 		return nil, apperr.Invalid("refresh.token_required", "refresh jetonu boş olamaz")
@@ -54,11 +59,11 @@ func (h *RefreshTokenHandler) Handle(ctx context.Context, req *RefreshTokenReque
 		return nil, err
 	}
 
-	isRevoked, err := h.revoked.IsRevoked(ctx, claims.ID)
+	first, err := h.revoked.Consume(ctx, claims.ID, claims.ExpiresAt.Time)
 	if err != nil {
-		return nil, fmt.Errorf("iptal kontrolü yapılamadı: %w", err)
+		return nil, fmt.Errorf("refresh jetonu iptal edilemedi: %w", err)
 	}
-	if isRevoked {
+	if !first {
 		return nil, apperr.Unauthorized("refresh.revoked", "oturum sonlandırılmış")
 	}
 
@@ -74,5 +79,12 @@ func (h *RefreshTokenHandler) Handle(ctx context.Context, req *RefreshTokenReque
 	if err != nil {
 		return nil, fmt.Errorf("access jeton üretilemedi: %w", err)
 	}
-	return &application.RefreshResponse{AccessToken: access.Token}, nil
+	refresh, err := h.tokens.IssueRefresh(string(row.User.ID()))
+	if err != nil {
+		return nil, fmt.Errorf("refresh jeton üretilemedi: %w", err)
+	}
+	return &application.RefreshResponse{
+		AccessToken:  access.Token,
+		RefreshToken: refresh.Token,
+	}, nil
 }

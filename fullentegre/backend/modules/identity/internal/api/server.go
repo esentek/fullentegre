@@ -51,7 +51,7 @@ type Queries struct {
 func Register(router fiber.Router, h Handlers) {
 	auth := router.Group("/auth")
 
-	auth.Post("/login", loginRateLimiter(), httpserver.Serve[command.LoginRequest,
+	auth.Post("/login", loginRateLimiter(), withClientIP, httpserver.Serve[command.LoginRequest,
 		application.LoginResponse](h.Commands.Login, fiber.StatusOK))
 
 	auth.Post("/refresh", httpserver.Serve[command.RefreshTokenRequest,
@@ -74,10 +74,21 @@ func Register(router fiber.Router, h Handlers) {
 		application.ActivityList](h.Queries.ListActivity, fiber.StatusOK))
 }
 
-// logoutRoute, Serve kalıbına girmeyen tek uç. Jeton istek gövdesinde değil
-// Authorization başlığında; Serve gövde, sorgu ve yol parametrelerini bağlıyor,
-// başlığı bağlamıyor. ADR-0006 bu durumu öngörmüştü: jenerik Handler[I,O]
-// yalnız istek/yanıt biçimindeki uçlara uyuyor, kalanı elle yazılıyor.
+// withClientIP, istemci IP'sini handler'ın okuyacağı context anahtarına koyar.
+// Giriş handler'ı hesap kilidini (ad-soyad, IP) çifti başına tutuyor.
+func withClientIP(c *fiber.Ctx) error {
+	c.Locals(application.ClientIPKey{}, c.IP())
+	return c.Next()
+}
+
+// logoutRoute, Serve kalıbına girmeyen tek uç. Access jetonu istek gövdesinde
+// değil Authorization başlığında; Serve gövde, sorgu ve yol parametrelerini
+// bağlıyor, başlığı bağlamıyor. ADR-0006 bu durumu öngörmüştü: jenerik
+// Handler[I,O] yalnız istek/yanıt biçimindeki uçlara uyuyor, kalanı elle
+// yazılıyor.
+//
+// Gövde isteğe bağlı: {"refresh_token": "..."} gönderilirse refresh jetonu da
+// iptal edilir. Gövdesiz çağrı eskisi gibi çalışır.
 func logoutRoute(h *command.LogoutHandler) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		tok := extractBearer(c)
@@ -86,7 +97,16 @@ func logoutRoute(h *command.LogoutHandler) fiber.Handler {
 				apperr.Unauthorized("logout.no_token", "jeton bulunamadı"))
 		}
 
-		if _, err := h.Handle(c.Context(), &command.LogoutRequest{AccessToken: tok}); err != nil {
+		req := command.LogoutRequest{}
+		if len(c.Body()) > 0 {
+			if err := c.BodyParser(&req); err != nil {
+				return httpserver.WriteError(c, apperr.Invalid(
+					"request.invalid_body", "istek gövdesi okunamadı"))
+			}
+		}
+		req.AccessToken = tok
+
+		if _, err := h.Handle(c.Context(), &req); err != nil {
 			return httpserver.WriteError(c, err)
 		}
 		return c.SendStatus(fiber.StatusNoContent)
@@ -96,8 +116,8 @@ func logoutRoute(h *command.LogoutHandler) fiber.Handler {
 // loginRateLimiter, giriş ucuna IP başına hız sınırı uygular (ADR-0036 kural 4).
 // 15 dakikada en fazla 10 deneme; aşılınca 429 Too Many Requests.
 //
-// Hesap kilidi bundan ayrı bir savunma: bu sınır IP başına, kilit ise hesap
-// başına çalışıyor (command/login_handler.go).
+// Hesap kilidi bundan ayrı bir savunma: bu sınır IP başına, kilit ise
+// (ad-soyad, IP) çifti başına çalışıyor (command/login_handler.go).
 func loginRateLimiter() fiber.Handler {
 	return limiter.New(limiter.Config{
 		Max:        10,

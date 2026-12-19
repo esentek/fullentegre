@@ -37,6 +37,9 @@ func (h *UnpackPackagesHandler) Handle(ctx context.Context, req *UnpackPackagesR
 	if len(req.PackageIDs) == 0 {
 		return nil, apperr.Invalid("package.selection_required", "hiç paket seçilmedi")
 	}
+	if err := checkBatchSize(len(req.PackageIDs)); err != nil {
+		return nil, err
+	}
 
 	out := &application.PrepareBatchResponse{
 		Results: make([]application.PrepareResultResponse, 0, len(req.PackageIDs)),

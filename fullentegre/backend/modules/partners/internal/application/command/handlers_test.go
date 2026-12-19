@@ -9,6 +9,7 @@ import (
 	"context"
 	"testing"
 
+	"fullentegre/modules/partners/internal/application"
 	"fullentegre/modules/partners/internal/domain"
 	"fullentegre/pkg/apperr"
 )
@@ -189,7 +190,7 @@ func TestOwnerCannotBeDeactivated(t *testing.T) {
 func TestOwnerCannotBeDeleted(t *testing.T) {
 	repo := newMockRepo()
 	create := NewCreateBusinessPartnerHandler(repo)
-	del := NewDeleteBusinessPartnerHandler(repo)
+	del := NewDeleteBusinessPartnerHandler(repo, &fakeConnections{})
 	ctx := context.Background()
 
 	created, _ := create.Handle(ctx, &CreateBusinessPartnerRequest{Role: "owner", Title: "Firma"})
@@ -202,7 +203,7 @@ func TestOwnerCannotBeDeleted(t *testing.T) {
 func TestDeleteCustomer(t *testing.T) {
 	repo := newMockRepo()
 	create := NewCreateBusinessPartnerHandler(repo)
-	del := NewDeleteBusinessPartnerHandler(repo)
+	del := NewDeleteBusinessPartnerHandler(repo, &fakeConnections{})
 	ctx := context.Background()
 
 	created, _ := create.Handle(ctx, &CreateBusinessPartnerRequest{Role: "customer", Title: "Müşteri"})
@@ -334,5 +335,60 @@ func TestUpdateRejectsChannelSellerNameTakenByAnother(t *testing.T) {
 	})
 	if !apperr.IsConflict(err) {
 		t.Errorf("başkasının adı KindConflict döndürmeli: %v", err)
+	}
+}
+
+// --- Bağlantısı duran iş ortağının silinmesi ---
+
+// fakeConnections, application.ConnectionChecker'ı karşılar.
+type fakeConnections struct {
+	with map[string]bool
+	err  error
+}
+
+func (f *fakeConnections) HasConnections(_ context.Context, id string) (bool, error) {
+	return f.with[id], f.err
+}
+
+// Pazaryeri bağlantısı duran iş ortağı silinemez: bağlantının şifreli kimlik
+// bilgisi sahipsiz kalırdı. Conflict döner ve kayıt yerinde kalır.
+func TestDeleteRefusedWhenPartnerHasConnections(t *testing.T) {
+	repo := newMockRepo()
+	ctx := context.Background()
+	created, _ := NewCreateBusinessPartnerHandler(repo).Handle(ctx,
+		&CreateBusinessPartnerRequest{Role: "customer", Title: "Müşteri"})
+
+	conns := &fakeConnections{with: map[string]bool{created.ID: true}}
+	_, err := NewDeleteBusinessPartnerHandler(repo, conns).Handle(ctx,
+		&DeleteBusinessPartnerRequest{ID: created.ID})
+	if !apperr.IsConflict(err) {
+		t.Errorf("bağlantısı olan iş ortağı için Conflict beklenir: %v", err)
+	}
+	if _, err := repo.FindByID(ctx, domain.BusinessPartnerID(created.ID)); err != nil {
+		t.Error("silme reddedildiyse kayıt yerinde kalmalı")
+	}
+}
+
+// Bağlantı sorusu cevaplanamazsa ya da denetleyici kurulmamışsa silme
+// yapılmaz (güvenli taraf).
+func TestDeleteFailsClosedWithoutConnectionAnswer(t *testing.T) {
+	ctx := context.Background()
+	for name, checker := range map[string]application.ConnectionChecker{
+		"hata":       &fakeConnections{err: apperr.Invalid("test.down", "okunamadı")},
+		"kurulmamış": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newMockRepo()
+			created, _ := NewCreateBusinessPartnerHandler(repo).Handle(ctx,
+				&CreateBusinessPartnerRequest{Role: "customer", Title: "Müşteri"})
+
+			if _, err := NewDeleteBusinessPartnerHandler(repo, checker).Handle(ctx,
+				&DeleteBusinessPartnerRequest{ID: created.ID}); err == nil {
+				t.Error("bağlantı bilinmeden silme yapılmamalı")
+			}
+			if _, err := repo.FindByID(ctx, domain.BusinessPartnerID(created.ID)); err != nil {
+				t.Error("kayıt yerinde kalmalı")
+			}
+		})
 	}
 }

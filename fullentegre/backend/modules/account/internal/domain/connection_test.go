@@ -328,13 +328,88 @@ func TestTrendyolValidatesIntegratorNameFormat(t *testing.T) {
 	}
 }
 
-// Biçim kuralı olmayan platformlar her değeri kabul etmeli.
+// Biçim kuralı olmayan platformlar kendi alanlarında her değeri kabul etmeli.
 func TestPlatformsWithoutFormatRulesAcceptAnyValue(t *testing.T) {
 	for _, p := range []domain.Platform{
 		domain.PlatformN11, domain.PlatformPazarama, domain.PlatformKargonomi,
 	} {
-		if err := p.ValidateCredentials(map[string]string{"x": "her sey"}); err != nil {
+		creds := map[string]string{}
+		for _, f := range p.Fields() {
+			creds[f.Key] = "her sey / ? #"
+		}
+		if err := p.ValidateCredentials(creds); err != nil {
 			t.Errorf("%s için biçim kuralı yok, kabul edilmeliydi: %v", p, err)
 		}
+	}
+}
+
+// Platformun alan listesinde olmayan anahtar reddedilir.
+func TestValidateCredentialsRejectsUnknownKey(t *testing.T) {
+	err := domain.PlatformN11.ValidateCredentials(map[string]string{
+		"app_key": "a", "app_secret": "b", "x": "her sey",
+	})
+	if !apperr.IsInvalid(err) {
+		t.Errorf("tanımsız alan reddedilmeli: %v", err)
+	}
+}
+
+// Her değer en fazla MaxCredentialValueLength karakter olabilir.
+func TestValidateCredentialsCapsValueLength(t *testing.T) {
+	long := make([]rune, domain.MaxCredentialValueLength+1)
+	for i := range long {
+		long[i] = 'ş'
+	}
+	ok := string(long[:domain.MaxCredentialValueLength])
+
+	if err := domain.PlatformKargonomi.ValidateCredentials(
+		map[string]string{"token": ok}); err != nil {
+		t.Errorf("sınırdaki değer kabul edilmeli: %v", err)
+	}
+	if err := domain.PlatformKargonomi.ValidateCredentials(
+		map[string]string{"token": string(long)}); !apperr.IsInvalid(err) {
+		t.Errorf("sınırı aşan değer reddedilmeli: %v", err)
+	}
+}
+
+// URL yoluna yazılan alanlar: Trendyol satıcı ID yalnız rakam, Hepsiburada
+// Mağaza ID GUID olmalı. Aksi hâlde değer pazaryeri isteğini başka bir uca
+// yöneltebilir.
+func TestPathFieldsMustMatchFormat(t *testing.T) {
+	cases := []struct {
+		platform domain.Platform
+		key      string
+		value    string
+		valid    bool
+	}{
+		{domain.PlatformTrendyol, "supplier_id", "123456", true},
+		{domain.PlatformTrendyol, "supplier_id", "12a", false},
+		{domain.PlatformTrendyol, "supplier_id", "1/../2", false},
+		{domain.PlatformTrendyol, "supplier_id", "１２", false}, // tam genişlik rakam
+		{domain.PlatformHepsiburada, "store_id", "1a2b3c4d-0000-4000-8000-00000000ABCD", true},
+		{domain.PlatformHepsiburada, "store_id", "12345", false},
+		{domain.PlatformHepsiburada, "store_id", "1a2b3c4d-0000-4000-8000-00000000abc/", false},
+		{domain.PlatformHepsiburada, "store_id", "../../packages/merchantid/xxxxxxxxxxx", false},
+	}
+	for _, d := range cases {
+		err := d.platform.ValidateCredentials(map[string]string{d.key: d.value})
+		if d.valid && err != nil {
+			t.Errorf("%s %q kabul edilmeli: %v", d.platform, d.value, err)
+		}
+		if !d.valid && !apperr.IsInvalid(err) {
+			t.Errorf("%s %q reddedilmeli: %v", d.platform, d.value, err)
+		}
+	}
+}
+
+// Gizli alan bilgisi alan tanımından okunur; tanınmayan alan gizli sayılır.
+func TestIsSecretField(t *testing.T) {
+	if !domain.PlatformTrendyol.IsSecretField("api_secret") {
+		t.Error("api_secret gizli olmalı")
+	}
+	if domain.PlatformTrendyol.IsSecretField("supplier_id") {
+		t.Error("supplier_id gizli olmamalı")
+	}
+	if !domain.PlatformTrendyol.IsSecretField("bilinmeyen") {
+		t.Error("tanınmayan alan gizli sayılmalı")
 	}
 }

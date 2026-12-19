@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -372,9 +373,9 @@ func (s *TrendyolAttributeSource) FetchAttributes(ctx context.Context,
 		"api_key", "api_secret", "supplier_id"); err != nil {
 		return nil, nil, err
 	}
-	category := strings.TrimSpace(categoryExternalID)
-	if category == "" {
-		return nil, nil, fmt.Errorf("trendyol öznitelik: kategori boş")
+	category, err := numericCategoryID("trendyol öznitelik", categoryExternalID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var decoded tyCategoryAttributes
@@ -476,7 +477,7 @@ func (s *TrendyolAttributeSource) get(ctx context.Context,
 		return fmt.Errorf("trendyol öznitelik %d: %s", resp.StatusCode,
 			readErrorBody(resp.Body))
 	}
-	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, schemaBodyLimit)).Decode(into); err != nil {
 		return fmt.Errorf("trendyol öznitelik cevabı çözülemedi: %w", err)
 	}
 	return nil
@@ -607,7 +608,7 @@ func (q *TrendyolCatalogQuery) LookupBarcodes(ctx context.Context,
 		}
 
 		var decoded tyProductByBarcode
-		err = json.NewDecoder(resp.Body).Decode(&decoded)
+		err = json.NewDecoder(io.LimitReader(resp.Body, smallBodyLimit)).Decode(&decoded)
 		_ = resp.Body.Close()
 		if err != nil {
 			return nil, fmt.Errorf(

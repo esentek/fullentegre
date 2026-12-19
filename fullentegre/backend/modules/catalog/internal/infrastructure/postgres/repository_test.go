@@ -337,6 +337,30 @@ func TestItemAttributesReplacedOnWrite(t *testing.T) {
 	}
 }
 
+// Aramada "%" ve "_" JOKER DEĞİL, düz metin: "%" yazan kullanıcı bütün
+// kalemleri değil yalnız adında "%" geçeni görüyor.
+func TestItemSearchTreatsLikeWildcardsLiterally(t *testing.T) {
+	d := build(t)
+	ctx := context.Background()
+	d.insertItem(t, "Pamuk %100", "PMK-1", d.quantity, "")
+	d.insertItem(t, "Etiket", "ETK-1", d.quantity, "")
+	d.insertItem(t, "Kutu_A", "KUT-1", d.quantity, "")
+
+	cases := map[string]int{"%": 1, "_": 1, `\`: 0, "etiket": 1}
+	for search, want := range cases {
+		list, total, err := d.items.List(ctx, application.ItemFilter{
+			SellerID: sellerID, Search: search, Limit: 10,
+		})
+		if err != nil {
+			t.Fatalf("%q araması başarısız: %v", search, err)
+		}
+		if len(list) != want || total != want {
+			t.Errorf("%q araması %d satır (toplam %d) döndürdü, %d bekleniyordu",
+				search, len(list), total, want)
+		}
+	}
+}
+
 // Liste bakiyeyi TEK gruplanmış toplamla getiriyor ve toplam kayıt sayısını
 // aynı sorguda veriyor.
 func TestItemListReturnsBalanceAndTotal(t *testing.T) {
@@ -672,6 +696,71 @@ func TestDocumentReadAndFilters(t *testing.T) {
 	// Başka satıcı göremiyor.
 	if _, err := d.mov.FindDocument(ctx, otherSeller, doc.ID); err == nil {
 		t.Error("başka satıcı fişi okudu")
+	}
+}
+
+// Çift tıklama yarışı: iki istek AYNI ANDA "kapanmış mı?" sorusunu geçip
+// ikisi de ters hareket yazmaya kalkıyor. Okuma kontrolü yarışı
+// engelleyemez; engelleyen tekil indeks (uq_stock_movements_reverses).
+// Biri yazılıyor, diğeri Türkçe "zaten kapatılmış" çakışması alıyor.
+func TestConcurrentDoubleReversalWritesOnlyOne(t *testing.T) {
+	d := build(t)
+	ctx := context.Background()
+	reel := d.insertItem(t, "Bobin", "BOB-YARIS", d.kg, "")
+
+	doc := &domain.StockDocument{
+		ID: newID(t, d), SellerID: sellerID,
+		Kind: domain.DocumentGoodsReceipt, Date: "2026-12-06", SupplierID: supplierID,
+	}
+	first := domain.StockMovement{
+		ID: newID(t, d), SellerID: sellerID, DocumentID: doc.ID, ItemID: reel,
+		Kind: domain.KindGoodsReceipt, Quantity: mustQ(t, "5"),
+	}
+	if err := d.mov.CreateDocument(ctx, doc, []domain.StockMovement{first}, nil, nil); err != nil {
+		t.Fatalf("fiş yazılamadı: %v", err)
+	}
+
+	// İki istek de kontrolü geçiyor: henüz hiçbiri yazmadı.
+	reversals := make([]*domain.StockMovement, 2)
+	for i := range reversals {
+		open, err := d.mov.FindOpenMovement(ctx, sellerID, first.ID)
+		if err != nil {
+			t.Fatalf("%d. istek kontrolü geçemedi: %v", i+1, err)
+		}
+		reversals[i], err = open.Reverse(newID(t, d))
+		if err != nil {
+			t.Fatalf("ters hareket kurulamadı: %v", err)
+		}
+	}
+
+	errs := make(chan error, 2)
+	for _, r := range reversals {
+		go func(m *domain.StockMovement) { errs <- d.mov.CreateMovement(ctx, m) }(r)
+	}
+	var ok, conflict int
+	for range reversals {
+		err := <-errs
+		switch {
+		case err == nil:
+			ok++
+		case apperr.CodeOf(err) == "catalog.already_reversed":
+			conflict++
+		default:
+			t.Errorf("beklenmeyen hata: %v", err)
+		}
+	}
+	if ok != 1 || conflict != 1 {
+		t.Fatalf("1 yazım + 1 çakışma bekleniyordu; yazılan %d, çakışan %d", ok, conflict)
+	}
+
+	var count int
+	if err := d.pool.QueryRow(ctx, `
+		SELECT count(*) FROM catalog.stock_movements
+		 WHERE reverses_movement_id = $1`, first.ID).Scan(&count); err != nil {
+		t.Fatalf("sayım başarısız: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("%d ters hareket yazıldı, 1 bekleniyordu", count)
 	}
 }
 

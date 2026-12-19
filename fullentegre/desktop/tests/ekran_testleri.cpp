@@ -42,6 +42,10 @@
 #include "apiclient.h"
 
 #include <QApplication>
+#include <QEventLoop>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTimer>
 #include <QToolButton>
 #include <QCheckBox>
 #include <QComboBox>
@@ -62,6 +66,7 @@
 #include <QTableWidget>
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QPushButton>
 #include <QTableWidget>
@@ -706,6 +711,14 @@ private slots:
     void baglantiHatasiMusteriKaydiniEngellemiyor();
     void baglantiBasarisiSunucununMetniyleYaziliyor();
     void dokunulmamisAlanTekrarGonderilmiyor();
+
+    // Sunucu adresi ve jeton güvenliği.
+    void sunucuAdresiDenetimi_data();
+    void sunucuAdresiDenetimi();
+    void reddedilenAdresKurulmuyor();
+    void yenilemeYeniRefreshJetonunuAliyor();
+    void cikisGovdesiRefreshJetonunuTasiyor();
+    void topluSiparisIstegiParcalaniyor();
 
     void zzGorselYakala();
 
@@ -8945,9 +8958,15 @@ public:
         cb(true, baglantilar);
     }
 
-    void getConnection(const QString &id,
+    // sahipler, tek kayıtlık çağrılara giden iş ortağı kimlikleri.
+    // Sunucu artık bağlantıyı "kimlik + iş ortağı" ikilisiyle buluyor;
+    // kimlik gitmezse canlıda 400 dönüyor.
+    QStringList sahipler;
+
+    void getConnection(const QString &id, const QString &sahip,
         std::function<void(bool, QJsonObject)> cb) override
     {
+        sahipler.append(sahip);
         if (!maskeliBilgiler.contains(id)) { cb(false, {}); return; }
         cb(true, maskeliBilgiler.value(id));
     }
@@ -8962,17 +8981,20 @@ public:
         cb(true, conn, {});
     }
 
-    void updateConnection(const QString &, const QJsonObject &body,
+    void updateConnection(const QString &, const QString &sahip,
+        const QJsonObject &body,
         std::function<void(bool, QJsonObject, QString)> cb) override
     {
+        sahipler.append(sahip);
         ++guncellemeSayisi;
         sonGuncelleme = body;
         cb(true, QJsonObject(), QString());
     }
 
-    void testConnection(const QString &,
+    void testConnection(const QString &, const QString &sahip,
         std::function<void(bool, QString, QString)> cb) override
     {
+        sahipler.append(sahip);
         ++dogrulamaSayisi;
         cb(true, dogrulamaSonucu, dogrulamaMetni);
     }
@@ -9103,6 +9125,15 @@ void EkranTestleri::kayitliApiBilgileriMaskeliGeliyor()
     QCOMPARE(form->fieldEdit("seller_id")->text(), QString("****7788"));
     QCOMPARE(form->fieldEdit("api_key")->text(), QString("****abcd"));
     QCOMPARE(form->fieldEdit("api_secret")->text(), QString("****wxyz"));
+
+    // KAYIT İŞ ORTAĞIYLA BİRLİKTE İSTENİYOR (ADR-0036 kural 10).
+    //
+    // Sunucu bağlantıyı yalnız kimlikle aramıyor; iş ortağı gitmezse
+    // canlıda 400, başka iş ortağının kaydıysa 404 dönüyor.
+    QVERIFY2(!api.sahipler.isEmpty(), "bağlantı detayı hiç istenmedi");
+    for (const QString &sahip : api.sahipler) {
+        QCOMPARE(sahip, QString("ortak-1"));
+    }
 
     delete izgara;
 }
@@ -9291,6 +9322,180 @@ void EkranTestleri::dokunulmamisAlanTekrarGonderilmiyor()
     QCOMPARE(api.dogrulamaSayisi, 1);
 
     delete izgara;
+}
+
+// ───────── Sunucu adresi ve jeton güvenliği ─────────
+
+// http yalnız bu makineye; başka her sunucu https olmalı.
+void EkranTestleri::sunucuAdresiDenetimi_data()
+{
+    QTest::addColumn<QString>("adres");
+    QTest::addColumn<bool>("kabul");
+
+    QTest::newRow("yerel http")        << "http://localhost:18080" << true;
+    QTest::newRow("yerel ip http")     << "http://127.0.0.1:8080"  << true;
+    QTest::newRow("yerel ipv6 http")   << "http://[::1]:8080"      << true;
+    QTest::newRow("uzak https")        << "https://sunucu.ornek.com" << true;
+    QTest::newRow("ag ip https")       << "https://192.168.1.20:8443" << true;
+    QTest::newRow("uzak http")         << "http://sunucu.ornek.com" << false;
+    QTest::newRow("ag ip http")        << "http://192.168.1.20:8080" << false;
+    QTest::newRow("localhost taklidi") << "http://localhost.ornek.com" << false;
+    QTest::newRow("kullanici bilgisi") << "https://a:b@sunucu.ornek.com" << false;
+    QTest::newRow("baska sema")        << "ftp://sunucu.ornek.com" << false;
+    QTest::newRow("bos")               << "" << false;
+    QTest::newRow("semasiz")           << "sunucu.ornek.com" << false;
+}
+
+void EkranTestleri::sunucuAdresiDenetimi()
+{
+    QFETCH(QString, adres);
+    QFETCH(bool, kabul);
+
+    QString neden;
+    QCOMPARE(ApiClient::isAllowedServerUrl(adres, &neden), kabul);
+    // Reddin sebebi kullanıcıya gösteriliyor; boş kalmamalı.
+    QCOMPARE(neden.isEmpty(), kabul);
+}
+
+// Reddedilen adres kurulmuyor ve önceki adres de bırakılmıyor.
+void EkranTestleri::reddedilenAdresKurulmuyor()
+{
+    ApiClient api;
+    QVERIFY(api.setBaseUrl("http://localhost:18080/"));
+    QCOMPARE(api.baseUrl(), QString("http://localhost:18080"));
+
+    QVERIFY(!api.setBaseUrl("http://sunucu.ornek.com"));
+    QVERIFY(api.baseUrl().isEmpty());
+}
+
+// Yenileme yanıtında yeni refresh jetonu varsa o alınıyor; yoksa eldeki
+// kalıyor.
+void EkranTestleri::yenilemeYeniRefreshJetonunuAliyor()
+{
+    QJsonObject yeniVar{{"access_token", "a2"}, {"refresh_token", "r2"}};
+    QCOMPARE(ApiClient::rotatedRefreshToken(yeniVar, "r1"), QString("r2"));
+
+    QJsonObject yeniYok{{"access_token", "a2"}};
+    QCOMPARE(ApiClient::rotatedRefreshToken(yeniYok, "r1"), QString("r1"));
+
+    QJsonObject bos{{"access_token", "a2"}, {"refresh_token", ""}};
+    QCOMPARE(ApiClient::rotatedRefreshToken(bos, "r1"), QString("r1"));
+}
+
+namespace {
+
+// YerelHttp, testin içinde çalışan küçük bir HTTP sunucusu.
+//
+// Toplu sipariş isteğinin GERÇEKTEN parçalara bölünüp sırayla gittiğini
+// ancak ağ katmanı çalışırken görebiliyoruz; sahte ApiClient `send`'in
+// altındaki zinciri hiç çalıştırmıyor. Her istekte gövdedeki
+// `package_ids` sayısı kaydediliyor, her paket için bir sonuç dönüyor.
+class YerelHttp : public QObject
+{
+public:
+    QTcpServer sunucu;
+    QList<int> parcalar;   // her istekte gelen paket sayısı
+
+    YerelHttp()
+    {
+        sunucu.listen(QHostAddress::LocalHost, 0);
+        connect(&sunucu, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *s = sunucu.nextPendingConnection()) {
+                auto tampon = std::make_shared<QByteArray>();
+                connect(s, &QTcpSocket::readyRead, this, [this, s, tampon] {
+                    tampon->append(s->readAll());
+                    oku(s, *tampon);
+                });
+            }
+        });
+    }
+
+    // oku, tamponda tam bir istek varsa yanıtlar. Bağlantı yeniden
+    // kullanılabildiği için bir tamponda birden çok istek olabilir.
+    void oku(QTcpSocket *s, QByteArray &tampon)
+    {
+        for (;;) {
+            const int son = tampon.indexOf("\r\n\r\n");
+            if (son < 0) return;
+            int uzunluk = 0;
+            for (const QByteArray &satir : tampon.left(son).split('\n')) {
+                if (satir.toLower().startsWith("content-length:")) {
+                    uzunluk = satir.mid(15).trimmed().toInt();
+                }
+            }
+            if (tampon.size() < son + 4 + uzunluk) return;
+            const QByteArray govde = tampon.mid(son + 4, uzunluk);
+            tampon.remove(0, son + 4 + uzunluk);
+
+            const QJsonArray ids =
+                QJsonDocument::fromJson(govde).object()["package_ids"].toArray();
+            parcalar.append(ids.size());
+            QJsonArray sonuc;
+            for (const auto &id : ids) {
+                QJsonObject r;
+                r["package_id"] = id;
+                r["ok"] = true;
+                sonuc.append(r);
+            }
+            QJsonObject cevap;
+            cevap["results"] = sonuc;
+            const QByteArray j = QJsonDocument(cevap).toJson(QJsonDocument::Compact);
+            s->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                     "Content-Length: " + QByteArray::number(j.size()) +
+                     "\r\nConnection: keep-alive\r\n\r\n" + j);
+        }
+    }
+};
+
+} // namespace
+
+// TOPLU SİPARİŞ İSTEĞİ 200'LÜK PARÇALARA BÖLÜNÜYOR.
+//
+// Sunucu tek istekte en çok 200 paket kabul ediyor (package.batch_too_large).
+// Ekran 450 paket seçtiğinde istemci bunu 200 + 200 + 50 olarak SIRAYLA
+// göndermeli ve paket başına sonuçları tek listede birleştirmeli. Zincir
+// yanlış kurulursa (yaşandı: fonksiyon kendine zayıf referans tutuyordu)
+// yalnız ilk parça gidiyor ve kalan 250 paket sessizce işlenmiyor.
+void EkranTestleri::topluSiparisIstegiParcalaniyor()
+{
+    YerelHttp http;
+    QVERIFY(http.sunucu.isListening());
+
+    ApiClient api;
+    QVERIFY(api.setBaseUrl(QString("http://127.0.0.1:%1")
+                               .arg(http.sunucu.serverPort())));
+
+    QStringList ids;
+    for (int i = 0; i < 450; ++i) ids.append(QString("paket-%1").arg(i));
+
+    bool bitti = false, basarili = false;
+    QJsonArray sonuclar;
+    QEventLoop dongu;
+    QTimer::singleShot(20000, &dongu, &QEventLoop::quit);
+    api.preparePackages("satici-1", ids,
+        [&](bool ok, QJsonArray r, QString) {
+            bitti = true; basarili = ok; sonuclar = r;
+            dongu.quit();
+        });
+    if (!bitti) dongu.exec();
+
+    QVERIFY2(bitti, "istek zinciri bitmedi");
+    QVERIFY(basarili);
+    QCOMPARE(http.parcalar, (QList<int>{200, 200, 50}));
+    QCOMPARE(sonuclar.size(), 450);
+    QCOMPARE(sonuclar.last().toObject()["package_id"].toString(),
+             QString("paket-449"));
+}
+
+
+// Çıkış gövdesi refresh jetonunu taşıyor; jeton yoksa gövde boş.
+void EkranTestleri::cikisGovdesiRefreshJetonunuTasiyor()
+{
+    const QJsonObject govde =
+        QJsonDocument::fromJson(ApiClient::logoutBody("r1")).object();
+    QCOMPARE(govde.value("refresh_token").toString(), QString("r1"));
+
+    QVERIFY(ApiClient::logoutBody(QString()).isEmpty());
 }
 
 QTEST_MAIN(EkranTestleri)

@@ -8,6 +8,7 @@ package image
 
 import (
 	"context"
+	"log/slog"
 	"path/filepath"
 	"strconv"
 
@@ -36,16 +37,25 @@ func (s *Store) Save(ctx context.Context, name string, content []byte) (
 	return s.local.Save(ctx, name, content)
 }
 
-// PublicURL, yerel dosyayı herkese açık bir adrese çevirir.
+// Publish, yerel dosyayı herkese açık bir adrese yükler.
 //
 // DOSYA ADI YEREL ADDAN GELİYOR, kullanıcının verdiği addan değil: yerel
 // adı zaten biz üretmiştik.
-func (s *Store) PublicURL(ctx context.Context, localPath string) (string, error) {
+//
+// GÖMÜLÜ BİLGİLER ATILIYOR: EXIF (GPS konumu dahil), XMP, yorum ve metin
+// parçaları yüklemeden önce çıkarılıyor. Yerel kopyaya dokunulmuyor.
+func (s *Store) Publish(ctx context.Context, localPath string) (
+	application.PublicImage, error) {
 	content, _, err := s.local.Read(localPath)
 	if err != nil {
-		return "", err
+		return application.PublicImage{}, err
 	}
-	return s.host.Upload(ctx, filepath.Base(localPath), content)
+	url, token, err := s.host.Upload(ctx, filepath.Base(localPath),
+		stripMetadata(content))
+	if err != nil {
+		return application.PublicImage{}, err
+	}
+	return application.PublicImage{URL: url, DeleteToken: token}, nil
 }
 
 // Verify, adresin gerçekten görsel döndürdüğünü sınar.
@@ -53,52 +63,78 @@ func (s *Store) Verify(ctx context.Context, url string) error {
 	return s.host.Verify(ctx, url)
 }
 
-// EnsurePublicURLs, gönderim öncesi her görselin ayakta bir adresi
-// olduğunu garanti eder.
+// RemovePublic, herkese açık kopyayı host'tan siler (en iyi çaba).
+//
+// Hata günlüğe yazılıyor ve çağırana dönüyor; çağıran kullanıcının
+// işlemini bu yüzden bozmuyor.
+func (s *Store) RemovePublic(ctx context.Context, url, deleteToken string) error {
+	err := s.host.Delete(ctx, url, deleteToken)
+	if err != nil {
+		slog.Warn("görselin herkese açık kopyası silinemedi",
+			"hata", err.Error())
+	}
+	return err
+}
+
+// EnsurePublic, gönderim öncesi görselin ayakta bir adresi olduğunu
+// garanti eder.
 //
 // GÖNDERİMDEN ÖNCE YENİDEN DOĞRULANIYOR: adres daha önce üretilmiş olsa da
-// bugün ayakta olduğu sınanıyor. Ölü bulunursa görsel YERELDEN yeniden
-// yükleniyor; asıl kaynak orada duruyor.
+// bugün ayakta olduğu sınanıyor. Ayaktaysa hiçbir şey yüklenmiyor. Ölü
+// bulunursa görsel YERELDEN yeniden yükleniyor; asıl kaynak orada
+// duruyor. Eski kopya (anahtarı varsa) host'tan siliniyor.
 //
 // YAPIŞTIRILAN ADRESE DOKUNULMUYOR: tedarikçi listelerinden gelen görsel
 // zaten tedarikçinin sunucusunda duruyor. Onu indirip yeniden yüklemek
 // adresi bizim denetimimize almıyor, yalnız bir kopya daha üretiyor.
+func (s *Store) EnsurePublic(ctx context.Context, img domain.ProductImage) (
+	domain.ProductImage, bool, error) {
+	if img.Source == domain.ImageFromURL {
+		return img, false, nil
+	}
+
+	content, contentType, err := s.local.Read(img.LocalPath)
+	if err != nil {
+		return img, false, withImagePosition(img.Position, err)
+	}
+	if img.ContentType == "" {
+		img.ContentType = contentType
+	}
+	if img.ByteSize == 0 {
+		img.ByteSize = int64(len(content))
+	}
+
+	// Var olan adres ayaktaysa yeniden yüklemeye gerek yok.
+	if img.PublicURL != "" && s.host.Verify(ctx, img.PublicURL) == nil {
+		return img, false, nil
+	}
+
+	url, token, err := s.host.Upload(ctx, filepath.Base(img.LocalPath),
+		stripMetadata(content))
+	if err != nil {
+		return img, false, withImagePosition(img.Position, err)
+	}
+	if img.PublicURL != "" && img.PublicDeleteToken != "" {
+		_ = s.host.Delete(ctx, img.PublicURL, img.PublicDeleteToken)
+	}
+	img.PublicURL = url
+	img.PublicDeleteToken = token
+	return img, true, nil
+}
+
+// EnsurePublicURLs, görsel listesinin her birine EnsurePublic uygular.
 //
-// HİÇBİR ADRES ÜRETİLEMEZSE GÖNDERİM HAZIRLANMIYOR: hata dönüyor ve
-// sebebinde hangi görselin hangi host'ta neden elendiği yazıyor.
+// HİÇBİR ADRES ÜRETİLEMEZSE HATA: sebebinde hangi görselin hangi host'ta
+// neden elendiği yazıyor.
 func (s *Store) EnsurePublicURLs(ctx context.Context,
 	images []domain.ProductImage) ([]domain.ProductImage, error) {
 	out := make([]domain.ProductImage, 0, len(images))
-
 	for _, img := range images {
-		if img.Source == domain.ImageFromURL {
-			out = append(out, img)
-			continue
-		}
-
-		content, contentType, err := s.local.Read(img.LocalPath)
+		fresh, _, err := s.EnsurePublic(ctx, img)
 		if err != nil {
-			return nil, withImagePosition(img.Position, err)
+			return nil, err
 		}
-		if img.ContentType == "" {
-			img.ContentType = contentType
-		}
-		if img.ByteSize == 0 {
-			img.ByteSize = int64(len(content))
-		}
-
-		// Var olan adres ayaktaysa yeniden yüklemeye gerek yok.
-		if img.PublicURL != "" && s.host.Verify(ctx, img.PublicURL) == nil {
-			out = append(out, img)
-			continue
-		}
-
-		url, err := s.host.Upload(ctx, filepath.Base(img.LocalPath), content)
-		if err != nil {
-			return nil, withImagePosition(img.Position, err)
-		}
-		img.PublicURL = url
-		out = append(out, img)
+		out = append(out, fresh)
 	}
 	return out, nil
 }

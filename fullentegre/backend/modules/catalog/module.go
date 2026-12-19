@@ -235,7 +235,7 @@ func New(d Deps) (*Module, error) {
 					products, items, productCategories, categorySettings,
 					sourceCategories, imageStore, ids),
 				UploadProductImage: command.NewUploadProductImageHandler(
-					imageStore),
+					imageStore, products),
 
 				// ── Kategori kaynağı (ADR-0044) ──
 				SetCategorySource: command.NewSetCategorySourceHandler(
@@ -247,7 +247,7 @@ func New(d Deps) (*Module, error) {
 					categoryCredentials),
 				ImportCategoryMappings: command.NewImportCategoryMappingsHandler(
 					categoryMappings),
-				DeleteProduct: command.NewDeleteProductHandler(products),
+				DeleteProduct: command.NewDeleteProductHandler(products, imageStore),
 
 				CreateProductCategory: command.NewCreateProductCategoryHandler(
 					productCategories, ids),

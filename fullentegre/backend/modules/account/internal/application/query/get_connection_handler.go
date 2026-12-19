@@ -8,15 +8,16 @@ package query
 
 import (
 	"context"
-	"encoding/json"
 
 	"fullentegre/modules/account/internal/application"
 	"fullentegre/modules/account/internal/domain"
 )
 
-// GetConnectionRequest, ID yol parametresinden gelir.
+// GetConnectionRequest, ID yol parametresinden, sahibi olan iş ortağı
+// ?business_partner_id= sorgu parametresinden gelir (ADR-0036 kural 10).
 type GetConnectionRequest struct {
-	ID string `params:"id"`
+	ID                string `params:"id"`
+	BusinessPartnerID string `query:"business_partner_id"`
 }
 
 type GetConnectionHandler struct {
@@ -29,7 +30,11 @@ func NewGetConnectionHandler(repo application.ConnectionRepository, enc applicat
 }
 
 func (h *GetConnectionHandler) Handle(ctx context.Context, req *GetConnectionRequest) (*application.ConnectionDetailResponse, error) {
-	conn, err := h.repo.FindByID(ctx, domain.ConnectionID(req.ID))
+	partnerID, err := application.ParseBusinessPartnerID(req.BusinessPartnerID)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := h.repo.FindByID(ctx, domain.ConnectionID(req.ID), partnerID)
 	if err != nil {
 		return nil, err
 	}
@@ -43,28 +48,13 @@ func (h *GetConnectionHandler) Handle(ctx context.Context, req *GetConnectionReq
 
 	// Kimlik bilgisi çözülemezse bağlantının kendisi yine döner; alan boş
 	// kalır. Anahtar değişmiş olabilir ve bu, kaydı görünmez yapmamalı.
-	plain, err := h.enc.Decrypt(conn.Credentials())
+	//
+	// Okuma yazmaz: eski biçimdeki kayıt burada yeniden şifrelenmiş olsa da
+	// kaydedilmiyor; bir sonraki yazımda yeni biçime geçer.
+	creds, _, err := application.OpenCredentials(h.enc, conn)
 	if err != nil {
 		return out, nil
 	}
-
-	var creds map[string]string
-	if err := json.Unmarshal(plain, &creds); err != nil {
-		return out, nil
-	}
-	out.Credentials = maskCredentials(creds)
+	out.Credentials = application.MaskCredentials(conn.Platform(), creds)
 	return out, nil
-}
-
-// maskCredentials, her değerin yalnız son dört karakterini bırakır.
-func maskCredentials(creds map[string]string) map[string]string {
-	masked := make(map[string]string, len(creds))
-	for k, v := range creds {
-		if len(v) <= 4 {
-			masked[k] = "****"
-			continue
-		}
-		masked[k] = "****" + v[len(v)-4:]
-	}
-	return masked
 }

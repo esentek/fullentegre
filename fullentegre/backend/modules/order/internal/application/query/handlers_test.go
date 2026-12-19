@@ -31,6 +31,12 @@ type mockRepo struct {
 }
 
 func (m *mockRepo) Upsert(context.Context, *domain.Order) error { return nil }
+func (m *mockRepo) ClaimStatus(context.Context, string, domain.PackageID, domain.LocalStatus, domain.LocalStatus) error {
+	return nil
+}
+func (m *mockRepo) SavePackageIf(context.Context, string, *domain.Package, application.PackageGuard) (bool, error) {
+	return true, nil
+}
 
 func (m *mockRepo) FindOrderByPackage(_ context.Context, sellerID string, id domain.PackageID) (*domain.Order, error) {
 	if sellerID == "" {

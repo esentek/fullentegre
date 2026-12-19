@@ -488,3 +488,70 @@ func TestBodyCloseReleasesResources(t *testing.T) {
 	// İkinci kapatma panik üretmemeli (sync.Once koruyor).
 	_ = resp.Body.Close()
 }
+
+// --- Yönlendirme ---
+
+// Başka bir sunucuya yönlendirme izlenmemeli: kimlik başlıkları o sunucuya
+// hiç ulaşmamalı ve yeniden deneme yapılmamalı.
+func TestRefusesCrossHostRedirect(t *testing.T) {
+	var leaked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("appSecret") != "" {
+			leaked.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+
+	var calls atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Redirect(w, r, other.URL+"/cal", http.StatusFound)
+	}))
+	defer origin.Close()
+
+	c := New(Options{Defaults: fastDefaults(3)})
+	req := newRequest(t, origin.URL)
+	req.Header.Set("appKey", "anahtar")
+	req.Header.Set("appSecret", "sir")
+
+	resp, err := c.Do(context.Background(), testKey, req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("başka sunucuya yönlendirme reddedilmeliydi")
+	}
+	if !errors.Is(err, errCrossHostRedirect) {
+		t.Errorf("yönlendirme hatası bekleniyordu, gelen: %v", err)
+	}
+	if leaked.Load() != 0 {
+		t.Error("kimlik başlığı başka sunucuya gitti")
+	}
+	if calls.Load() != 1 {
+		t.Errorf("reddedilen yönlendirme yeniden denenmemeli; istek sayısı %d", calls.Load())
+	}
+}
+
+// Aynı sunucu içindeki yönlendirme izlenmeli.
+func TestFollowsSameHostRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/eski" {
+			http.Redirect(w, r, "/yeni", http.StatusMovedPermanently)
+			return
+		}
+		_, _ = io.WriteString(w, "tamam")
+	}))
+	defer srv.Close()
+
+	c := New(Options{Defaults: fastDefaults(0)})
+	resp, err := c.Do(context.Background(), testKey, newRequest(t, srv.URL+"/eski"))
+	if err != nil {
+		t.Fatalf("beklenmeyen hata: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != "tamam" {
+		t.Errorf("yönlendirme izlenmedi: %d %q", resp.StatusCode, body)
+	}
+}

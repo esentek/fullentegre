@@ -1198,7 +1198,7 @@ func (l *HepsiburadaListing) pullListings(ctx context.Context,
 		q.Set("limit", strconv.Itoa(hbListingPageSize))
 
 		target := l.listingURL +
-			fmt.Sprintf(hbListingsPath, merchant) + "?" + q.Encode()
+			fmt.Sprintf(hbListingsPath, url.PathEscape(merchant)) + "?" + q.Encode()
 		req, err := hbRequest(ctx, http.MethodGet, target, creds)
 		if err != nil {
 			return err

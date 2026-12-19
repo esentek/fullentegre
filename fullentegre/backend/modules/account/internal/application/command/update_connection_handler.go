@@ -14,7 +14,6 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"fullentegre/modules/account/internal/application"
@@ -22,10 +21,13 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
-// UpdateConnectionRequest, güncelleme komutu. ID yol parametresinden gelir.
+// UpdateConnectionRequest, güncelleme komutu. ID yol parametresinden, sahibi
+// olan iş ortağı gövdedeki business_partner_id alanından gelir (ADR-0036
+// kural 10).
 type UpdateConnectionRequest struct {
-	ID          string            `json:"-" params:"id"`
-	Credentials map[string]string `json:"credentials"`
+	ID                string            `json:"-" params:"id"`
+	BusinessPartnerID string            `json:"business_partner_id"`
+	Credentials       map[string]string `json:"credentials"`
 }
 
 type UpdateConnectionHandler struct {
@@ -38,9 +40,22 @@ func NewUpdateConnectionHandler(repo application.ConnectionRepository, enc appli
 }
 
 func (h *UpdateConnectionHandler) Handle(ctx context.Context, req *UpdateConnectionRequest) (*application.ConnectionResponse, error) {
-	conn, err := h.repo.FindByID(ctx, domain.ConnectionID(req.ID))
+	partnerID, err := application.ParseBusinessPartnerID(req.BusinessPartnerID)
 	if err != nil {
 		return nil, err
+	}
+	conn, err := h.repo.FindByID(ctx, domain.ConnectionID(req.ID), partnerID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Gelen alanlar platformun sözleşmesinde olmalı. Birleştirmeden ÖNCE
+	// bakılıyor: saklı tarafta kalmış eski bir alan kullanıcının hatası değil.
+	for k := range req.Credentials {
+		if !conn.Platform().HasField(k) {
+			return nil, apperr.Invalid("connection.unknown_field",
+				"bu platform için tanımsız kimlik bilgisi alanı: "+k)
+		}
 	}
 
 	merged := h.merge(conn, req.Credentials)
@@ -54,14 +69,12 @@ func (h *UpdateConnectionHandler) Handle(ctx context.Context, req *UpdateConnect
 		return nil, err
 	}
 
-	credsJSON, err := json.Marshal(merged)
+	// Her zaman kayda bağlı (AAD'li) biçimde yazılıyor; eski biçimdeki kayıt
+	// da böylece yeni biçime geçiyor.
+	encrypted, err := application.SealCredentials(h.enc, conn.ID(),
+		conn.BusinessPartnerID(), merged)
 	if err != nil {
-		return nil, fmt.Errorf("kimlik bilgisi JSON'a çevrilemedi: %w", err)
-	}
-
-	encrypted, err := h.enc.Encrypt(credsJSON)
-	if err != nil {
-		return nil, fmt.Errorf("kimlik bilgisi şifrelenemedi: %w", err)
+		return nil, err
 	}
 
 	if err := conn.UpdateCredentials(encrypted); err != nil {
@@ -85,7 +98,11 @@ func (h *UpdateConnectionHandler) Handle(ctx context.Context, req *UpdateConnect
 // Maskeli karşılaştırma saklı değerin maskesiyle yapılıyor, "****" ile
 // başlıyor mu diye bakılmıyor: gerçek bir anahtarın yıldızla başlaması
 // teorik olarak mümkün ve o durumda kullanıcının yazdığı değer sessizce
-// yutulurdu.
+// yutulurdu. Gizli alanın maskesi tamamen "****" (MaskValue); formdan aynen
+// "****" gelen gizli alan dokunulmamış sayılır.
+//
+// Saklı tarafta kalmış ama platformun artık tanımadığı alan atılır; yoksa
+// sözleşme denetimi kullanıcının elinde olmayan bir alan yüzünden düşerdi.
 func (h *UpdateConnectionHandler) merge(
 	conn *domain.PlatformConnection,
 	incoming map[string]string,
@@ -95,18 +112,21 @@ func (h *UpdateConnectionHandler) merge(
 	// Saklı değerleri çöz. Çözülemezse (anahtar değişmiş olabilir) saklı
 	// taraf boş kalır ve kullanıcının gönderdiği ne varsa o yazılır.
 	if len(conn.Credentials()) > 0 {
-		if plain, err := h.enc.Decrypt(conn.Credentials()); err == nil {
-			_ = json.Unmarshal(plain, &stored)
+		if creds, _, err := application.OpenCredentials(h.enc, conn); err == nil {
+			stored = creds
 		}
 	}
 
+	p := conn.Platform()
 	merged := make(map[string]string, len(stored)+len(incoming))
 	for k, v := range stored {
-		merged[k] = v
+		if p.HasField(k) {
+			merged[k] = v
+		}
 	}
 
 	for k, v := range incoming {
-		if old, had := stored[k]; had && v == application.MaskValue(old) {
+		if old, had := stored[k]; had && v == application.MaskValue(old, p.IsSecretField(k)) {
 			continue // dokunulmamış: saklı değer korunuyor
 		}
 		merged[k] = v

@@ -38,7 +38,7 @@ const openapiPath = "../../openapi.yaml"
 func newTestApp(t *testing.T) *fiber.App {
 	t.Helper()
 
-	tokenMgr, err := token.NewManager("test-secret", time.Minute, time.Hour)
+	tokenMgr, err := token.NewManager("test-secret-anahtari-en-az-otuz-iki-bayt-uzunlukta", time.Minute, time.Hour)
 	if err != nil {
 		t.Fatalf("jeton yöneticisi kurulamadı: %v", err)
 	}

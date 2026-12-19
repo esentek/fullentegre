@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -154,7 +155,7 @@ func (r *TrendyolBrandResolver) Resolve(ctx context.Context,
 	}
 
 	var brands []tyBrand
-	if err := json.NewDecoder(resp.Body).Decode(&brands); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, smallBodyLimit)).Decode(&brands); err != nil {
 		return out, fmt.Errorf("trendyol marka cevabı çözülemedi: %w", err)
 	}
 
@@ -292,7 +293,7 @@ func (r *PazaramaBrandResolver) Resolve(ctx context.Context,
 	}
 
 	var decoded pzBrandResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, smallBodyLimit)).Decode(&decoded); err != nil {
 		return out, fmt.Errorf("pazarama marka cevabı çözülemedi: %w", err)
 	}
 

@@ -54,6 +54,13 @@ func TestDefaultPermissions(t *testing.T) {
 		t.Error("yönetici panel.ayarlar iznini almalı")
 	}
 
+	// Kargo hazırlama: yalnız siparişler. Müşteri/Tedarikçi paneli iş ortağı
+	// silmeyi ve pazaryeri bağlantılarını kapsadığı için varsayılanda yok.
+	fulfillmentPerms := domain.DefaultPermissions(domain.RoleFulfillment)
+	if !permSetsEqual(fulfillmentPerms, []domain.Permission{domain.PanelOrders}) {
+		t.Errorf("kargo hazırlama varsayılanı yanlış: %v", fulfillmentPerms)
+	}
+
 	// Admin: muaf olduğu için varsayılan izin kümesi boş.
 	adminPerms := domain.DefaultPermissions(domain.RoleAdmin)
 	if len(adminPerms) != 0 {

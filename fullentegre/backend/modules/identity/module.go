@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"fullentegre/modules/identity/internal/api"
+	"fullentegre/modules/identity/internal/application"
 	"fullentegre/modules/identity/internal/application/command"
 	"fullentegre/modules/identity/internal/application/query"
 	"fullentegre/modules/identity/internal/domain"
@@ -131,10 +132,12 @@ func (m *Module) RequireAnyPerm(perms ...Permission) fiber.Handler {
 
 // CheckPermission, api.PermChecker arayüzünü karşılayan gateway metodu
 // (ADR-0012). İşi yapan query handler'ı; bu metot yalnız imza uyarlıyor.
-func (m *Module) CheckPermission(ctx context.Context, userID domain.UserID, role domain.Role, want domain.Permission) error {
+//
+// role parametresi jetondan geliyor ve bilerek kullanılmıyor: karar
+// veritabanındaki güncel rol ve aktifliğe göre verilir (query handler'ı).
+func (m *Module) CheckPermission(ctx context.Context, userID domain.UserID, _ domain.Role, want domain.Permission) error {
 	_, err := m.checkPermission.Handle(ctx, &query.CheckPermissionRequest{
 		UserID: userID,
-		Role:   role,
 		Want:   want,
 	})
 	return err
@@ -154,7 +157,9 @@ func (m *Module) SeedAdmin(ctx context.Context, firstName, lastName, password st
 		return nil
 	}
 
-	_, err = m.handlers.Commands.CreateUser.Handle(ctx, &command.CreateUserRequest{
+	// Seed bir kullanıcı isteği değil, uygulamanın kendisi: sistem actor'ı
+	// ile çağrılır. Şifre politikası (en az 12 karakter) burada da geçerli.
+	_, err = m.handlers.Commands.CreateUser.Handle(application.WithSystemActor(ctx), &command.CreateUserRequest{
 		FirstName: firstName,
 		LastName:  lastName,
 		Password:  password,

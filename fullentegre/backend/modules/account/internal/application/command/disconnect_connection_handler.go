@@ -17,24 +17,37 @@ import (
 	"fullentegre/modules/account/internal/domain"
 )
 
-// DisconnectConnectionRequest, kesme komutu. ID yol parametresinden gelir.
+// DisconnectConnectionRequest, kesme komutu. ID yol parametresinden, sahibi
+// olan iş ortağı ?business_partner_id= sorgu parametresinden gelir
+// (ADR-0036 kural 10).
 type DisconnectConnectionRequest struct {
-	ID string `params:"id"`
+	ID                string `params:"id"`
+	BusinessPartnerID string `query:"business_partner_id"`
 }
 
 type DisconnectConnectionHandler struct {
 	repo application.ConnectionRepository
+	enc  application.Encryptor
 }
 
-func NewDisconnectConnectionHandler(repo application.ConnectionRepository) *DisconnectConnectionHandler {
-	return &DisconnectConnectionHandler{repo: repo}
+func NewDisconnectConnectionHandler(repo application.ConnectionRepository, enc application.Encryptor) *DisconnectConnectionHandler {
+	return &DisconnectConnectionHandler{repo: repo, enc: enc}
 }
 
 func (h *DisconnectConnectionHandler) Handle(ctx context.Context, req *DisconnectConnectionRequest) (*application.ConnectionResponse, error) {
-	conn, err := h.repo.FindByID(ctx, domain.ConnectionID(req.ID))
+	partnerID, err := application.ParseBusinessPartnerID(req.BusinessPartnerID)
 	if err != nil {
 		return nil, err
 	}
+	conn, err := h.repo.FindByID(ctx, domain.ConnectionID(req.ID), partnerID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Kayıt zaten yazılıyor; eski (AAD'siz) biçimdeyse bu fırsatla kayda
+	// bağlı biçime geçiriliyor. Çözülemezse dokunulmuyor: kesme işlemi
+	// kimlik bilgisine bağlı değil.
+	_, _, _ = application.OpenCredentials(h.enc, conn)
 
 	conn.Disconnect()
 

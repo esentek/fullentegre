@@ -1,6 +1,6 @@
 // ROL:     DRIVEN ADAPTER
 //          Görsel barındırma adaptörünün testleri. Hepsi httptest ile
-//          YERELDE koşuyor: gerçek catbox/uguu adreslerine test sırasında
+//          YERELDE koşuyor: gerçek host adreslerine test sırasında
 //          gidilmiyor.
 // KALIP:   -
 
@@ -10,6 +10,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,14 +100,22 @@ func newFakeHostServer(t *testing.T) (*httptest.Server, *testDoer) {
 	return srv, &testDoer{client: srv.Client()}
 }
 
+// longLife, testlerde "en uzun ömürlü" host'un ömrü.
+const longLife = 365 * 24 * time.Hour
+
 // fakeHost, sahte sunucunun bir ucunu zincire takar.
+//
+// servedFrom sahte sunucunun adı: doğrulama yalnız zincirdeki host'ların
+// adresine istek atıyor.
 func fakeHost(name, endpoint string, lifetime time.Duration) hostOption {
+	u, _ := url.Parse(endpoint)
 	return hostOption{
-		name:      name,
-		lifetime:  lifetime,
-		endpoint:  endpoint,
-		fileField: "file",
-		parse:     parsePlainURL,
+		name:       name,
+		lifetime:   lifetime,
+		endpoint:   endpoint,
+		fileField:  "file",
+		parse:      parsePlainURL,
+		servedFrom: []string{u.Hostname()},
 	}
 }
 
@@ -196,7 +205,7 @@ func TestKokDizinDisindakiYolOkunmuyor(t *testing.T) {
 func TestZincirSirasiOmreGore(t *testing.T) {
 	hosts := defaultHosts()
 
-	want := []string{"catbox", "0x0", "litterbox", "uguu"}
+	want := []string{"0x0", "litterbox", "uguu"}
 	if len(hosts) != len(want) {
 		t.Fatalf("zincirde %d host var, %d bekleniyordu", len(hosts), len(want))
 	}
@@ -221,11 +230,11 @@ func TestIlkHostBasarisizsaIkinciDeneniyor(t *testing.T) {
 	srv, doer := newFakeHostServer(t)
 
 	host := &PublicHost{client: doer, hosts: []hostOption{
-		fakeHost("birinci", srv.URL+"/up/fail", lifetimeForever),
+		fakeHost("birinci", srv.URL+"/up/fail", longLife),
 		fakeHost("ikinci", srv.URL+"/up/ok", time.Hour),
 	}}
 
-	url, err := host.Upload(context.Background(), "a.jpg", jpegBytes())
+	url, _, err := host.Upload(context.Background(), "a.jpg", jpegBytes())
 	if err != nil {
 		t.Fatalf("ikinci host'a düşülmedi: %v", err)
 	}
@@ -242,11 +251,11 @@ func TestBosGovdeDondurenAdresAtlaniyor(t *testing.T) {
 	srv, doer := newFakeHostServer(t)
 
 	host := &PublicHost{client: doer, hosts: []hostOption{
-		fakeHost("bos-donen", srv.URL+"/up/empty", lifetimeForever),
+		fakeHost("bos-donen", srv.URL+"/up/empty", longLife),
 		fakeHost("saglam", srv.URL+"/up/ok2", time.Hour),
 	}}
 
-	url, err := host.Upload(context.Background(), "a.jpg", jpegBytes())
+	url, _, err := host.Upload(context.Background(), "a.jpg", jpegBytes())
 	if err != nil {
 		t.Fatalf("sıradaki seçeneğe geçilmedi: %v", err)
 	}
@@ -261,11 +270,11 @@ func TestWebSayfasinaYonlendirenAdresAtlaniyor(t *testing.T) {
 	srv, doer := newFakeHostServer(t)
 
 	host := &PublicHost{client: doer, hosts: []hostOption{
-		fakeHost("html-donen", srv.URL+"/up/html", lifetimeForever),
+		fakeHost("html-donen", srv.URL+"/up/html", longLife),
 		fakeHost("saglam", srv.URL+"/up/ok", time.Hour),
 	}}
 
-	url, err := host.Upload(context.Background(), "a.jpg", jpegBytes())
+	url, _, err := host.Upload(context.Background(), "a.jpg", jpegBytes())
 	if err != nil {
 		t.Fatalf("sıradaki seçeneğe geçilmedi: %v", err)
 	}
@@ -280,11 +289,11 @@ func TestHicAdresUretilemezseHata(t *testing.T) {
 	srv, doer := newFakeHostServer(t)
 
 	host := &PublicHost{client: doer, hosts: []hostOption{
-		fakeHost("coken", srv.URL+"/up/fail", lifetimeForever),
+		fakeHost("coken", srv.URL+"/up/fail", longLife),
 		fakeHost("bos-donen", srv.URL+"/up/empty", time.Hour),
 	}}
 
-	_, err := host.Upload(context.Background(), "a.jpg", jpegBytes())
+	_, _, err := host.Upload(context.Background(), "a.jpg", jpegBytes())
 	if err == nil {
 		t.Fatal("hiç adres üretilemediği hâlde hata dönmedi")
 	}
@@ -307,7 +316,7 @@ func TestOluAdresYereldenYenidenYukleniyor(t *testing.T) {
 	}
 
 	host := &PublicHost{client: doer, hosts: []hostOption{
-		fakeHost("saglam", srv.URL+"/up/ok", lifetimeForever),
+		fakeHost("saglam", srv.URL+"/up/ok", longLife),
 	}}
 	store := NewStore(local, host)
 
@@ -338,7 +347,7 @@ func TestYerelKopyaYoksaGonderimHazirlanmiyor(t *testing.T) {
 
 	local := NewLocalStore(t.TempDir())
 	host := &PublicHost{client: doer, hosts: []hostOption{
-		fakeHost("saglam", srv.URL+"/up/ok", lifetimeForever),
+		fakeHost("saglam", srv.URL+"/up/ok", longLife),
 	}}
 	store := NewStore(local, host)
 
@@ -365,7 +374,7 @@ func TestYapistirilanAdresYenidenYuklenmiyor(t *testing.T) {
 	srv, doer := newFakeHostServer(t)
 
 	host := &PublicHost{client: doer, hosts: []hostOption{
-		fakeHost("saglam", srv.URL+"/up/ok", lifetimeForever),
+		fakeHost("saglam", srv.URL+"/up/ok", longLife),
 	}}
 	store := NewStore(NewLocalStore(t.TempDir()), host)
 

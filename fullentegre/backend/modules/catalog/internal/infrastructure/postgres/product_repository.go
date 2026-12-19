@@ -263,12 +263,12 @@ func writeImages(ctx context.Context, tx pgx.Tx, p *domain.Product) error {
 			INSERT INTO catalog.product_images
 			    (id, seller_id, product_id, position, source,
 			     original_url, local_path, public_url, content_type,
-			     byte_size)
+			     byte_size, public_delete_token)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-			        NULLIF($10, 0)::bigint)`,
+			        NULLIF($10, 0)::bigint, $11)`,
 			img.ID, p.SellerID, p.ID, img.Position, string(img.Source),
 			img.OriginalURL, img.LocalPath, img.PublicURL,
-			img.ContentType, img.ByteSize); err != nil {
+			img.ContentType, img.ByteSize, img.PublicDeleteToken); err != nil {
 			return err
 		}
 	}
@@ -353,7 +353,7 @@ func (r *ProductRepo) readImages(ctx context.Context,
 	rows, err := r.pool.Query(ctx, `
 		SELECT id::text, product_id::text, position, source,
 		       original_url, local_path, public_url, content_type,
-		       COALESCE(byte_size, 0)
+		       COALESCE(byte_size, 0), public_delete_token
 		  FROM catalog.product_images
 		 WHERE seller_id = $1 AND product_id = ANY($2::uuid[])
 		 ORDER BY product_id, position`, sellerID, productIDs)
@@ -372,7 +372,7 @@ func (r *ProductRepo) readImages(ctx context.Context,
 		)
 		if err := rows.Scan(&img.ID, &img.ProductID, &img.Position, &source,
 			&img.OriginalURL, &img.LocalPath, &img.PublicURL,
-			&img.ContentType, &img.ByteSize); err != nil {
+			&img.ContentType, &img.ByteSize, &img.PublicDeleteToken); err != nil {
 			return nil, err
 		}
 		img.SellerID = sellerID
@@ -454,17 +454,18 @@ func (r *ProductRepo) List(ctx context.Context,
 		// AYNI DESEN İKİ KOLONDA: tek argüman, iki yer tutucu. ekle()
 		// yalnız ilk soru işaretini numaralandırdığı için koşul elle
 		// kuruluyor.
-		args = append(args, "%"+f.Search+"%")
+		args = append(args, likeContains(f.Search))
 		n := "$" + strconv.Itoa(len(args))
 		// BARKOD ARTIK VARYANTTA: arama ürünün herhangi bir varyantının
 		// barkoduna ya da satıcı koduna bakıyor. EXISTS kullanılıyor
 		// çünkü birleştirme (join) aynı ürünü varyant sayısı kadar
 		// tekrarlardı ve sayfalama bozulurdu.
 		conditions = append(conditions,
-			"(p.title ILIKE "+n+" OR EXISTS ("+
+			"(p.title ILIKE "+n+likeEscapeClause+" OR EXISTS ("+
 				"SELECT 1 FROM catalog.product_variants pv "+
 				" WHERE pv.product_id = p.id "+
-				"   AND (pv.barcode ILIKE "+n+" OR pv.merchant_sku ILIKE "+n+")))")
+				"   AND (pv.barcode ILIKE "+n+likeEscapeClause+
+				" OR pv.merchant_sku ILIKE "+n+likeEscapeClause+")))")
 	}
 	if f.CategoryID != "" {
 		add("p.category_id = ?::uuid", f.CategoryID)
@@ -906,4 +907,103 @@ func (r *ProductRepo) SummariesByIDs(ctx context.Context,
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// RecordUploadedImage, yükleme ucunun ürettiği görseli satıcısıyla yazar.
+//
+// KİMLİK TEKİL VE SAHİBİ DEĞİŞMİYOR: aynı kimlik ikinci kez yazılmaya
+// kalkılırsa (olmaması gerekir, ad rastgele) var olan satıcı korunuyor ve
+// yalnız aynı satıcının kaydı güncelleniyor.
+func (r *ProductRepo) RecordUploadedImage(ctx context.Context,
+	img application.UploadedImage) error {
+
+	if img.SellerID == "" {
+		return domain.ErrOwnerRequired()
+	}
+	tag, err := r.pool.Exec(ctx, `
+		INSERT INTO catalog.uploaded_images
+		    (image_id, seller_id, public_url, public_delete_token,
+		     content_type, byte_size)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, 0)::bigint)
+		ON CONFLICT (image_id) DO UPDATE
+		   SET public_url = EXCLUDED.public_url,
+		       public_delete_token = EXCLUDED.public_delete_token
+		 WHERE catalog.uploaded_images.seller_id = EXCLUDED.seller_id`,
+		img.ImageID, img.SellerID, img.PublicURL, img.PublicDeleteToken,
+		img.ContentType, img.ByteSize)
+	if err != nil {
+		if isInvalidUUIDText(err) {
+			return domain.ErrOwnerRequired()
+		}
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrProductImageUnknown()
+	}
+	return nil
+}
+
+// FindUploadedImage, satıcının yüklediği görseli kimliğiyle arar.
+//
+// SATICI KİMLİĞİYLE BİRLİKTE (ADR-0036): başka satıcının görseli "yok"
+// dönüyor, "senin değil" demiyor.
+func (r *ProductRepo) FindUploadedImage(ctx context.Context,
+	sellerID, imageID string) (*application.UploadedImage, error) {
+
+	if sellerID == "" {
+		return nil, domain.ErrOwnerRequired()
+	}
+	img := application.UploadedImage{ImageID: imageID, SellerID: sellerID}
+	err := r.pool.QueryRow(ctx, `
+		SELECT public_url, public_delete_token, content_type,
+		       COALESCE(byte_size, 0)
+		  FROM catalog.uploaded_images
+		 WHERE image_id = $1 AND seller_id = $2`, imageID, sellerID).
+		Scan(&img.PublicURL, &img.PublicDeleteToken, &img.ContentType,
+			&img.ByteSize)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUIDText(err) {
+			return nil, domain.ErrProductImageUnknown()
+		}
+		return nil, err
+	}
+	return &img, nil
+}
+
+// SetImagePublicURL, ürün görselinin herkese açık adresini yeniler.
+func (r *ProductRepo) SetImagePublicURL(ctx context.Context,
+	sellerID, productImageID, url, deleteToken string) error {
+
+	if sellerID == "" {
+		return domain.ErrOwnerRequired()
+	}
+	_, err := r.pool.Exec(ctx, `
+		UPDATE catalog.product_images
+		   SET public_url = $3, public_delete_token = $4,
+		       public_verified_at = now(), updated_at = now()
+		 WHERE id = $1 AND seller_id = $2`,
+		productImageID, sellerID, url, deleteToken)
+	if err != nil && isInvalidUUIDText(err) {
+		return domain.ErrItemNotFound()
+	}
+	return err
+}
+
+// PublicURLInUse, adresin satıcının bir ürün görselinde hâlâ kullanılıp
+// kullanılmadığını söyler.
+func (r *ProductRepo) PublicURLInUse(ctx context.Context,
+	sellerID, url string) (bool, error) {
+
+	if sellerID == "" || url == "" {
+		return false, nil
+	}
+	var inUse bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM catalog.product_images
+		                WHERE seller_id = $1 AND public_url = $2)`,
+		sellerID, url).Scan(&inUse)
+	if err != nil && isInvalidUUIDText(err) {
+		return false, nil
+	}
+	return inUse, err
 }

@@ -118,7 +118,7 @@ func (c *PazaramaCategoryClient) FetchTree(ctx context.Context,
 	}
 
 	var decoded pzCategoryResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, categoryBodyLimit)).Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("pazarama kategori cevabı çözülemedi: %w", err)
 	}
 
@@ -208,7 +208,7 @@ func (c *PazaramaCategoryClient) token(ctx context.Context,
 	}
 
 	var decoded pzTokenResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, smallBodyLimit)).Decode(&decoded); err != nil {
 		return "", fmt.Errorf("pazarama jeton cevabı çözülemedi: %w", err)
 	}
 	if decoded.AccessToken == "" {

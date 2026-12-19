@@ -14,6 +14,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
 
+	"fullentegre/modules/identity/internal/application"
 	"fullentegre/modules/identity/internal/domain"
 	"fullentegre/pkg/apperr"
 	"fullentegre/pkg/token"
@@ -267,5 +268,55 @@ func TestRequireAnyPermAllowsAdminExemption(t *testing.T) {
 	resp, _ := app.Test(httptest.NewRequest(http.MethodGet, "/test", nil))
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("admin muafiyetinde 200 beklendi, %d aldık", resp.StatusCode)
+	}
+}
+
+// Kullanıcı yönetimi handler'ları isteği yapanı context'ten okur. Bu test,
+// AuthMiddleware'in koyduğu actor'ın httpserver.Serve'ün handler'a verdiği
+// c.Context() üzerinden gerçekten okunabildiğini doğrular. Fiber/fasthttp
+// sürümü değişip bu bağ koparsa kullanıcı yönetimi kapalı başarısız olur
+// (403) ve bu test düşer.
+func TestAuthMiddlewarePutsActorIntoHandlerContext(t *testing.T) {
+	app := fiber.New()
+	app.Use(AuthMiddleware(
+		&stubVerifier{claims: &token.Claims{
+			Tok:              token.TypeAccess,
+			RegisteredClaims: jwt.RegisteredClaims{Subject: "u1", ID: "jti1"},
+		}},
+		&stubRevokeChecker{},
+	))
+	var got application.Actor
+	var ok bool
+	app.Get("/test", func(c *fiber.Ctx) error {
+		var ctx context.Context = c.Context()
+		got, ok = application.ActorFrom(ctx)
+		return c.SendString("ok")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.Header.Set("Authorization", "Bearer valid-token")
+	if _, err := app.Test(req); err != nil {
+		t.Fatalf("istek başarısız: %v", err)
+	}
+	if !ok || got.ID != "u1" || got.System {
+		t.Errorf("actor context'ten okunamadı: ok=%v actor=%+v", ok, got)
+	}
+}
+
+func TestWithClientIPPutsIPIntoHandlerContext(t *testing.T) {
+	app := fiber.New()
+	var ip string
+	app.Get("/test", withClientIP, func(c *fiber.Ctx) error {
+		var ctx context.Context = c.Context()
+		ip = application.ClientIPFrom(ctx)
+		return c.SendString("ok")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	if _, err := app.Test(req); err != nil {
+		t.Fatalf("istek başarısız: %v", err)
+	}
+	if ip == "" {
+		t.Error("istemci IP'si context'e konmadı")
 	}
 }

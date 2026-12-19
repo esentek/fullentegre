@@ -146,8 +146,8 @@ func (r *ItemRepo) RootNames(ctx context.Context, sellerID, search string, limit
 
 	// Süzgeç ILIKE ile: kullanıcı büyük küçük harf ayırmadan arıyor.
 	// Desen parametre olarak gidiyor, dizeye gömülmüyor.
-	pattern := "%" + search + "%"
-	prefix := search + "%"
+	pattern := likeContains(search)
+	prefix := escapeLike(search) + "%"
 
 	var total int
 	err := r.pool.QueryRow(ctx, `
@@ -155,7 +155,7 @@ func (r *ItemRepo) RootNames(ctx context.Context, sellerID, search string, limit
 			SELECT i.name
 			  FROM catalog.item_groups i
 			 WHERE i.seller_id = $1
-			   AND ($2 = '' OR i.name ILIKE $3)
+			   AND ($2 = '' OR i.name ILIKE $3 ESCAPE '\')
 		) t`, sellerID, search, pattern).Scan(&total)
 	if err != nil {
 		return nil, 0, err
@@ -165,8 +165,8 @@ func (r *ItemRepo) RootNames(ctx context.Context, sellerID, search string, limit
 		SELECT i.name
 		  FROM catalog.item_groups i
 		 WHERE i.seller_id = $1
-		   AND ($2 = '' OR i.name ILIKE $3)
-		 ORDER BY (CASE WHEN i.name ILIKE $4 THEN 0 ELSE 1 END),
+		   AND ($2 = '' OR i.name ILIKE $3 ESCAPE '\')
+		 ORDER BY (CASE WHEN i.name ILIKE $4 ESCAPE '\' THEN 0 ELSE 1 END),
 		          length(i.name), i.name
 		 LIMIT $5`, sellerID, search, pattern, prefix, limit)
 	if err != nil {
@@ -313,12 +313,12 @@ func (r *ItemRepo) List(ctx context.Context, f application.ItemFilter) ([]applic
 	args := []any{f.SellerID}
 
 	if f.Search != "" {
-		args = append(args, "%"+strings.ToLower(strings.TrimSpace(f.Search))+"%")
+		args = append(args, likeContains(strings.ToLower(strings.TrimSpace(f.Search))))
 		n := len(args)
 		conditions = append(conditions, `(
-			lower(i.name) LIKE $`+argNum(n)+` OR
-			lower(i.stock_code) LIKE $`+argNum(n)+` OR
-			lower(i.barcode) LIKE $`+argNum(n)+`)`)
+			lower(i.name) LIKE $`+argNum(n)+` ESCAPE '\' OR
+			lower(i.stock_code) LIKE $`+argNum(n)+` ESCAPE '\' OR
+			lower(i.barcode) LIKE $`+argNum(n)+` ESCAPE '\')`)
 	}
 	if f.Type != "" {
 		args = append(args, string(f.Type))
@@ -882,7 +882,7 @@ func (r *ItemRepo) GroupsWithItems(ctx context.Context, sellerID, search string,
 	if sellerID == "" {
 		return nil, 0, domain.ErrOwnerRequired()
 	}
-	pattern := "%" + search + "%"
+	pattern := likeContains(search)
 
 	// TÜR SÜZGECİ BU SORGUDA, uygulamada değil: sayfalama ve
 	// COUNT(*) OVER () burada. Kategoriler çekildikten sonra süzülürse
@@ -896,7 +896,7 @@ func (r *ItemRepo) GroupsWithItems(ctx context.Context, sellerID, search string,
 		SELECT g.id::text, g.name, COUNT(*) OVER () AS total
 		  FROM catalog.item_groups g
 		 WHERE g.seller_id = $1
-		   AND ($2 = '' OR g.name ILIKE $3)
+		   AND ($2 = '' OR g.name ILIKE $3 ESCAPE '\')
 		   AND ($4 = '' OR EXISTS (
 		         SELECT 1 FROM catalog.items i
 		          WHERE i.group_id = g.id

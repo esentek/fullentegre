@@ -33,11 +33,19 @@ permissions:
 # (go-version-file, cache-dependency-path, version, working-directory,
 # only-new-issues, context, file, push, cache-from, cache-to) yeni
 # sürümlerde de durduğu tek tek doğrulandı.
+#
+# HER EYLEM COMMIT ÖZETİYLE (SHA) SABİT, sürüm yanında yorum olarak duruyor.
+# "@v7" gibi bir etiketi eylemin sahibi istediği an başka bir koda
+# kaydırabiliyor; ele geçirilmiş bir eylem böylece bizim CI'ımızda kod
+# çalıştırırdı. Özet değişemiyor. Güncellemek için yeni sürümün özeti
+# GitHub'dan bulunup hem özet hem yorum birlikte değiştirilir.
 
 env:
   # golangci-lint sürümü SABİT. Sabitlenmezse aracın yeni sürümü yeni
   # kurallar getiriyor ve hiç değişmemiş kod bir gün kırmızıya düşüyor.
   GOLANGCI_LINT_VERSION: v2.16.0
+  # govulncheck da sabit: "@latest" her koşuda başka bir sürüm indiriyordu.
+  GOVULNCHECK_VERSION: v1.11.0
 
 jobs:
   kontrol:
@@ -49,10 +57,10 @@ jobs:
 
     steps:
       - name: Kodu al
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Go kur
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # Sürüm go.mod'dan okunuyor; iki yerde tutulup birbirinden
           # ayrı düşmesin.
@@ -73,7 +81,7 @@ jobs:
         run: go vet ./...
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: fullentegre/backend
@@ -88,7 +96,7 @@ jobs:
 
       - name: Bilinen güvenlik açığı taraması
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
           govulncheck ./...
 
       - name: Derleme
@@ -102,13 +110,13 @@ jobs:
 
     steps:
       - name: Kodu al
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Buildx kur
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: İmajı derle
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile

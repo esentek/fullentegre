@@ -14,6 +14,12 @@ public:
     static bool saveRefreshToken(const QString &token);
     static QString loadAccessToken();
     static QString loadRefreshToken();
+
+    // Jetonların alındığı sunucu adresi. Jetonlarla birlikte saklanıyor ve
+    // silinirken birlikte siliniyor: refresh jetonu yalnız kendi
+    // sunucusuna gönderilsin diye.
+    static bool saveServerUrl(const QString &url);
+    static QString loadServerUrl();
     static void clearAll();
 
 private:
@@ -23,6 +29,7 @@ private:
 
     static const QString ACCESS_KEY;
     static const QString REFRESH_KEY;
+    static const QString SERVER_URL_KEY;
     static const QString TARGET_PREFIX;
 };
 

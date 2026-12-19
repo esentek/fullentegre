@@ -55,8 +55,12 @@ var roleDefaults = map[Role][]Permission{
 		PanelOrders, PanelPartners, PanelCatalog,
 		PanelListings, PanelBrands, PanelSettings,
 	}, // Admin Ayarları (panel.admin) hariç her şey
-	RoleWarehouse:   {PanelCatalog, PanelListings},
-	RoleFulfillment: {PanelOrders, PanelPartners},
+	RoleWarehouse: {PanelCatalog, PanelListings},
+	// Kargo hazırlama yalnız siparişleri görür. Müşteri/Tedarikçi paneli
+	// (panel.musteri) varsayılanda YOK: o panel iş ortağı silmeyi ve pazaryeri
+	// API bağlantılarını yönetmeyi de kapsıyor; depo personeline varsayılan
+	// olarak verilmez, gerekiyorsa admin tek tek verir.
+	RoleFulfillment: {PanelOrders},
 	RoleMarketplace: {PanelListings, PanelCatalog, PanelBrands},
 }
 

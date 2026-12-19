@@ -22,7 +22,10 @@ param(
 Set-StrictMode -Version Latest
 
 $backend = (Resolve-Path (Join-Path $PSScriptRoot '..\fullentegre\backend')).Path
-$golangciSurum = 'v2.6.2'
+# Surumler .github/workflows/ci.yml ile AYNI tutulur (GOLANGCI_LINT_VERSION,
+# GOVULNCHECK_VERSION); biri degisince oteki de degisir.
+$golangciSurum = 'v2.16.0'
+$govulncheckSurum = 'v1.11.0'
 $basarisiz = @()
 
 function Write-Baslik {
@@ -126,7 +129,7 @@ Invoke-Adim 'test' {
 
 Invoke-Adim 'govulncheck' {
     Write-Baslik 'govulncheck' 'govulncheck ./...'
-    $vuln = Get-AracYolu 'govulncheck' 'golang.org/x/vuln/cmd/govulncheck@latest'
+    $vuln = Get-AracYolu 'govulncheck' "golang.org/x/vuln/cmd/govulncheck@$govulncheckSurum"
     Invoke-Komut $vuln @('./...')
 }
 

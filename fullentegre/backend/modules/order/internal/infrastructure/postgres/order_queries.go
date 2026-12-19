@@ -53,10 +53,10 @@ func buildWhere(f application.PackageFilter, skipStatus, skipMarketplace bool) (
 		add("p.local_status = $%d", string(f.Status))
 	}
 	if f.MarketplaceOrderNo != "" {
-		add("o.marketplace_order_no ILIKE '%%' || $%d || '%%'", f.MarketplaceOrderNo)
+		add(`o.marketplace_order_no ILIKE '%%' || $%d || '%%' ESCAPE '\'`, escapeLike(f.MarketplaceOrderNo))
 	}
 	if f.CustomerName != "" {
-		add("o.customer_full_name ILIKE '%%' || $%d || '%%'", f.CustomerName)
+		add(`o.customer_full_name ILIKE '%%' || $%d || '%%' ESCAPE '\'`, escapeLike(f.CustomerName))
 	}
 	if !f.OrderedFrom.IsZero() {
 		add("o.ordered_at >= $%d", f.OrderedFrom.UTC())
@@ -70,9 +70,9 @@ func buildWhere(f application.PackageFilter, skipStatus, skipMarketplace bool) (
 	if f.ProductName != "" || f.Barcode != "" || f.SKU != "" {
 		var lineConds []string
 		if f.ProductName != "" {
-			args = append(args, f.ProductName)
+			args = append(args, escapeLike(f.ProductName))
 			lineConds = append(lineConds,
-				fmt.Sprintf("l.product_name ILIKE '%%' || $%d || '%%'", len(args)))
+				fmt.Sprintf(`l.product_name ILIKE '%%' || $%d || '%%' ESCAPE '\'`, len(args)))
 		}
 		if f.Barcode != "" {
 			args = append(args, f.Barcode)
@@ -88,6 +88,18 @@ func buildWhere(f application.PackageFilter, skipStatus, skipMarketplace bool) (
 
 	return "WHERE " + strings.Join(conds, " AND "), args
 }
+
+// escapeLike, kullanıcının yazdığı arama metnindeki LIKE joker
+// karakterlerini (%, _) ve kaçış karakterinin kendisini (\) etkisizleştirir.
+//
+// Niçin: "%" yazan kullanıcı bütün kayıtları, "_" yazan her tek karakteri
+// eşleştiriyordu. Metin harfi harfine aranmalı. Sorgu tarafında
+// ESCAPE '\' ile birlikte kullanılır.
+func escapeLike(s string) string {
+	return likeEscaper.Replace(s)
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // ListPackages, süzgece uyan paketleri siparişleriyle getirir.
 func (r *OrderRepo) ListPackages(ctx context.Context, f application.PackageFilter) ([]*domain.Order, error) {

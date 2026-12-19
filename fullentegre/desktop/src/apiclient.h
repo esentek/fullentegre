@@ -1,10 +1,11 @@
-// API istemcisi: backend'e HTTP istekleri gönderir. Her isteğe Bearer başlığı
+// API istemcisi: backend'e HTTP istekleri gÃ¶nderir. Her isteÄŸe Bearer baÅŸlÄ±ÄŸÄ±
 // ekler; access dolunca arka planda refresh ile yeniler (ADR-0022).
 
 #ifndef APICLIENT_H
 #define APICLIENT_H
 
 #include <QObject>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -12,85 +13,121 @@
 #include <QPair>
 #include <QStringList>
 #include <functional>
+#include <memory>
 
-// SANAL METOTLAR TEST İÇİN.
+// SANAL METOTLAR TEST Ä°Ã‡Ä°N.
 //
-// Ekran testlerinde sunucu yok; sanal işaretli uçlar sahte bir istemciyle
-// karşılanıyor ve formun YÜKLEME ZİNCİRİNİN TAMAMI sınanabiliyor.
-// Bunlar sanal olmadan testler yalnız çizim fonksiyonlarını
-// çağırabiliyordu: çizim doğru çalışıyor ama üretimde onu kimsenin
-// çağırmadığı hata testlerden kaçtı.
+// Ekran testlerinde sunucu yok; sanal iÅŸaretli uÃ§lar sahte bir istemciyle
+// karÅŸÄ±lanÄ±yor ve formun YÃœKLEME ZÄ°NCÄ°RÄ°NÄ°N TAMAMI sÄ±nanabiliyor.
+// Bunlar sanal olmadan testler yalnÄ±z Ã§izim fonksiyonlarÄ±nÄ±
+// Ã§aÄŸÄ±rabiliyordu: Ã§izim doÄŸru Ã§alÄ±ÅŸÄ±yor ama Ã¼retimde onu kimsenin
+// Ã§aÄŸÄ±rmadÄ±ÄŸÄ± hata testlerden kaÃ§tÄ±.
 class ApiClient : public QObject
 {
     Q_OBJECT
 public:
     explicit ApiClient(QObject *parent = nullptr);
 
-    void setBaseUrl(const QString &url);
+    // Sunucu adresini kurar. Adres isAllowedServerUrl'den geÃ§mezse KURMAZ
+    // ve false dÃ¶ner; o durumda hiÃ§bir istek bir yere gitmez.
+    bool setBaseUrl(const QString &url);
+    QString baseUrl() const { return m_baseUrl; }
+
+    // SUNUCU ADRESÄ° DENETÄ°MÄ°.
+    //
+    // Åifre, jeton ve pazaryeri anahtarlarÄ± bu adrese gidiyor. "http://"
+    // ÅŸifresiz; baÅŸka bir makineye http ile baÄŸlanÄ±lÄ±rsa aynÄ± aÄŸdaki herkes
+    // bunlarÄ± okuyabilir. Bu yÃ¼zden http yalnÄ±z bu makineye (localhost,
+    // 127.0.0.1, ::1) kabul ediliyor, baÅŸka her adres https olmak zorunda.
+    // reason doluysa reddin TÃ¼rkÃ§e sebebi yazÄ±lÄ±yor.
+    static bool isAllowedServerUrl(const QString &url,
+                                   QString *reason = nullptr);
+
+    // Yenileme yanÄ±tÄ±nda yeni bir refresh jetonu varsa onu, yoksa
+    // elimizdekini dÃ¶ndÃ¼rÃ¼r. Sunucu jetonu her yenilemede deÄŸiÅŸtirebiliyor
+    // (rotation); eskisi bir daha kabul edilmiyor, yenisi saklanmazsa
+    // sonraki aÃ§Ä±lÄ±ÅŸta oturum dÃ¼ÅŸer.
+    static QString rotatedRefreshToken(const QJsonObject &refreshResponse,
+                                       const QString &current);
+
+    // Ã‡Ä±kÄ±ÅŸ isteÄŸinin gÃ¶vdesi. Refresh jetonu gÃ¶nderiliyor ki sunucu onu
+    // da geÃ§ersiz kÄ±lsÄ±n; jeton yoksa gÃ¶vde boÅŸ.
+    static QByteArray logoutBody(const QString &refreshToken);
     void setAccessToken(const QString &token);
     void setRefreshToken(const QString &token);
 
-    // Kimlik doğrulama
+    // Kimlik doÄŸrulama
     void login(const QString &firstName, const QString &lastName,
                const QString &password,
                std::function<void(bool ok, QJsonObject data)> callback);
     void refresh(std::function<void(bool ok, QString newAccess)> callback);
     void logout(std::function<void(bool ok)> callback);
 
-    // Kullanıcı yönetimi
+    // KullanÄ±cÄ± yÃ¶netimi
     void listUsers(std::function<void(bool ok, QJsonArray users)> callback);
     void createUser(const QJsonObject &body,
                     std::function<void(bool ok, QString error)> callback);
     void updateUser(const QString &id, const QJsonObject &body,
                     std::function<void(bool ok, QString error)> callback);
 
-    // İş ortağı (BusinessPartner)
+    // Ä°ÅŸ ortaÄŸÄ± (BusinessPartner)
     void getOwner(std::function<void(bool ok, QJsonObject partner)> callback);
     void updateBusinessPartner(const QString &id, const QJsonObject &body,
                      std::function<void(bool ok, QString error)> callback);
     void listCustomers(std::function<void(bool ok, QJsonArray customers)> callback);
-    // Oluşan kaydı döndürür; kimliği, aynı sayfadan API bağlantısı eklemek
-    // için gerekiyor (müşteri kaydedilmeden bağlantı eklenemez).
+    // OluÅŸan kaydÄ± dÃ¶ndÃ¼rÃ¼r; kimliÄŸi, aynÄ± sayfadan API baÄŸlantÄ±sÄ± eklemek
+    // iÃ§in gerekiyor (mÃ¼ÅŸteri kaydedilmeden baÄŸlantÄ± eklenemez).
     void createBusinessPartner(const QJsonObject &body,
                      std::function<void(bool ok, QJsonObject partner,
                                         QString error)> callback);
     void deleteBusinessPartner(const QString &id,
                      std::function<void(bool ok, QString error)> callback);
 
-    // Platform bağlantıları (Connection)
+    // Platform baÄŸlantÄ±larÄ± (Connection)
     //
-    // createConnection ve updateConnection oluşan/güncellenen kaydı döndürür;
-    // kimliği doğrulama çağrısı için gerekiyor (kaydet-ve-bağlan akışı).
+    // createConnection ve updateConnection oluÅŸan/gÃ¼ncellenen kaydÄ± dÃ¶ndÃ¼rÃ¼r;
+    // kimliÄŸi doÄŸrulama Ã§aÄŸrÄ±sÄ± iÃ§in gerekiyor (kaydet-ve-baÄŸlan akÄ±ÅŸÄ±).
     virtual void listPlatforms(std::function<void(bool ok, QJsonArray platforms)> callback);
     virtual void listConnections(const QString &businessPartnerId,
                          std::function<void(bool ok, QJsonArray conns)> callback);
+
+    // TEK KAYITLIK Ã‡AÄRILAR SAHÄ°BÄ° DE GÃ–NDERÄ°YOR (ADR-0036 kural 10).
+    //
+    // Sunucu baÄŸlantÄ±yÄ± "kimlik + iÅŸ ortaÄŸÄ±" ikilisiyle buluyor; yalnÄ±z
+    // kimlikle gelen istek 400, baÅŸka iÅŸ ortaÄŸÄ±nÄ±n kaydÄ± 404 alÄ±yor.
     virtual void getConnection(const QString &id,
+                       const QString &businessPartnerId,
                        std::function<void(bool ok, QJsonObject conn)> callback);
     virtual void createConnection(const QJsonObject &body,
                           std::function<void(bool ok, QJsonObject conn,
                                              QString error)> callback);
-    virtual void updateConnection(const QString &id, const QJsonObject &body,
+    virtual void updateConnection(const QString &id,
+                          const QString &businessPartnerId,
+                          const QJsonObject &body,
                           std::function<void(bool ok, QJsonObject conn,
                                              QString error)> callback);
     void deleteConnection(const QString &id,
+                          const QString &businessPartnerId,
                           std::function<void(bool ok, QString error)> callback);
 
-    // Doğrulama dört sonuçtan birini döner ve HEPSİ HTTP 200'dür; başarısızlık
-    // istemcinin hatası değil, doğrulamanın sonucudur. Bu yüzden callback
-    // "ok" değil "outcome" taşıyor:
-    //   ok · bad_credentials · unreachable · pending_authorization
+    // DoÄŸrulama dÃ¶rt sonuÃ§tan birini dÃ¶ner ve HEPSÄ° HTTP 200'dÃ¼r; baÅŸarÄ±sÄ±zlÄ±k
+    // istemcinin hatasÄ± deÄŸil, doÄŸrulamanÄ±n sonucudur. Bu yÃ¼zden callback
+    // "ok" deÄŸil "outcome" taÅŸÄ±yor:
+    //   ok Â· bad_credentials Â· unreachable Â· pending_authorization
     virtual void testConnection(const QString &id,
+                        const QString &businessPartnerId,
                         std::function<void(bool reached, QString outcome,
                                            QString message)> callback);
 
-    // Bağlantıyı kes: kimlik bilgisi silinmez, durum "bağlı değil" olur.
+    // BaÄŸlantÄ±yÄ± kes: kimlik bilgisi silinmez, durum "baÄŸlÄ± deÄŸil" olur.
     void disconnectConnection(const QString &id,
+                              const QString &businessPartnerId,
                               std::function<void(bool ok, QString error)> callback);
 
-    // Sipariş paneli
+    // SipariÅŸ paneli
     //
-    // Panel satır listesini ve sayaçları TEK istekte alır: sekme ve kenar
-    // çubuğu sayıları aynı yanıtta gelir.
+    // Panel satÄ±r listesini ve sayaÃ§larÄ± TEK istekte alÄ±r: sekme ve kenar
+    // Ã§ubuÄŸu sayÄ±larÄ± aynÄ± yanÄ±tta gelir.
     void listOrderPackages(const QString &query,
                            std::function<void(bool ok, QJsonObject data)> callback);
     void getOrderPackage(const QString &id, const QString &sellerId,
@@ -100,8 +137,8 @@ public:
     void listMarketplaceCapabilities(
         std::function<void(bool ok, QJsonArray caps)> callback);
 
-    // Hazırlama ve bozma. Pazaryerine bildirim gerekip gerekmediğine SUNUCU
-    // karar verir; burada pazaryeri adı geçmez.
+    // HazÄ±rlama ve bozma. Pazaryerine bildirim gerekip gerekmediÄŸine SUNUCU
+    // karar verir; burada pazaryeri adÄ± geÃ§mez.
     void preparePackage(const QString &id, const QString &sellerId,
                         std::function<void(bool ok, QJsonObject pkg,
                                            QString error)> callback);
@@ -115,47 +152,47 @@ public:
                          std::function<void(bool ok, QJsonArray results,
                                             QString error)> callback);
 
-    // --- Kargo firması değiştirme ---
+    // --- Kargo firmasÄ± deÄŸiÅŸtirme ---
 
-    // listCarriers, paket için seçilebilir kargo firmalarını getirir.
-    // Liste pazaryerinden geliyor; elle yazılmıyor.
+    // listCarriers, paket iÃ§in seÃ§ilebilir kargo firmalarÄ±nÄ± getirir.
+    // Liste pazaryerinden geliyor; elle yazÄ±lmÄ±yor.
     void listCarriers(const QString &id, const QString &sellerId,
                       std::function<void(bool ok, QString currentCarrier,
                                          QJsonArray carriers,
                                          QString error)> callback);
 
-    // changeCarrier, tek paketin kargo firmasını değiştirir.
+    // changeCarrier, tek paketin kargo firmasÄ±nÄ± deÄŸiÅŸtirir.
     //
-    // errorCode AYRI taşınıyor: "firma kabul edilmedi" ile "çok sık
-    // denediniz" farklı şeyler ve kullanıcı farklı davranmalı. Tek metin
-    // taşınırsa arayüz ikisini ayırt edemez.
+    // errorCode AYRI taÅŸÄ±nÄ±yor: "firma kabul edilmedi" ile "Ã§ok sÄ±k
+    // denediniz" farklÄ± ÅŸeyler ve kullanÄ±cÄ± farklÄ± davranmalÄ±. Tek metin
+    // taÅŸÄ±nÄ±rsa arayÃ¼z ikisini ayÄ±rt edemez.
     void changeCarrier(const QString &id, const QString &sellerId,
                        const QString &carrierCode, const QString &carrierName,
                        std::function<void(bool ok, QJsonObject pkg,
                                           QString errorCode,
                                           QString error)> callback);
 
-    // changeCarriers, toplu değiştirme. Seçim PAKET BAŞINA kod taşıyor:
-    // paketler farklı pazaryerlerine ait olabilir ve her pazaryerinin
-    // kodları başkadır.
+    // changeCarriers, toplu deÄŸiÅŸtirme. SeÃ§im PAKET BAÅINA kod taÅŸÄ±yor:
+    // paketler farklÄ± pazaryerlerine ait olabilir ve her pazaryerinin
+    // kodlarÄ± baÅŸkadÄ±r.
     void changeCarriers(const QString &sellerId, const QJsonArray &selections,
                         std::function<void(bool ok, QJsonArray results,
                                            QString error)> callback);
 
-    // --- Katalog: Kalem ve Ürün Yönetimi ---
+    // --- Katalog: Kalem ve ÃœrÃ¼n YÃ¶netimi ---
     //
-    // Bütün uçlarda seller_id ZORUNLU: kayıt sahipliği gereği hiçbir sorgu
-    // yalnız kimlikle çalışmıyor (ADR-0036).
+    // BÃ¼tÃ¼n uÃ§larda seller_id ZORUNLU: kayÄ±t sahipliÄŸi gereÄŸi hiÃ§bir sorgu
+    // yalnÄ±z kimlikle Ã§alÄ±ÅŸmÄ±yor (ADR-0036).
     //
-    // Ondalık alanlar METİN olarak taşınıyor (miktar, fiyat, KDV). double'a
-    // çevrilirse tam değer kaybolabiliyor ve defterin tek işi toplamak.
+    // OndalÄ±k alanlar METÄ°N olarak taÅŸÄ±nÄ±yor (miktar, fiyat, KDV). double'a
+    // Ã§evrilirse tam deÄŸer kaybolabiliyor ve defterin tek iÅŸi toplamak.
 
-    // Listeden seçilen kayıtlar. Üçü de aynı kalıpta: listede yoksa yerinde
-    // eklenir ve yalnız ad sorulur.
+    // Listeden seÃ§ilen kayÄ±tlar. ÃœÃ§Ã¼ de aynÄ± kalÄ±pta: listede yoksa yerinde
+    // eklenir ve yalnÄ±z ad sorulur.
     void listCatalogUnits(const QString &sellerId,
                           std::function<void(bool ok, QJsonArray units)> callback);
-    // seedCatalogDefaultUnits, satıcının eksik varsayılan birimlerini
-    // açar ve TÜM birim listesini döner. Tekrar çağrılabilir.
+    // seedCatalogDefaultUnits, satÄ±cÄ±nÄ±n eksik varsayÄ±lan birimlerini
+    // aÃ§ar ve TÃœM birim listesini dÃ¶ner. Tekrar Ã§aÄŸrÄ±labilir.
     void seedCatalogDefaultUnits(const QString &sellerId,
                                  std::function<void(bool ok, QJsonArray units)> callback);
     void createCatalogUnit(const QString &sellerId, const QString &name,
@@ -166,19 +203,19 @@ public:
     void createCatalogBrand(const QString &sellerId, const QString &name,
                             std::function<void(bool ok, QJsonObject brand,
                                                QString error)> callback);
-    // Tedarikçi listesi İş ortakları'ndan geliyor ve FİRMA ÇAPINDA.
+    // TedarikÃ§i listesi Ä°ÅŸ ortaklarÄ±'ndan geliyor ve FÄ°RMA Ã‡APINDA.
     void listCatalogSuppliers(const QString &sellerId,
                               std::function<void(bool ok, QJsonArray suppliers)> callback);
 
-    // listCatalogComponentBases, bir bileşenin SEÇİLEBİLECEK ÖLÇÜLERİNİ
-    // getirir: kalemin kendi birimi, ana kalem toplamı ve sayısal
-    // özellikleri. Seçenekler kalemin kendi verisinden geliyor; hiçbir
-    // ölçü adı ekranda yazılı değil.
+    // listCatalogComponentBases, bir bileÅŸenin SEÃ‡Ä°LEBÄ°LECEK Ã–LÃ‡ÃœLERÄ°NÄ°
+    // getirir: kalemin kendi birimi, ana kalem toplamÄ± ve sayÄ±sal
+    // Ã¶zellikleri. SeÃ§enekler kalemin kendi verisinden geliyor; hiÃ§bir
+    // Ã¶lÃ§Ã¼ adÄ± ekranda yazÄ±lÄ± deÄŸil.
     //
-    // itemId ya da groupId veriliyor, ikisi birden değil.
-    // getCatalogRepresentativeUse, kalemin ÜRETİMLERDE temsilen
-    // tükettiği miktarı getirir. Uç hiçbir şey yazmıyor: stok sipariş
-    // geldikçe düşüyor.
+    // itemId ya da groupId veriliyor, ikisi birden deÄŸil.
+    // getCatalogRepresentativeUse, kalemin ÃœRETÄ°MLERDE temsilen
+    // tÃ¼kettiÄŸi miktarÄ± getirir. UÃ§ hiÃ§bir ÅŸey yazmÄ±yor: stok sipariÅŸ
+    // geldikÃ§e dÃ¼ÅŸÃ¼yor.
     void getCatalogRepresentativeUse(const QString &itemId,
                                      const QString &sellerId,
                                      std::function<void(bool ok, QJsonObject data,
@@ -189,19 +226,19 @@ public:
                                    const QString &groupId,
                                    std::function<void(bool ok, QJsonArray bases)> callback);
 
-    // listCatalogSellers, satıcı hesaplarını getirir.
+    // listCatalogSellers, satÄ±cÄ± hesaplarÄ±nÄ± getirir.
     //
-    // Kalem ekranları işe bu listeyle başlıyor. listOrderSellers KULLANILMIYOR:
-    // o uç panel.siparisler izninin arkasında ve yalnız pazaryeri bağlantısı
-    // olan satıcıları veriyor — pazaryerine hiç bağlanmamış bir satıcının da
+    // Kalem ekranlarÄ± iÅŸe bu listeyle baÅŸlÄ±yor. listOrderSellers KULLANILMIYOR:
+    // o uÃ§ panel.siparisler izninin arkasÄ±nda ve yalnÄ±z pazaryeri baÄŸlantÄ±sÄ±
+    // olan satÄ±cÄ±larÄ± veriyor â€” pazaryerine hiÃ§ baÄŸlanmamÄ±ÅŸ bir satÄ±cÄ±nÄ±n da
     // kalemi olur.
     virtual void listCatalogSellers(std::function<void(bool ok, QJsonArray sellers)> callback);
 
-    // Kalem listesi. query hazır sorgu dizesi taşıyor (süzgeç + sayfalama);
-    // yanıt satırları ve TOPLAM kayıt sayısını birlikte veriyor.
+    // Kalem listesi. query hazÄ±r sorgu dizesi taÅŸÄ±yor (sÃ¼zgeÃ§ + sayfalama);
+    // yanÄ±t satÄ±rlarÄ± ve TOPLAM kayÄ±t sayÄ±sÄ±nÄ± birlikte veriyor.
     void listCatalogItems(const QString &query,
                           std::function<void(bool ok, QJsonObject data)> callback);
-    // Arama kutusu: reçete ve fiş satırının kalem seçimi.
+    // Arama kutusu: reÃ§ete ve fiÅŸ satÄ±rÄ±nÄ±n kalem seÃ§imi.
     void searchCatalogItems(const QString &sellerId, const QString &search,
                             std::function<void(bool ok, QJsonArray items)> callback);
     void getCatalogItem(const QString &id, const QString &sellerId,
@@ -217,45 +254,45 @@ public:
                                   const QJsonArray &attributes,
                                   std::function<void(bool ok, QString error)> callback);
 
-    // getCatalogItemGroup, bir ANA KALEMİ altındaki kalemlerle getirir.
+    // getCatalogItemGroup, bir ANA KALEMÄ° altÄ±ndaki kalemlerle getirir.
     void getCatalogItemGroup(const QString &id, const QString &sellerId,
                              std::function<void(bool, QJsonObject)> callback);
 
-    // updateCatalogItemGroup, ana kalemin adını değiştirir.
+    // updateCatalogItemGroup, ana kalemin adÄ±nÄ± deÄŸiÅŸtirir.
     //
-    // itemType dolu verilirse ALTINDAKİ BÜTÜN kalemlerin türü de değişir;
-    // boş bırakılırsa kalemlerin türüne dokunulmaz.
+    // itemType dolu verilirse ALTINDAKÄ° BÃœTÃœN kalemlerin tÃ¼rÃ¼ de deÄŸiÅŸir;
+    // boÅŸ bÄ±rakÄ±lÄ±rsa kalemlerin tÃ¼rÃ¼ne dokunulmaz.
     void updateCatalogItemGroup(const QString &id, const QString &sellerId,
                                 const QString &name, const QString &itemType,
                                 std::function<void(bool, QString)> callback);
 
-    // deleteCatalogItemGroup, ana kalemi siler. Altındaki kalemler
-    // SİLİNMEZ, kategorisiz kalır; geri çağrım kaç kalemin kategorisiz
-    // kaldığını söyler.
+    // deleteCatalogItemGroup, ana kalemi siler. AltÄ±ndaki kalemler
+    // SÄ°LÄ°NMEZ, kategorisiz kalÄ±r; geri Ã§aÄŸrÄ±m kaÃ§ kalemin kategorisiz
+    // kaldÄ±ÄŸÄ±nÄ± sÃ¶yler.
     void deleteCatalogItemGroup(const QString &id, const QString &sellerId,
                                 std::function<void(bool, int, QString)> callback);
 
-    // listCatalogItemTree, bileşen seçicisinin ağacını getirir:
-    // ana kalem → asıl kalem.
+    // listCatalogItemTree, bileÅŸen seÃ§icisinin aÄŸacÄ±nÄ± getirir:
+    // ana kalem â†’ asÄ±l kalem.
     //
-    // Reçeteye ana kalem de yazılabiliyor; düz kalem listesinde kategori
-    // seçilemiyordu.
+    // ReÃ§eteye ana kalem de yazÄ±labiliyor; dÃ¼z kalem listesinde kategori
+    // seÃ§ilemiyordu.
     void listCatalogItemTree(const QString &sellerId,
                              const QString &haricTutulan,
                              std::function<void(bool, QJsonObject)> callback);
 
-    // listCatalogFormulaSources, formülde seçilebilen bütün değerleri
-    // getirir: ana kalem → asıl kalem → değer ağacı.
+    // listCatalogFormulaSources, formÃ¼lde seÃ§ilebilen bÃ¼tÃ¼n deÄŸerleri
+    // getirir: ana kalem â†’ asÄ±l kalem â†’ deÄŸer aÄŸacÄ±.
     //
-    // Kalem özelliği formülü BAŞKA kalemlerin değerlerini çağırabiliyor ve
-    // kullanıcı seçtiği değerin o anki sayısını görmek zorunda.
+    // Kalem Ã¶zelliÄŸi formÃ¼lÃ¼ BAÅKA kalemlerin deÄŸerlerini Ã§aÄŸÄ±rabiliyor ve
+    // kullanÄ±cÄ± seÃ§tiÄŸi deÄŸerin o anki sayÄ±sÄ±nÄ± gÃ¶rmek zorunda.
     void listCatalogFormulaSources(const QString &sellerId,
                                    std::function<void(bool, QJsonObject)> callback);
 
-    // ── Ürün ve ürün kategorisi (ADR-0043) ──
+    // â”€â”€ ÃœrÃ¼n ve Ã¼rÃ¼n kategorisi (ADR-0043) â”€â”€
     //
-    // ÜRÜN KALEMDEN AYRI BİR KAYIT: kalem deponun dilini taşıyor,
-    // ürün satışın dilini. Ürünün stoğu kendi alanı değil — bağlı
+    // ÃœRÃœN KALEMDEN AYRI BÄ°R KAYIT: kalem deponun dilini taÅŸÄ±yor,
+    // Ã¼rÃ¼n satÄ±ÅŸÄ±n dilini. ÃœrÃ¼nÃ¼n stoÄŸu kendi alanÄ± deÄŸil â€” baÄŸlÄ±
     // kalemlerin defterinden okunuyor.
 
     void listCatalogProducts(const QString &query,
@@ -269,41 +306,41 @@ public:
     void deleteCatalogProduct(const QString &id, const QString &sellerId,
                               std::function<void(bool ok, QString hata)> callback);
 
-    // ── Kanal kurulumu, şablon ve görsel (change 19) ──
+    // â”€â”€ Kanal kurulumu, ÅŸablon ve gÃ¶rsel (change 19) â”€â”€
     //
-    // KANAL KURULUMU ÜRÜN KAYDINDAN AYRI: ekrandaki iki düğmeye birebir
-    // karşılık geliyor. "Sadece Sisteme Ekle" yalnız ürün ucuna,
+    // KANAL KURULUMU ÃœRÃœN KAYDINDAN AYRI: ekrandaki iki dÃ¼ÄŸmeye birebir
+    // karÅŸÄ±lÄ±k geliyor. "Sadece Sisteme Ekle" yalnÄ±z Ã¼rÃ¼n ucuna,
     // "Sisteme ve Kanallara Ekle" ikisine gidiyor.
     //
-    // Hiçbirinde KANAL ADI GEÇMİYOR: kanal kodu çağıranın elinden
+    // HiÃ§birinde KANAL ADI GEÃ‡MÄ°YOR: kanal kodu Ã§aÄŸÄ±ranÄ±n elinden
     // geliyor ve veriden okunuyor.
     void getCatalogProductChannels(const QString &id, const QString &sellerId,
                                    std::function<void(bool ok, QJsonObject data)> callback);
 
-    // saveCatalogProductChannels, hedefleri ve ELLE YAZILAN değerleri yazar.
+    // saveCatalogProductChannels, hedefleri ve ELLE YAZILAN deÄŸerleri yazar.
     //
-    // Türetilmiş alanlar gönderilmiyor: sunucu onları kanal kuralından
-    // hesaplıyor. İki hesap olsaydı biri ötekinden sapardı.
+    // TÃ¼retilmiÅŸ alanlar gÃ¶nderilmiyor: sunucu onlarÄ± kanal kuralÄ±ndan
+    // hesaplÄ±yor. Ä°ki hesap olsaydÄ± biri Ã¶tekinden sapardÄ±.
     void saveCatalogProductChannels(const QString &id, const QJsonObject &body,
                                     std::function<void(bool ok, QJsonObject data,
                                                        QString hata)> callback);
 
-    // ── İlanlar ve gönderim durumu (change 20) ──
+    // â”€â”€ Ä°lanlar ve gÃ¶nderim durumu (change 20) â”€â”€
 
-    // getCatalogProductListings, ürünün pazaryeri ilanlarını SATICIYA
-    // GÖRE GRUPLANMIŞ getirir.
+    // getCatalogProductListings, Ã¼rÃ¼nÃ¼n pazaryeri ilanlarÄ±nÄ± SATICIYA
+    // GÃ–RE GRUPLANMIÅ getirir.
     //
-    // KANAL KURULUMUNDAN AYRI UÇ: kurulum bizim yazdığımız değerler,
-    // ilan pazaryerinin döndürdüğü durum. Her satırda o ham statüde
-    // açık olan işlemler ve kapalı olanların sebepleri de geliyor —
-    // ekran düğmeleri ondan çiziyor ve kanal adına bakan tek bir koşul
-    // taşımıyor.
-    // listListingCounts, ekrandaki ürünlerin ilan sayılarını TEK
-    // çağrıda ister.
+    // KANAL KURULUMUNDAN AYRI UÃ‡: kurulum bizim yazdÄ±ÄŸÄ±mÄ±z deÄŸerler,
+    // ilan pazaryerinin dÃ¶ndÃ¼rdÃ¼ÄŸÃ¼ durum. Her satÄ±rda o ham statÃ¼de
+    // aÃ§Ä±k olan iÅŸlemler ve kapalÄ± olanlarÄ±n sebepleri de geliyor â€”
+    // ekran dÃ¼ÄŸmeleri ondan Ã§iziyor ve kanal adÄ±na bakan tek bir koÅŸul
+    // taÅŸÄ±mÄ±yor.
+    // listListingCounts, ekrandaki Ã¼rÃ¼nlerin ilan sayÄ±larÄ±nÄ± TEK
+    // Ã§aÄŸrÄ±da ister.
     //
-    // KATALOG DEĞİL LİSTELEME UCU: ilan Listeleme context'inin verisi
-    // (ADR-0055) ve katalog ürün listesi onu okuyamıyor. Ekran iki ucu
-    // ayrı çağırıp birleştiriyor.
+    // KATALOG DEÄÄ°L LÄ°STELEME UCU: ilan Listeleme context'inin verisi
+    // (ADR-0055) ve katalog Ã¼rÃ¼n listesi onu okuyamÄ±yor. Ekran iki ucu
+    // ayrÄ± Ã§aÄŸÄ±rÄ±p birleÅŸtiriyor.
     virtual void listListingCounts(const QString &sellerId,
                                    const QStringList &productIds,
                                    std::function<void(bool, QJsonObject)> callback);
@@ -312,27 +349,27 @@ public:
         const QString &id, const QString &sellerId,
         std::function<void(bool ok, QJsonObject data)> callback);
 
-    // listSellerListings, bir satıcının bir pazaryerindeki ilanlarını
-    // kovalarıyla birlikte getirir (Satıcı / Pazaryeri Ürünleri ekranı).
+    // listSellerListings, bir satÄ±cÄ±nÄ±n bir pazaryerindeki ilanlarÄ±nÄ±
+    // kovalarÄ±yla birlikte getirir (SatÄ±cÄ± / Pazaryeri ÃœrÃ¼nleri ekranÄ±).
     //
-    // SATIRLAR, SAYAÇLAR VE SEBEP LİSTESİ TEK İSTEKTE: kovaların
-    // sayısı, o kovadaki satırlar ve satışa durdurulma nedenlerinin
-    // dağılımı aynı yanıtta geliyor. Ayrı çağrılar olsaydı kullanıcı
-    // sayısı değişmiş bir kovanın eski satırlarını görürdü.
+    // SATIRLAR, SAYAÃ‡LAR VE SEBEP LÄ°STESÄ° TEK Ä°STEKTE: kovalarÄ±n
+    // sayÄ±sÄ±, o kovadaki satÄ±rlar ve satÄ±ÅŸa durdurulma nedenlerinin
+    // daÄŸÄ±lÄ±mÄ± aynÄ± yanÄ±tta geliyor. AyrÄ± Ã§aÄŸrÄ±lar olsaydÄ± kullanÄ±cÄ±
+    // sayÄ±sÄ± deÄŸiÅŸmiÅŸ bir kovanÄ±n eski satÄ±rlarÄ±nÄ± gÃ¶rÃ¼rdÃ¼.
     //
-    // targetPartnerId AYRI BİR SÜZGEÇ: sellerId kaydın sahipliğini
-    // taşıyor (ADR-0036) ve zorunlu; targetPartnerId aynı satıcının
-    // birden çok mağazası olduğunda birini seçiyor. Ekran onu boş
-    // bırakıyor, çünkü sekme zaten satıcıyı seçiyor.
+    // targetPartnerId AYRI BÄ°R SÃœZGEÃ‡: sellerId kaydÄ±n sahipliÄŸini
+    // taÅŸÄ±yor (ADR-0036) ve zorunlu; targetPartnerId aynÄ± satÄ±cÄ±nÄ±n
+    // birden Ã§ok maÄŸazasÄ± olduÄŸunda birini seÃ§iyor. Ekran onu boÅŸ
+    // bÄ±rakÄ±yor, Ã§Ã¼nkÃ¼ sekme zaten satÄ±cÄ±yÄ± seÃ§iyor.
     //
-    // KOVA SÜZGECİ ADI SABİT DEĞİL: her pazaryerinin kendi kova
-    // grupları var ve sunucu onları `filters` dizisiyle bildiriyor.
-    // İstemci grup anahtarını da değerini de o diziden alıyor; burada
-    // "status_group" gibi bir alan adı yazılı değil (ADR-0054 §3).
-    // Gruplar arasında VE mantığı var: her çift bir parametre.
+    // KOVA SÃœZGECÄ° ADI SABÄ°T DEÄÄ°L: her pazaryerinin kendi kova
+    // gruplarÄ± var ve sunucu onlarÄ± `filters` dizisiyle bildiriyor.
+    // Ä°stemci grup anahtarÄ±nÄ± da deÄŸerini de o diziden alÄ±yor; burada
+    // "status_group" gibi bir alan adÄ± yazÄ±lÄ± deÄŸil (ADR-0054 Â§3).
+    // Gruplar arasÄ±nda VE mantÄ±ÄŸÄ± var: her Ã§ift bir parametre.
     //
-    // reasons işaretlenen her sebep için bir `reason` parametresi
-    // üretiyor ve aralarında VEYA var.
+    // reasons iÅŸaretlenen her sebep iÃ§in bir `reason` parametresi
+    // Ã¼retiyor ve aralarÄ±nda VEYA var.
     virtual void listSellerListings(
         const QString &sellerId, const QString &targetPartnerId,
         const QString &channel,
@@ -341,54 +378,54 @@ public:
         const QString &search, int limit, int offset,
         std::function<void(bool ok, QJsonObject data)> callback);
 
-    // listChannelStores, ilan çekilebilen pazaryerlerini ve her
-    // birinde DOĞRULANMIŞ hesabı olan satıcıları getirir.
+    // listChannelStores, ilan Ã§ekilebilen pazaryerlerini ve her
+    // birinde DOÄRULANMIÅ hesabÄ± olan satÄ±cÄ±larÄ± getirir.
     //
-    // TEK ÇAĞRI: ekran bunu önce satıcı listesi + satıcı başına bir
-    // `/connections` çağrısıyla kuruyordu; on satıcıda on bir istek
-    // ediyordu ve kenar hepsi dönene kadar boş duruyordu.
+    // TEK Ã‡AÄRI: ekran bunu Ã¶nce satÄ±cÄ± listesi + satÄ±cÄ± baÅŸÄ±na bir
+    // `/connections` Ã§aÄŸrÄ±sÄ±yla kuruyordu; on satÄ±cÄ±da on bir istek
+    // ediyordu ve kenar hepsi dÃ¶nene kadar boÅŸ duruyordu.
     //
-    // İLAN OKUMA ADAPTÖRÜ OLMAYAN KANAL LİSTEDE YOK: bağlantı kurulmuş
-    // olabilir ama o pazaryerinin ilan okuma kodu henüz yazılmamış
-    // olabilir; listelenirse kullanıcı hiç dolmayacak bir sekmeye
-    // tıklardı.
+    // Ä°LAN OKUMA ADAPTÃ–RÃœ OLMAYAN KANAL LÄ°STEDE YOK: baÄŸlantÄ± kurulmuÅŸ
+    // olabilir ama o pazaryerinin ilan okuma kodu henÃ¼z yazÄ±lmamÄ±ÅŸ
+    // olabilir; listelenirse kullanÄ±cÄ± hiÃ§ dolmayacak bir sekmeye
+    // tÄ±klardÄ±.
     virtual void listChannelStores(
         std::function<void(bool ok, QJsonObject data)> callback);
 
     // listCatalogUnlinkedListings, pazaryerinde var olan ama bizde
-    // karşılığı kurulmamış ilanları getirir.
+    // karÅŸÄ±lÄ±ÄŸÄ± kurulmamÄ±ÅŸ ilanlarÄ± getirir.
     virtual void listCatalogUnlinkedListings(
         const QString &sellerId, int limit, int offset,
         std::function<void(bool ok, QJsonObject data)> callback);
 
-    // linkCatalogListing, bağlanmamış ilanı varyanta bağlar.
+    // linkCatalogListing, baÄŸlanmamÄ±ÅŸ ilanÄ± varyanta baÄŸlar.
     virtual void linkCatalogListing(
         const QString &publicationId, const QJsonObject &body,
         std::function<void(bool ok, QString hata)> callback);
 
-    // unlinkSellerListing, ilanın ana ürün bağını kaldırır.
+    // unlinkSellerListing, ilanÄ±n ana Ã¼rÃ¼n baÄŸÄ±nÄ± kaldÄ±rÄ±r.
     //
-    // İLAN SİLİNMİYOR: pazaryerindeki ilan yerinde duruyor, yalnız
-    // bizdeki ürün atfı kalkıyor. Yanlış ürüne bağlanmış bir ilanı
-    // düzeltmenin tek yolu bu.
+    // Ä°LAN SÄ°LÄ°NMÄ°YOR: pazaryerindeki ilan yerinde duruyor, yalnÄ±z
+    // bizdeki Ã¼rÃ¼n atfÄ± kalkÄ±yor. YanlÄ±ÅŸ Ã¼rÃ¼ne baÄŸlanmÄ±ÅŸ bir ilanÄ±
+    // dÃ¼zeltmenin tek yolu bu.
     virtual void unlinkSellerListing(
         const QString &publicationId, const QString &sellerId,
         std::function<void(bool ok, QString hata)> callback);
 
-    // listCatalogChannelAttributes, kanal kategorisinin öznitelik formunu
+    // listCatalogChannelAttributes, kanal kategorisinin Ã¶znitelik formunu
     // getirir: zorunlular ve opsiyoneller AYRI listede.
     // listCatalogChannelRules, pazaryerlerinin ALAN KURALLARININ
-    // anlatımını getirir.
+    // anlatÄ±mÄ±nÄ± getirir.
     //
-    // EKRAN KURAL BİLMİYOR: her alanın yanındaki ⓘ bu listeden
-    // doluyor. Beşinci kanal eklendiğinde masaüstünde tek satır
-    // değişmiyor.
-    // previewCatalogChannelValues, ortak değerlerin pazaryeri
-    // kuralından geçmiş hâlini getirir. HİÇBİR ŞEY KAYDETMİYOR.
+    // EKRAN KURAL BÄ°LMÄ°YOR: her alanÄ±n yanÄ±ndaki â“˜ bu listeden
+    // doluyor. BeÅŸinci kanal eklendiÄŸinde masaÃ¼stÃ¼nde tek satÄ±r
+    // deÄŸiÅŸmiyor.
+    // previewCatalogChannelValues, ortak deÄŸerlerin pazaryeri
+    // kuralÄ±ndan geÃ§miÅŸ hÃ¢lini getirir. HÄ°Ã‡BÄ°R ÅEY KAYDETMÄ°YOR.
     //
-    // EKRAN KURAL BİLMİYOR: "_ty ekle" gibi bir kural masaüstünde
-    // yaşasaydı aynı kural iki yerde durur ve biri ötekinden saparsa
-    // kullanıcı ekranda bir şey görüp kanala başkasını gönderirdi.
+    // EKRAN KURAL BÄ°LMÄ°YOR: "_ty ekle" gibi bir kural masaÃ¼stÃ¼nde
+    // yaÅŸasaydÄ± aynÄ± kural iki yerde durur ve biri Ã¶tekinden saparsa
+    // kullanÄ±cÄ± ekranda bir ÅŸey gÃ¶rÃ¼p kanala baÅŸkasÄ±nÄ± gÃ¶nderirdi.
     virtual void previewCatalogChannelValues(
         const QJsonObject &body,
         std::function<void(bool ok, QJsonArray values)> callback);
@@ -402,25 +439,25 @@ public:
                                       bool refresh,
                                       std::function<void(bool ok, QJsonObject data)> callback);
 
-    // checkCatalogBarcodeCatalogs, barkodu kanalların kataloğunda arar.
+    // checkCatalogBarcodeCatalogs, barkodu kanallarÄ±n kataloÄŸunda arar.
     //
-    // Gönderim ENGELLENMİYOR, söyleniyor: ortak ürün sayfasında durmanın
-    // mı yoksa ayrı sayfa açmanın mı daha iyi olduğu ticari bir karar.
+    // GÃ¶nderim ENGELLENMÄ°YOR, sÃ¶yleniyor: ortak Ã¼rÃ¼n sayfasÄ±nda durmanÄ±n
+    // mÄ± yoksa ayrÄ± sayfa aÃ§manÄ±n mÄ± daha iyi olduÄŸu ticari bir karar.
     void checkCatalogBarcodeCatalogs(const QString &sellerId,
                                      const QStringList &barcodes,
                                      const QStringList &channels,
                                      std::function<void(bool ok, QJsonObject data)> callback);
 
-    // listCatalogTransferTemplates, bir kanalın şablonlarını ve FORM
-    // ŞEMASINI getirir. Şema da dönüyor çünkü form alanları kanaldan
-    // geliyor; masaüstünde kanal başına ayrı form kodu yazılmıyor.
+    // listCatalogTransferTemplates, bir kanalÄ±n ÅŸablonlarÄ±nÄ± ve FORM
+    // ÅEMASINI getirir. Åema da dÃ¶nÃ¼yor Ã§Ã¼nkÃ¼ form alanlarÄ± kanaldan
+    // geliyor; masaÃ¼stÃ¼nde kanal baÅŸÄ±na ayrÄ± form kodu yazÄ±lmÄ±yor.
     virtual void listCatalogTransferTemplates(const QString &sellerId,
                                       const QString &channel,
                                       const QString &targetPartnerId,
                                       std::function<void(bool ok, QJsonObject data)> callback);
-    // createCatalogTransferTemplate SANAL: kaydetme sonrası akış (form
-    // boşalıyor, liste tazeleniyor) ekran testinde sunucusuz
-    // sınanıyor.
+    // createCatalogTransferTemplate SANAL: kaydetme sonrasÄ± akÄ±ÅŸ (form
+    // boÅŸalÄ±yor, liste tazeleniyor) ekran testinde sunucusuz
+    // sÄ±nanÄ±yor.
     virtual void createCatalogTransferTemplate(const QJsonObject &body,
                                        std::function<void(bool ok, QJsonObject data,
                                                           QString hata)> callback);
@@ -430,38 +467,38 @@ public:
     void deleteCatalogTransferTemplate(const QString &id, const QString &sellerId,
                                        std::function<void(bool ok, QString hata)> callback);
 
-    // uploadCatalogProductImage, dosyayı sunucuya yükler ve kanalın
-    // erişeceği adresi döner. Biçim İÇERİKTEN doğrulanıyor.
+    // uploadCatalogProductImage, dosyayÄ± sunucuya yÃ¼kler ve kanalÄ±n
+    // eriÅŸeceÄŸi adresi dÃ¶ner. BiÃ§im Ä°Ã‡ERÄ°KTEN doÄŸrulanÄ±yor.
     void uploadCatalogProductImage(const QJsonObject &body,
                                    std::function<void(bool ok, QJsonObject data,
                                                       QString hata)> callback);
 
-    // listCatalogProductCategories, ürün kategorisi AĞACINI getirir.
+    // listCatalogProductCategories, Ã¼rÃ¼n kategorisi AÄACINI getirir.
     //
-    // Çocuklar üst düğümün içinde: ekran ağacı tek yanıttan çiziyor.
+    // Ã‡ocuklar Ã¼st dÃ¼ÄŸÃ¼mÃ¼n iÃ§inde: ekran aÄŸacÄ± tek yanÄ±ttan Ã§iziyor.
     void listCatalogProductCategories(const QString &sellerId,
                                       std::function<void(bool ok, QJsonObject data)> callback);
     void createCatalogProductCategory(const QJsonObject &body,
                                       std::function<void(bool ok, QJsonObject data, QString hata)> callback);
     void updateCatalogProductCategory(const QString &id, const QJsonObject &body,
                                       std::function<void(bool ok, QJsonObject data, QString hata)> callback);
-    // deleteCatalogProductCategory, kaç ürünün KATEGORİSİZ kaldığını da
-    // veriyor; ürünler silinmiyor.
+    // deleteCatalogProductCategory, kaÃ§ Ã¼rÃ¼nÃ¼n KATEGORÄ°SÄ°Z kaldÄ±ÄŸÄ±nÄ± da
+    // veriyor; Ã¼rÃ¼nler silinmiyor.
     void deleteCatalogProductCategory(const QString &id, const QString &sellerId,
                                       std::function<void(bool ok, int kategorisizKalan, QString hata)> callback);
 
-    // ── Kategori kaynağı (ADR-0044) ──
+    // â”€â”€ Kategori kaynaÄŸÄ± (ADR-0044) â”€â”€
     //
-    // Ağaç İKİ KAYNAKTAN gelebiliyor: kendi kurduğumuz sistem ağacı ya da
-    // pazaryerinden gelen akıllı servis ağacı. Ekran hangisinin açık
-    // olduğunu KENDİ TUTMUYOR, sunucuya soruyor; uçlar iki modda da aynı
-    // ve yanıttaki "mode" alanı hangi kaynaktan geldiğini söylüyor.
+    // AÄŸaÃ§ Ä°KÄ° KAYNAKTAN gelebiliyor: kendi kurduÄŸumuz sistem aÄŸacÄ± ya da
+    // pazaryerinden gelen akÄ±llÄ± servis aÄŸacÄ±. Ekran hangisinin aÃ§Ä±k
+    // olduÄŸunu KENDÄ° TUTMUYOR, sunucuya soruyor; uÃ§lar iki modda da aynÄ±
+    // ve yanÄ±ttaki "mode" alanÄ± hangi kaynaktan geldiÄŸini sÃ¶ylÃ¼yor.
 
-    // getCatalogCategorySource, açık kaynağı ve seçenek listesini getirir.
+    // getCatalogCategorySource, aÃ§Ä±k kaynaÄŸÄ± ve seÃ§enek listesini getirir.
     //
-    // SEÇENEK METİNLERİ SUNUCUDAN GELİYOR: aynı cümle ayarlar penceresinde,
-    // kategori sayfasında ve ürün formunda görünüyor; üç yerde ayrı yazılsa
-    // zamanla ayrışırdı.
+    // SEÃ‡ENEK METÄ°NLERÄ° SUNUCUDAN GELÄ°YOR: aynÄ± cÃ¼mle ayarlar penceresinde,
+    // kategori sayfasÄ±nda ve Ã¼rÃ¼n formunda gÃ¶rÃ¼nÃ¼yor; Ã¼Ã§ yerde ayrÄ± yazÄ±lsa
+    // zamanla ayrÄ±ÅŸÄ±rdÄ±.
     void getCatalogCategorySource(const QString &sellerId,
                                   std::function<void(bool ok, QJsonObject data)> callback);
 
@@ -469,15 +506,15 @@ public:
                                   std::function<void(bool ok, QJsonObject data,
                                                      QString hata)> callback);
 
-    // listCatalogCategoryTree, ağacın BİR SEVİYESİNİ getirir.
+    // listCatalogCategoryTree, aÄŸacÄ±n BÄ°R SEVÄ°YESÄ°NÄ° getirir.
     //
-    // AĞAÇ BÜTÜN HÂLDE TAŞINMIYOR: akıllı modda yirmi binden fazla kategori
-    // var, hepsini tek yanıtta getirmek ağı da ekranı da kilitliyor.
-    // parentExternalId boşsa kök seviye isteniyor.
+    // AÄAÃ‡ BÃœTÃœN HÃ‚LDE TAÅINMIYOR: akÄ±llÄ± modda yirmi binden fazla kategori
+    // var, hepsini tek yanÄ±tta getirmek aÄŸÄ± da ekranÄ± da kilitliyor.
+    // parentExternalId boÅŸsa kÃ¶k seviye isteniyor.
     //
-    // marketplace BOŞSA satıcının AÇIK KAYNAĞI geliyor. Dolu olduğunda
-    // o pazaryerinin kendi ağacı geliyor: ürün formunda her
-    // pazaryerinin kategori kutusu kendi ağacını açıyor.
+    // marketplace BOÅSA satÄ±cÄ±nÄ±n AÃ‡IK KAYNAÄI geliyor. Dolu olduÄŸunda
+    // o pazaryerinin kendi aÄŸacÄ± geliyor: Ã¼rÃ¼n formunda her
+    // pazaryerinin kategori kutusu kendi aÄŸacÄ±nÄ± aÃ§Ä±yor.
     virtual void listCatalogCategoryTree(
         const QString &sellerId, const QString &parentExternalId,
         const QString &marketplace,
@@ -486,26 +523,26 @@ public:
     // searchCatalogCategoryTree, kategori arar.
     //
     // ARAMA KAYNAKTA YAPILIYOR: yirmi bin kategoriyi istemciye indirip
-    // orada süzmek yerine sorgu kaynağa gidiyor.
+    // orada sÃ¼zmek yerine sorgu kaynaÄŸa gidiyor.
     virtual void searchCatalogCategoryTree(
         const QString &sellerId, const QString &search,
         const QString &marketplace,
         std::function<void(bool ok, QJsonObject data, QString hata)> callback);
 
-    // listCatalogCategoryChanges, kullanıcının GÖRMEDİĞİ ağaç
-    // değişikliklerini etkilenen ürün sayılarıyla getirir.
+    // listCatalogCategoryChanges, kullanÄ±cÄ±nÄ±n GÃ–RMEDÄ°ÄÄ° aÄŸaÃ§
+    // deÄŸiÅŸikliklerini etkilenen Ã¼rÃ¼n sayÄ±larÄ±yla getirir.
     //
-    // Sistem modunda liste her zaman boş: kendi kurduğumuz ağaç kendi
-    // kendine değişmiyor.
+    // Sistem modunda liste her zaman boÅŸ: kendi kurduÄŸumuz aÄŸaÃ§ kendi
+    // kendine deÄŸiÅŸmiyor.
     void listCatalogCategoryChanges(const QString &sellerId,
                                     std::function<void(bool ok, QJsonObject data)> callback);
 
-    // markCatalogCategoryChangesSeen, "Okudum, kapat" düğmesinin karşılığı.
+    // markCatalogCategoryChangesSeen, "Okudum, kapat" dÃ¼ÄŸmesinin karÅŸÄ±lÄ±ÄŸÄ±.
     //
-    // Sıra numarası geri gönderiliyor: kullanıcı EKRANDA GÖRDÜĞÜ kadarını
-    // okumuş sayılıyor, o sırada gelen yeni kayıt okunmuş sayılmıyor.
-    // listCatalogMarketplaceCategoryReport, dört pazaryerinin kategori
-    // durumunu ve değişikliklerini getirir (ADR-0047 §5).
+    // SÄ±ra numarasÄ± geri gÃ¶nderiliyor: kullanÄ±cÄ± EKRANDA GÃ–RDÃœÄÃœ kadarÄ±nÄ±
+    // okumuÅŸ sayÄ±lÄ±yor, o sÄ±rada gelen yeni kayÄ±t okunmuÅŸ sayÄ±lmÄ±yor.
+    // listCatalogMarketplaceCategoryReport, dÃ¶rt pazaryerinin kategori
+    // durumunu ve deÄŸiÅŸikliklerini getirir (ADR-0047 Â§5).
     void listCatalogMarketplaceCategoryReport(
         const QString &sellerId,
         std::function<void(bool, QJsonObject)> callback);
@@ -513,21 +550,21 @@ public:
     void markCatalogCategoryChangesSeen(const QString &sellerId, qint64 sequence,
                                         std::function<void(bool ok, QString hata)> callback);
 
-    // listCatalogItemGroups, ANA KALEMLERİ toplamlarıyla getirir.
+    // listCatalogItemGroups, ANA KALEMLERÄ° toplamlarÄ±yla getirir.
     //
-    // Ana kalem bir KALEM DEĞİL, kategori. Yanıttaki numbers, o
-    // kategorideki sayısal özelliklerin ağırlıklı toplamı.
+    // Ana kalem bir KALEM DEÄÄ°L, kategori. YanÄ±ttaki numbers, o
+    // kategorideki sayÄ±sal Ã¶zelliklerin aÄŸÄ±rlÄ±klÄ± toplamÄ±.
     void listCatalogItemGroups(const QString &query,
                                std::function<void(bool ok, QJsonObject data)> callback);
 
-    // listCatalogRootNames, ANA KALEM adlarını getirir.
+    // listCatalogRootNames, ANA KALEM adlarÄ±nÄ± getirir.
     //
-    // Ana kalem = hiçbir kalemin bileşeni olmayan kalem. Ana Kalem Adı
-    // kutusunun açılır listesi bunu kullanıyor; arama ucu kullanılmıyor
-    // çünkü o asıl kalemleri de döndürüyor.
+    // Ana kalem = hiÃ§bir kalemin bileÅŸeni olmayan kalem. Ana Kalem AdÄ±
+    // kutusunun aÃ§Ä±lÄ±r listesi bunu kullanÄ±yor; arama ucu kullanÄ±lmÄ±yor
+    // Ã§Ã¼nkÃ¼ o asÄ±l kalemleri de dÃ¶ndÃ¼rÃ¼yor.
     //
-    // total, süzgece uyan TEKİL ad sayısı — dönen kadarı değil. Ekran
-    // "Tüm Ana Kalemleri Gör" satırını buna bakarak koyuyor.
+    // total, sÃ¼zgece uyan TEKÄ°L ad sayÄ±sÄ± â€” dÃ¶nen kadarÄ± deÄŸil. Ekran
+    // "TÃ¼m Ana Kalemleri GÃ¶r" satÄ±rÄ±nÄ± buna bakarak koyuyor.
     void listCatalogRootNames(const QString &sellerId, const QString &search,
                               int limit,
                               std::function<void(bool ok, QStringList names,
@@ -535,18 +572,18 @@ public:
 
     // deleteCatalogItem, kalemi siler.
     //
-    // Sunucu REDDEDEBİLİR: hareketi olan ya da başka bir kalemin içeriğinde
-    // geçen kalem silinmiyor. Sebep error içinde Türkçe geliyor ve
-    // kullanıcıya olduğu gibi gösteriliyor.
-    // force true ise hareket geçmişinin de silinmesi ONAYLANMIŞ demek.
-    // Yanıttaki code, ekranın onaylanabilir engeli ayırt etmesi için.
+    // Sunucu REDDEDEBÄ°LÄ°R: hareketi olan ya da baÅŸka bir kalemin iÃ§eriÄŸinde
+    // geÃ§en kalem silinmiyor. Sebep error iÃ§inde TÃ¼rkÃ§e geliyor ve
+    // kullanÄ±cÄ±ya olduÄŸu gibi gÃ¶steriliyor.
+    // force true ise hareket geÃ§miÅŸinin de silinmesi ONAYLANMIÅ demek.
+    // YanÄ±ttaki code, ekranÄ±n onaylanabilir engeli ayÄ±rt etmesi iÃ§in.
     void deleteCatalogItem(const QString &id, const QString &sellerId,
                            bool force,
                            std::function<void(bool ok, QString error,
                                               QString code)> callback);
 
-    // Reçete. Yazma bütün kümeyi değiştiriyor; okuma TEK SEVİYE veriyor,
-    // çünkü ağaç kapalı geliyor ve her açılış ayrı bir istek.
+    // ReÃ§ete. Yazma bÃ¼tÃ¼n kÃ¼meyi deÄŸiÅŸtiriyor; okuma TEK SEVÄ°YE veriyor,
+    // Ã§Ã¼nkÃ¼ aÄŸaÃ§ kapalÄ± geliyor ve her aÃ§Ä±lÄ±ÅŸ ayrÄ± bir istek.
     void setCatalogComponents(const QString &id, const QString &sellerId,
                               const QJsonArray &lines,
                               std::function<void(bool ok, QJsonArray saved,
@@ -555,38 +592,38 @@ public:
                                       std::function<void(bool ok, QJsonArray lines,
                                                          QString error)> callback);
 
-    // Kalemin hareket ve tedarikçi geçmişi.
+    // Kalemin hareket ve tedarikÃ§i geÃ§miÅŸi.
     //
-    // includeClosed false ise KAPANMIŞ satırlar ve onların ters hareketleri
-    // listeye girmiyor. Süzgeç sunucuda: liste sayfalı, elli satır isteyip
-    // yirmisini ekranda gizlemek sayfa boyutunu yanlış gösterir.
+    // includeClosed false ise KAPANMIÅ satÄ±rlar ve onlarÄ±n ters hareketleri
+    // listeye girmiyor. SÃ¼zgeÃ§ sunucuda: liste sayfalÄ±, elli satÄ±r isteyip
+    // yirmisini ekranda gizlemek sayfa boyutunu yanlÄ±ÅŸ gÃ¶sterir.
     void listCatalogItemMovements(const QString &id, const QString &sellerId,
                                   bool includeClosed, int limit, int offset,
                                   std::function<void(bool ok, QJsonObject data)> callback);
 
-    // Hareketin detayı: dondurulmuş alanlar + kalemin güncel hâli.
+    // Hareketin detayÄ±: dondurulmuÅŸ alanlar + kalemin gÃ¼ncel hÃ¢li.
     //
-    // KAPANMIŞ hareketin detayı da açılıyor.
+    // KAPANMIÅ hareketin detayÄ± da aÃ§Ä±lÄ±yor.
     void getCatalogMovement(const QString &id, const QString &sellerId,
                             std::function<void(bool ok, QJsonObject detail,
                                                QString error)> callback);
 
-    // TEK KALEMLİK stok hareketi: kalem listesindeki satırdan açılan ekranın
-    // ucu. Yanıt fiş ucuyla aynı: kayıt yazıldı ya da eksiye düşme onayı
+    // TEK KALEMLÄ°K stok hareketi: kalem listesindeki satÄ±rdan aÃ§Ä±lan ekranÄ±n
+    // ucu. YanÄ±t fiÅŸ ucuyla aynÄ±: kayÄ±t yazÄ±ldÄ± ya da eksiye dÃ¼ÅŸme onayÄ±
     // bekleniyor.
     void createCatalogItemMovement(const QString &id, const QJsonObject &body,
                                    std::function<void(bool ok, QJsonObject result,
                                                       QString error)> callback);
 
-    // Hareketi DÜZELT: ters hareketi ve yeni doğrusunu tek işlemde yazıyor.
+    // Hareketi DÃœZELT: ters hareketi ve yeni doÄŸrusunu tek iÅŸlemde yazÄ±yor.
     void correctCatalogMovement(const QString &id, const QJsonObject &body,
                                 std::function<void(bool ok, QJsonObject result,
                                                    QString error)> callback);
 
-    // Fiş. POST'un yanıtı İKİ SONUÇ birden taşıyor: kayıt yazıldı
-    // (document_id dolu) ya da eksiye düşme onayı bekleniyor
-    // (needs_confirmation true + shortfalls). Onay kaydı engellemiyor,
-    // yalnız kullanıcıya soruyor.
+    // FiÅŸ. POST'un yanÄ±tÄ± Ä°KÄ° SONUÃ‡ birden taÅŸÄ±yor: kayÄ±t yazÄ±ldÄ±
+    // (document_id dolu) ya da eksiye dÃ¼ÅŸme onayÄ± bekleniyor
+    // (needs_confirmation true + shortfalls). Onay kaydÄ± engellemiyor,
+    // yalnÄ±z kullanÄ±cÄ±ya soruyor.
     void listCatalogDocuments(const QString &query,
                               std::function<void(bool ok, QJsonObject data)> callback);
     void getCatalogDocument(const QString &id, const QString &sellerId,
@@ -595,7 +632,7 @@ public:
     void createCatalogDocument(const QJsonObject &body,
                                std::function<void(bool ok, QJsonObject result,
                                                   QString error)> callback);
-    // Ters fiş ve ters hareket: ikisi de YENİ kayıt yazıyor, hiçbir şey
+    // Ters fiÅŸ ve ters hareket: ikisi de YENÄ° kayÄ±t yazÄ±yor, hiÃ§bir ÅŸey
     // silinmiyor.
     void reverseCatalogDocument(const QString &id, const QString &sellerId,
                                 std::function<void(bool ok, QJsonObject result,
@@ -604,24 +641,24 @@ public:
                                 std::function<void(bool ok, QJsonObject movement,
                                                    QString error)> callback);
 
-    // Üretim kaydı: YALNIZ OKUMA.
+    // Ãœretim kaydÄ±: YALNIZ OKUMA.
     //
-    // Yazma ucu yok ve bilerek yok: reçetesi olan kaleme mal girişi fişiyle
-    // giriş yapılınca kayıt fişin içinden doğuyor. İptal de fişin işi —
-    // reverseCatalogDocument kaydın hareketlerini de geri alıyor.
+    // Yazma ucu yok ve bilerek yok: reÃ§etesi olan kaleme mal giriÅŸi fiÅŸiyle
+    // giriÅŸ yapÄ±lÄ±nca kayÄ±t fiÅŸin iÃ§inden doÄŸuyor. Ä°ptal de fiÅŸin iÅŸi â€”
+    // reverseCatalogDocument kaydÄ±n hareketlerini de geri alÄ±yor.
     void listCatalogProduction(const QString &query,
                                std::function<void(bool ok, QJsonObject data)> callback);
     void getCatalogProduction(const QString &id, const QString &sellerId,
                               std::function<void(bool ok, QJsonObject record,
                                                  QString error)> callback);
 
-    // Üretim kaydının MALİYETİ ve notu düzeltiliyor; miktarı değil.
+    // Ãœretim kaydÄ±nÄ±n MALÄ°YETÄ° ve notu dÃ¼zeltiliyor; miktarÄ± deÄŸil.
     void updateCatalogProductionRecord(const QString &id,
                                        const QJsonObject &body,
                                        std::function<void(bool ok,
                                                           QString error)> callback);
 
-    // Raporlar: "ne ürettik" ve "ne aldık" ayrı sorular, ayrı uçlar.
+    // Raporlar: "ne Ã¼rettik" ve "ne aldÄ±k" ayrÄ± sorular, ayrÄ± uÃ§lar.
     void listCatalogProductionReport(const QString &query,
                                      std::function<void(bool ok, QJsonObject data)> callback);
     void listCatalogSupplyReport(const QString &query,
@@ -638,21 +675,41 @@ signals:
 private:
     QNetworkRequest buildRequest(const QString &path) const;
 
-    // send, bütün isteklerin geçtiği tek kapı.
+    // send, bÃ¼tÃ¼n isteklerin geÃ§tiÄŸi tek kapÄ±.
     //
-    // 401 gelirse refresh jetonuyla yeni access jetonu alıp isteği BİR KEZ
-    // tekrar dener. Access jetonu 15 dakika geçerli; yenileme devrede
-    // olmadığı sürece uygulama açık kaldıkça her çağrı sessizce başarısız
-    // oluyor ve ekranlar boş görünüyordu.
+    // 401 gelirse refresh jetonuyla yeni access jetonu alÄ±p isteÄŸi BÄ°R KEZ
+    // tekrar dener. Access jetonu 15 dakika geÃ§erli; yenileme devrede
+    // olmadÄ±ÄŸÄ± sÃ¼rece uygulama aÃ§Ä±k kaldÄ±kÃ§a her Ã§aÄŸrÄ± sessizce baÅŸarÄ±sÄ±z
+    // oluyor ve ekranlar boÅŸ gÃ¶rÃ¼nÃ¼yordu.
     //
     // verb: "GET" | "POST" | "PUT" | "DELETE".
-    // retried: iç kullanım; yenilemeden sonraki tekrar denemede true.
+    // retried: iÃ§ kullanÄ±m; yenilemeden sonraki tekrar denemede true.
+    // â”€â”€ Toplu sipariÅŸ istekleri: sunucu sÄ±nÄ±rÄ±na gÃ¶re parÃ§alama â”€â”€
+    //
+    // kTopluSinir, sunucunun tek istekte kabul ettiÄŸi en Ã§ok paket
+    // (order modÃ¼lÃ¼ Â· MaxBatchSize). AyrÄ±ntÄ± topluGonder'in baÅŸÄ±nda.
+    static constexpr int kTopluSinir = 200;
+
+    struct TopluIstek {
+        QString path;
+        QString sellerId;
+        QString alan;
+        QJsonArray hepsi;
+        QJsonArray sonuclar;
+        std::function<void(bool, QJsonArray, QString)> callback;
+    };
+
+    void topluGonder(const QString &path, const QString &sellerId,
+                     const QString &alan, const QJsonArray &hepsi,
+                     std::function<void(bool, QJsonArray, QString)> callback);
+    void topluParca(std::shared_ptr<TopluIstek> d, int bas);
+
     void send(const QString &verb, const QString &path,
               const QByteArray &body,
               std::function<void(int status, QByteArray data)> done,
               bool retried = false);
 
-    // Yanıt gövdesindeki "message" alanı; yoksa boş dize.
+    // YanÄ±t gÃ¶vdesindeki "message" alanÄ±; yoksa boÅŸ dize.
     static QString errorMessage(const QByteArray &data);
 
     QNetworkAccessManager m_net;
@@ -661,9 +718,9 @@ private:
     QString m_refreshToken;
     bool m_refreshing = false;
 
-    // Yenileme sürerken gelen 401'lerin geri çağrıları. Tek bir yenileme
-    // isteği atılıyor; biten yenileme hepsini birden uyandırıyor. Kuyruk
-    // olmasaydı eşzamanlı istekler sessizce düşerdi.
+    // Yenileme sÃ¼rerken gelen 401'lerin geri Ã§aÄŸrÄ±larÄ±. Tek bir yenileme
+    // isteÄŸi atÄ±lÄ±yor; biten yenileme hepsini birden uyandÄ±rÄ±yor. Kuyruk
+    // olmasaydÄ± eÅŸzamanlÄ± istekler sessizce dÃ¼ÅŸerdi.
     QList<std::function<void(bool)>> m_refreshWaiters;
 };
 

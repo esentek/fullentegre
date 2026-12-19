@@ -43,7 +43,13 @@
 # golang:1.26-alpine = Go derleyicisi kurulu hafif Linux.
 # AS derleme = bu aşamaya "derleme" adını veriyoruz, sonra buradan
 # binary'yi alıp 2. aşamaya kopyalayacağız.
-FROM golang:1.26-alpine AS derleme
+#
+# İMAJ ÖZETİYLE (digest) SABİT. Etiket (1.26-alpine) yayıncı tarafından
+# başka bir imaja kaydırılabiliyor; özet ise imajın içeriğinin parmak izi
+# ve değişemiyor. Güncellemek için: docker pull golang:1.26-alpine, sonra
+# docker inspect --format '{{index .RepoDigests 0}}' golang:1.26-alpine
+# golang:1.26-alpine
+FROM golang@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS derleme
 
 # WORKDIR: konteyner içinde çalışma klasörünü belirle.
 # Klasör yoksa oluşturur. Bundan sonraki komutlar bu klasörde çalışır.
@@ -82,7 +88,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # İkinci FROM = yeni temiz aşama. alpine:3.21 = 5 MB'lık çıplak Linux.
 # 1. aşamadaki Go derleyicisi, kaynak kodlar — hiçbiri buraya gelmiyor.
-FROM alpine:3.21
+# Bu da özetiyle sabit (yukarıdaki açıklama).
+# alpine:3.21
+FROM alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
 
 # RUN apk add: konteynere iki paket kur.
 # ca-certificates: pazaryeri API'lerine HTTPS ile bağlanmak için

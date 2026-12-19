@@ -24,7 +24,8 @@ type ConnectionResponse struct {
 }
 
 // ConnectionDetailResponse, tek bağlantının ayrıntısı. Kimlik bilgileri
-// yalnızca maskeli biçimde (son dört karakter) taşınır.
+// yalnızca maskeli biçimde taşınır: gizli alanlar tamamen "****", açık
+// alanlar son dört karakterle (bkz. MaskValue).
 type ConnectionDetailResponse struct {
 	ID                string            `json:"id"`
 	BusinessPartnerID string            `json:"business_partner_id"`
@@ -89,24 +90,28 @@ type TestResult struct {
 	Message string `json:"message"`
 }
 
-// MaskValue, bir kimlik bilgisini maskeler: son dört karakter kalır, gerisi
-// yıldız olur. Dört karakter ve altı tamamen maskelenir.
+// MaskValue, bir kimlik bilgisini maskeler.
+//
+//	gizli alan (Secret)  -> tamamen "****"; tek karakteri bile dışarı çıkmaz
+//	açık alan            -> son dört karakter kalır, gerisi yıldız; dört
+//	                        karakter ve altı tamamen maskelenir
 //
 // Hem okuma (kullanıcıya gösterim) hem güncelleme (alan değişti mi
 // karşılaştırması) bu kuralı kullandığı için ortak yerde duruyor. İki yerde
 // ayrı yazılsa biri değiştiğinde güncelleme sessizce bozulurdu.
-func MaskValue(v string) string {
-	if len(v) <= 4 {
+func MaskValue(v string, secret bool) string {
+	if secret || len(v) <= 4 {
 		return "****"
 	}
 	return "****" + v[len(v)-4:]
 }
 
-// MaskCredentials, haritadaki her değeri maskeler.
-func MaskCredentials(creds map[string]string) map[string]string {
+// MaskCredentials, haritadaki her değeri platformun alan tanımına göre
+// maskeler. Platformun tanımadığı alan gizli sayılır.
+func MaskCredentials(p domain.Platform, creds map[string]string) map[string]string {
 	masked := make(map[string]string, len(creds))
 	for k, v := range creds {
-		masked[k] = MaskValue(v)
+		masked[k] = MaskValue(v, p.IsSecretField(k))
 	}
 	return masked
 }

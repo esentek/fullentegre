@@ -15,7 +15,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -411,9 +413,9 @@ func (s *HepsiburadaAttributeSource) FetchAttributes(ctx context.Context,
 		"username", "password"); err != nil {
 		return nil, nil, err
 	}
-	category := strings.TrimSpace(categoryExternalID)
-	if category == "" {
-		return nil, nil, fmt.Errorf("hepsiburada öznitelik: kategori boş")
+	category, err := numericCategoryID("hepsiburada öznitelik", categoryExternalID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	url := s.baseURL + fmt.Sprintf(hbAttributesPath, category) + "?version=2"
@@ -509,7 +511,8 @@ func (s *HepsiburadaAttributeSource) fetchValues(ctx context.Context,
 	var out []domain.ChannelAttributeOption
 	for page := 0; page < maxOptionPages; page++ {
 		url := fmt.Sprintf("%s%s?version=5&page=%d&size=%d", s.baseURL,
-			fmt.Sprintf(hbAttributeValuesPath, category, attributeID),
+			fmt.Sprintf(hbAttributeValuesPath, url.PathEscape(category),
+				url.PathEscape(attributeID)),
 			page, hbValuePageSize)
 
 		data, err := s.get(ctx, creds, url)
@@ -564,7 +567,7 @@ func (s *HepsiburadaAttributeSource) get(ctx context.Context,
 	}
 
 	var envelope hbEnvelope
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, schemaBodyLimit)).Decode(&envelope); err != nil {
 		return nil, fmt.Errorf(
 			"hepsiburada öznitelik cevabı çözülemedi: %w", err)
 	}

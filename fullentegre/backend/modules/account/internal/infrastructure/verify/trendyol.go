@@ -8,6 +8,7 @@ package verify
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	"fullentegre/modules/account/internal/application"
 )
@@ -65,9 +66,12 @@ func (trendyol) request(ctx context.Context, base string, creds map[string]strin
 		return nil, err
 	}
 
-	url := base + "/integration/product/sellers/" + supplierID + "/products/approved?size=1"
+	// Satıcı ID'si kullanıcı girdisi ve URL YOLUNA yazılıyor: domain'de
+	// yalnız rakam kabul ediliyor, burada da kaçışlanıyor.
+	target := base + "/integration/product/sellers/" + url.PathEscape(supplierID) +
+		"/products/approved?size=1"
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
 	}

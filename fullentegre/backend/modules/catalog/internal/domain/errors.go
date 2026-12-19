@@ -895,6 +895,16 @@ func ErrProductImageSourceInvalid() error {
 		"görsel ya adres ya dosya olmak zorunda")
 }
 
+// ErrProductImageUnknown, ürüne bağlanmak istenen yüklü görsel bu satıcının
+// yüklediği bir görsel olarak bulunamadığında döner.
+//
+// "YOK" İLE "SENİN DEĞİL" AYRILMIYOR (ADR-0036): başka satıcının görsel
+// kimliğini bilen biri o görselin var olduğunu öğrenemiyor.
+func ErrProductImageUnknown() error {
+	return apperr.Invalid("catalog.product_image_unknown",
+		"görsel bulunamadı; görseli yeniden yükleyin")
+}
+
 // ErrProductGroupCodeTaken, grup kodu başka bir üründe kullanıldığında
 // döner.
 //

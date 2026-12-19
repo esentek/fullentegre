@@ -12,7 +12,6 @@ import (
 	"context"
 
 	"fullentegre/modules/account/internal/application"
-	"fullentegre/pkg/apperr"
 )
 
 // ListConnectionsRequest, sorgu dizisinden gelir: ?business_partner_id=...
@@ -29,12 +28,12 @@ func NewListConnectionsHandler(repo application.ConnectionRepository) *ListConne
 }
 
 func (h *ListConnectionsHandler) Handle(ctx context.Context, req *ListConnectionsRequest) (*application.ConnectionList, error) {
-	if req.BusinessPartnerID == "" {
-		return nil, apperr.Invalid("connection.business_partner_required",
-			"business_partner_id sorgu parametresi gerekli")
+	partnerID, err := application.ParseBusinessPartnerID(req.BusinessPartnerID)
+	if err != nil {
+		return nil, err
 	}
 
-	conns, err := h.repo.FindByBusinessPartnerID(ctx, req.BusinessPartnerID)
+	conns, err := h.repo.FindByBusinessPartnerID(ctx, partnerID)
 	if err != nil {
 		return nil, err
 	}

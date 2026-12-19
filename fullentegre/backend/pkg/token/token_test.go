@@ -15,7 +15,7 @@ import (
 
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
-	m, err := NewManager("test-gizli-anahtar", 15*time.Minute, 168*time.Hour)
+	m, err := NewManager("test-gizli-anahtar-en-az-32-bayt-uzunlukta", 15*time.Minute, 168*time.Hour)
 	if err != nil {
 		t.Fatalf("manager kurulamadı: %v", err)
 	}
@@ -25,6 +25,20 @@ func newTestManager(t *testing.T) *Manager {
 func TestNewManagerRejectsEmptySecret(t *testing.T) {
 	if _, err := NewManager("", time.Minute, time.Hour); err == nil {
 		t.Error("boş anahtarla hata beklendi")
+	}
+}
+
+// HS256 anahtarı 32 bayttan kısaysa kaba kuvvetle tahmin edilebilir;
+// kurucu reddetmeli. 32 bayt tam sınırdır ve kabul edilir.
+func TestNewManagerRejectsShortSecret(t *testing.T) {
+	if _, err := NewManager("kisa-anahtar", time.Minute, time.Hour); err == nil {
+		t.Error("kısa anahtarla hata beklendi")
+	}
+	if _, err := NewManager("0123456789abcdef0123456789abcde", time.Minute, time.Hour); err == nil {
+		t.Error("31 baytlık anahtarla hata beklendi")
+	}
+	if _, err := NewManager("0123456789abcdef0123456789abcdef", time.Minute, time.Hour); err != nil {
+		t.Errorf("32 baytlık anahtar kabul edilmeli: %v", err)
 	}
 }
 
@@ -101,7 +115,7 @@ func TestRejectsTamperedSignature(t *testing.T) {
 	}
 
 	// Başka anahtarla imzalanmış jeton da reddedilmeli.
-	otherManager, _ := NewManager("baska-anahtar", time.Minute, time.Hour)
+	otherManager, _ := NewManager("baska-anahtar-o-da-en-az-32-bayt-uzunlukta", time.Minute, time.Hour)
 	foreign, _ := otherManager.IssueAccess("u1", "admin")
 	if _, err := m.Verify(foreign.Token, TypeAccess); !apperr.IsUnauthorized(err) {
 		t.Errorf("yabancı anahtarla imzalanmış jeton kabul edildi: %v", err)

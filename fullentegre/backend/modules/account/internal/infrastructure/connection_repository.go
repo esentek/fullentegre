@@ -1,5 +1,5 @@
 // ROL:     DRIVEN ADAPTER
-//          application/ports.go'daki ConnectionRepository port'unu PostgreSQL
+//          application/port.go'daki ConnectionRepository port'unu PostgreSQL
 //          ile karşılar (ADR-0006, ADR-0016). Kimlik bilgileri BYTEA olarak
 //          şifreli yazılır.
 // KALIP:   Repository (DDD) + Adapter (GoF, yapısal)
@@ -43,12 +43,17 @@ func (r *ConnectionRepo) Create(ctx context.Context, c *domain.PlatformConnectio
 	return nil
 }
 
-func (r *ConnectionRepo) FindByID(ctx context.Context, id domain.ConnectionID) (*domain.PlatformConnection, error) {
+// FindByID, bağlantıyı SAHİBİYLE birlikte arar (ADR-0036 kural 10). Kimlik
+// doğru ama iş ortağı farklıysa kayıt yokmuş gibi NotFound döner; başka bir
+// satıcının bağlantısının varlığı bile sızdırılmaz.
+func (r *ConnectionRepo) FindByID(ctx context.Context, id domain.ConnectionID,
+	businessPartnerID string) (*domain.PlatformConnection, error) {
+
 	row := r.pool.QueryRow(ctx, `
 		SELECT id, business_partner_id, platform, credentials, status
 		  FROM account.platform_connections
-		 WHERE id = $1`,
-		string(id))
+		 WHERE id = $1 AND business_partner_id = $2`,
+		string(id), businessPartnerID)
 
 	return scanConnection(row)
 }
@@ -123,20 +128,37 @@ func (r *ConnectionRepo) FindConnectedByPlatform(ctx context.Context,
 	return conns, rows.Err()
 }
 
+// Update, kaydı kendi iş ortağı kimliğiyle birlikte günceller. Eşleşen satır
+// yoksa NotFound döner; sessizce hiçbir şey yazmamış olmak başarı sayılmaz.
 func (r *ConnectionRepo) Update(ctx context.Context, c *domain.PlatformConnection) error {
-	_, err := r.pool.Exec(ctx, `
+	tag, err := r.pool.Exec(ctx, `
 		UPDATE account.platform_connections
-		   SET credentials = $2, status = $3, updated_at = now()
-		 WHERE id = $1`,
-		string(c.ID()), c.Credentials(), string(c.Status()))
-	return err
+		   SET credentials = $3, status = $4, updated_at = now()
+		 WHERE id = $1 AND business_partner_id = $2`,
+		string(c.ID()), c.BusinessPartnerID(), c.Credentials(), string(c.Status()))
+	if err != nil {
+		if isInvalidUUIDText(err) {
+			return apperr.NotFound("connection.not_found", "bağlantı bulunamadı")
+		}
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.NotFound("connection.not_found", "bağlantı bulunamadı")
+	}
+	return nil
 }
 
-func (r *ConnectionRepo) Delete(ctx context.Context, id domain.ConnectionID) error {
+func (r *ConnectionRepo) Delete(ctx context.Context, id domain.ConnectionID,
+	businessPartnerID string) error {
+
 	tag, err := r.pool.Exec(ctx, `
-		DELETE FROM account.platform_connections WHERE id = $1`,
-		string(id))
+		DELETE FROM account.platform_connections
+		 WHERE id = $1 AND business_partner_id = $2`,
+		string(id), businessPartnerID)
 	if err != nil {
+		if isInvalidUUIDText(err) {
+			return apperr.NotFound("connection.not_found", "bağlantı bulunamadı")
+		}
 		return err
 	}
 	if tag.RowsAffected() == 0 {

@@ -58,7 +58,7 @@ log:
 
 	t.Setenv("CONFIG_DIR", dir)
 	t.Setenv("DB_PASSWORD", "test-sifresi")
-	t.Setenv("JWT_SECRET", "test-jwt")
+	t.Setenv("JWT_SECRET", "test-jwt-anahtari-en-az-otuz-iki-bayt-uzunlukta")
 	t.Setenv("ENCRYPTION_KEY", "test-anahtar")
 
 	return port

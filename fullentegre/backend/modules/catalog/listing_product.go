@@ -7,6 +7,7 @@ package catalog
 
 import (
 	"context"
+	"strings"
 
 	"fullentegre/modules/catalog/internal/domain"
 )
@@ -126,23 +127,44 @@ func (m *Module) ProductForListing(ctx context.Context,
 	return out, nil
 }
 
-// listingImageURLs, ürün görsellerini herkese açık adrese çevirir.
+// listingImageURLs, ürün görsellerini kanala verilecek adreslere çevirir.
 //
-// GÖRSEL DEPOSU YOKSA BOŞ DÖNÜYOR: taşıyıcısız bir kurulumda adres
-// üretilemiyor ve bu gönderimi durdurmak için sebep değil.
+// YAPIŞTIRILAN ADRES OLDUĞU GİBİ GİDİYOR: tedarikçinin sunucusunda duruyor
+// ve yeniden yüklenmiyor.
+//
+// YÜKLENEN DOSYANIN KAYITLI ADRESİ YENİDEN KULLANILIYOR: adres ayaktaysa
+// hiçbir şey yüklenmiyor. Her gönderimde yeniden yüklemek dışarıda
+// sınırsız kopya bırakıyordu. Adres ölmüşse görsel yerelden yeniden
+// yükleniyor ve yeni adres ürün kaydına yazılıyor.
+//
+// GÖRSEL DEPOSU YOKSA yalnız yapıştırılan adresler gidiyor: taşıyıcısız
+// bir kurulumda adres üretilemiyor ve bu gönderimi durdurmak için sebep
+// değil.
 func (m *Module) listingImageURLs(ctx context.Context,
 	p *domain.Product) []string {
 
-	if m.images == nil {
-		return nil
-	}
 	out := make([]string, 0, len(p.Images))
 	for _, img := range p.Images {
-		url, err := m.images.PublicURL(ctx, img.LocalPath)
-		if err != nil || url == "" {
+		if img.Source == domain.ImageFromURL {
+			if u := strings.TrimSpace(img.OriginalURL); u != "" {
+				out = append(out, u)
+			}
 			continue
 		}
-		out = append(out, url)
+		if m.images == nil {
+			continue
+		}
+		fresh, changed, err := m.images.EnsurePublic(ctx, img)
+		if err != nil || fresh.PublicURL == "" {
+			continue
+		}
+		if changed {
+			// Kaydedilemezse bir sonraki gönderim adresi yeniden
+			// sınıyor; gönderim bunun için durmuyor.
+			_ = m.products.SetImagePublicURL(ctx, p.SellerID, img.ID,
+				fresh.PublicURL, fresh.PublicDeleteToken)
+		}
+		out = append(out, fresh.PublicURL)
 	}
 	return out
 }

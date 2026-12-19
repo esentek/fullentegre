@@ -34,9 +34,9 @@ func (m *mockRepo) Create(_ context.Context, c *domain.PlatformConnection) error
 	return nil
 }
 
-func (m *mockRepo) FindByID(_ context.Context, id domain.ConnectionID) (*domain.PlatformConnection, error) {
+func (m *mockRepo) FindByID(_ context.Context, id domain.ConnectionID, businessPartnerID string) (*domain.PlatformConnection, error) {
 	c, ok := m.conns[id]
-	if !ok {
+	if !ok || c.BusinessPartnerID() != businessPartnerID {
 		return nil, apperr.NotFound("connection.not_found", "bağlantı bulunamadı")
 	}
 	return c, nil
@@ -71,17 +71,23 @@ func (m *mockRepo) Update(_ context.Context, c *domain.PlatformConnection) error
 	return nil
 }
 
-func (m *mockRepo) Delete(_ context.Context, id domain.ConnectionID) error {
+func (m *mockRepo) Delete(_ context.Context, id domain.ConnectionID, _ string) error {
 	delete(m.conns, id)
 	return nil
 }
+
+// testPartner, testlerdeki iş ortağı. Kimlik artık UUID olmak zorunda.
+const testPartner = "0190f3a0-0000-7000-8000-000000000001"
 
 // --- Sahte şifreleyici ---
 
 type mockEncryptor struct{}
 
-func (mockEncryptor) Encrypt(plaintext []byte) ([]byte, error)  { return xorAll(plaintext), nil }
-func (mockEncryptor) Decrypt(ciphertext []byte) ([]byte, error) { return xorAll(ciphertext), nil }
+// AAD yok sayılıyor; seed eski biçimde yazdığı için legacy=true dönüyor.
+func (mockEncryptor) Encrypt(plaintext, _ []byte) ([]byte, error) { return xorAll(plaintext), nil }
+func (mockEncryptor) Decrypt(ciphertext, _ []byte) ([]byte, bool, error) {
+	return xorAll(ciphertext), true, nil
+}
 
 func xorAll(in []byte) []byte {
 	out := make([]byte, len(in))
@@ -93,8 +99,8 @@ func xorAll(in []byte) []byte {
 
 type brokenEncryptor struct{ mockEncryptor }
 
-func (brokenEncryptor) Decrypt([]byte) ([]byte, error) {
-	return nil, apperr.Invalid("test.decrypt_failed", "çözülemedi")
+func (brokenEncryptor) Decrypt([]byte, []byte) ([]byte, bool, error) {
+	return nil, false, apperr.Invalid("test.decrypt_failed", "çözülemedi")
 }
 
 // seed, depoya şifreli kimlik bilgisiyle bir bağlantı koyar.
@@ -118,13 +124,13 @@ func seed(t *testing.T, repo *mockRepo, id, businessPartnerID string, p domain.P
 
 func TestListConnectionsFiltersByBusinessPartner(t *testing.T) {
 	repo := newMockRepo()
-	seed(t, repo, "c1", "p1", domain.PlatformTrendyol, map[string]string{"api_key": "a"})
-	seed(t, repo, "c2", "p1", domain.PlatformN11, map[string]string{"api_key": "b"})
+	seed(t, repo, "c1", testPartner, domain.PlatformTrendyol, map[string]string{"api_key": "a"})
+	seed(t, repo, "c2", testPartner, domain.PlatformN11, map[string]string{"api_key": "b"})
 	seed(t, repo, "c3", "p2", domain.PlatformPazarama, map[string]string{"client_id": "c"})
 
 	h := NewListConnectionsHandler(repo)
 
-	list, err := h.Handle(context.Background(), &ListConnectionsRequest{BusinessPartnerID: "p1"})
+	list, err := h.Handle(context.Background(), &ListConnectionsRequest{BusinessPartnerID: testPartner})
 	if err != nil {
 		t.Fatalf("listelenemedi: %v", err)
 	}
@@ -132,7 +138,7 @@ func TestListConnectionsFiltersByBusinessPartner(t *testing.T) {
 		t.Fatalf("2 bağlantı beklenirken %d döndü", len(*list))
 	}
 	for _, c := range *list {
-		if c.BusinessPartnerID != "p1" {
+		if c.BusinessPartnerID != testPartner {
 			t.Errorf("başka iş ortağının kaydı listeye girdi: %s", c.BusinessPartnerID)
 		}
 	}
@@ -151,7 +157,7 @@ func TestListConnectionsRequiresBusinessPartnerID(t *testing.T) {
 
 func TestGetConnectionMasksCredentials(t *testing.T) {
 	repo := newMockRepo()
-	seed(t, repo, "c1", "p1", domain.PlatformTrendyol, map[string]string{
+	seed(t, repo, "c1", testPartner, domain.PlatformTrendyol, map[string]string{
 		"supplier_id": "123456",
 		"api_key":     "uzunbiranahtar",
 		"api_secret":  "abc",
@@ -159,7 +165,7 @@ func TestGetConnectionMasksCredentials(t *testing.T) {
 
 	h := NewGetConnectionHandler(repo, mockEncryptor{})
 
-	out, err := h.Handle(context.Background(), &GetConnectionRequest{ID: "c1"})
+	out, err := h.Handle(context.Background(), &GetConnectionRequest{BusinessPartnerID: testPartner, ID: "c1"})
 	if err != nil {
 		t.Fatalf("bağlantı getirilemedi: %v", err)
 	}
@@ -167,12 +173,13 @@ func TestGetConnectionMasksCredentials(t *testing.T) {
 	if out.Credentials["supplier_id"] != "****3456" {
 		t.Errorf("supplier_id maskesi yanlış: %s", out.Credentials["supplier_id"])
 	}
-	if out.Credentials["api_key"] != "****htar" {
-		t.Errorf("api_key maskesi yanlış: %s", out.Credentials["api_key"])
+	// Gizli alan uzunluğundan bağımsız TAMAMEN maskelenir; son dört
+	// karakteri bile dışarı çıkmaz.
+	if out.Credentials["api_key"] != "****" {
+		t.Errorf("gizli alan tamamen maskelenmeli: %s", out.Credentials["api_key"])
 	}
-	// Dört karakter ve altı tamamen maskelenir.
 	if out.Credentials["api_secret"] != "****" {
-		t.Errorf("kısa değer tamamen maskelenmeli: %s", out.Credentials["api_secret"])
+		t.Errorf("gizli alan tamamen maskelenmeli: %s", out.Credentials["api_secret"])
 	}
 	for _, v := range out.Credentials {
 		if strings.Contains(v, "uzunbiranahtar") {
@@ -183,11 +190,11 @@ func TestGetConnectionMasksCredentials(t *testing.T) {
 
 func TestGetConnectionSurvivesDecryptFailure(t *testing.T) {
 	repo := newMockRepo()
-	seed(t, repo, "c1", "p1", domain.PlatformN11, map[string]string{"api_key": "a"})
+	seed(t, repo, "c1", testPartner, domain.PlatformN11, map[string]string{"api_key": "a"})
 
 	h := NewGetConnectionHandler(repo, brokenEncryptor{})
 
-	out, err := h.Handle(context.Background(), &GetConnectionRequest{ID: "c1"})
+	out, err := h.Handle(context.Background(), &GetConnectionRequest{BusinessPartnerID: testPartner, ID: "c1"})
 	if err != nil {
 		t.Fatalf("çözme başarısızken bağlantı yine dönmeliydi: %v", err)
 	}
@@ -202,7 +209,7 @@ func TestGetConnectionSurvivesDecryptFailure(t *testing.T) {
 func TestGetMissingConnection(t *testing.T) {
 	h := NewGetConnectionHandler(newMockRepo(), mockEncryptor{})
 
-	_, err := h.Handle(context.Background(), &GetConnectionRequest{ID: "yok"})
+	_, err := h.Handle(context.Background(), &GetConnectionRequest{BusinessPartnerID: testPartner, ID: "yok"})
 	if !apperr.IsNotFound(err) {
 		t.Errorf("olmayan bağlantı KindNotFound döndürmeli: %v", err)
 	}
@@ -376,14 +383,14 @@ func TestListPlatformsReturnsThreeAvailabilityStates(t *testing.T) {
 // kendi yorumlaması kuralın iki yerde tutulması olurdu.
 func TestListConnectionsReturnsConnectedFlag(t *testing.T) {
 	repo := newMockRepo()
-	seed(t, repo, "c1", "p1", domain.PlatformTrendyol, map[string]string{"api_key": "a"})
-	seed(t, repo, "c2", "p1", domain.PlatformN11, map[string]string{"app_key": "b"})
+	seed(t, repo, "c1", testPartner, domain.PlatformTrendyol, map[string]string{"api_key": "a"})
+	seed(t, repo, "c2", testPartner, domain.PlatformN11, map[string]string{"app_key": "b"})
 
 	// c1 doğrulanmış, c2 denenmemiş.
 	repo.conns["c1"].MarkOK()
 
 	h := NewListConnectionsHandler(repo)
-	list, err := h.Handle(context.Background(), &ListConnectionsRequest{BusinessPartnerID: "p1"})
+	list, err := h.Handle(context.Background(), &ListConnectionsRequest{BusinessPartnerID: testPartner})
 	if err != nil {
 		t.Fatalf("listelenemedi: %v", err)
 	}
@@ -404,12 +411,12 @@ func TestListConnectionsReturnsConnectedFlag(t *testing.T) {
 // Kesilmiş bağlantı bağlı görünmemeli ama kaydı durmalı.
 func TestListConnectionsKeepsDisconnectedConnection(t *testing.T) {
 	repo := newMockRepo()
-	seed(t, repo, "c1", "p1", domain.PlatformKargonomi, map[string]string{"token": "t"})
+	seed(t, repo, "c1", testPartner, domain.PlatformKargonomi, map[string]string{"token": "t"})
 	repo.conns["c1"].MarkOK()
 	repo.conns["c1"].Disconnect()
 
 	h := NewListConnectionsHandler(repo)
-	list, _ := h.Handle(context.Background(), &ListConnectionsRequest{BusinessPartnerID: "p1"})
+	list, _ := h.Handle(context.Background(), &ListConnectionsRequest{BusinessPartnerID: testPartner})
 
 	if len(*list) != 1 {
 		t.Fatalf("kesilmiş bağlantı listede kalmalı, %d kayıt döndü", len(*list))
@@ -420,5 +427,66 @@ func TestListConnectionsKeepsDisconnectedConnection(t *testing.T) {
 	}
 	if c.Status != string(domain.StatusDisconnected) {
 		t.Errorf("durum disconnected olmalı, %s geldi", c.Status)
+	}
+}
+
+// --- Kayıt sahipliği ve maske ---
+
+// Başka iş ortağının kimliğiyle kayıt görünmez: NotFound döner.
+func TestGetConnectionRequiresOwner(t *testing.T) {
+	repo := newMockRepo()
+	seed(t, repo, "c1", testPartner, domain.PlatformN11, map[string]string{"app_key": "a"})
+
+	h := NewGetConnectionHandler(repo, mockEncryptor{})
+	_, err := h.Handle(context.Background(), &GetConnectionRequest{
+		BusinessPartnerID: "0190f3a0-0000-7000-8000-000000000002", ID: "c1"})
+	if !apperr.IsNotFound(err) {
+		t.Errorf("başka iş ortağı için NotFound beklenir: %v", err)
+	}
+}
+
+// İş ortağı kimliği boş ya da UUID değilse 400; 500'e düşmemeli.
+func TestBusinessPartnerIDMustBeUUID(t *testing.T) {
+	repo := newMockRepo()
+	for _, bad := range []string{"", "p1"} {
+		_, err := NewGetConnectionHandler(repo, mockEncryptor{}).Handle(context.Background(),
+			&GetConnectionRequest{BusinessPartnerID: bad, ID: "c1"})
+		if !apperr.IsInvalid(err) {
+			t.Errorf("get %q: KindInvalid beklenir: %v", bad, err)
+		}
+		_, err = NewListConnectionsHandler(repo).Handle(context.Background(),
+			&ListConnectionsRequest{BusinessPartnerID: bad})
+		if !apperr.IsInvalid(err) {
+			t.Errorf("list %q: KindInvalid beklenir: %v", bad, err)
+		}
+	}
+}
+
+// Her platformun gizli alanları tamamen, açık alanları son dört karakterle
+// maskelenir. Platformun tanımadığı (eski kayıtta kalmış) alan gizli sayılır.
+func TestGetConnectionMasksSecretFieldsFully(t *testing.T) {
+	repo := newMockRepo()
+	seed(t, repo, "c1", testPartner, domain.PlatformHepsiburada, map[string]string{
+		"store_id":  "1a2b3c4d-0000-4000-8000-00000000abcd",
+		"username":  "kullaniciadi",
+		"password":  "servisanahtariuzun",
+		"eski_alan": "eskideger",
+	})
+
+	out, err := NewGetConnectionHandler(repo, mockEncryptor{}).Handle(context.Background(),
+		&GetConnectionRequest{BusinessPartnerID: testPartner, ID: "c1"})
+	if err != nil {
+		t.Fatalf("bağlantı getirilemedi: %v", err)
+	}
+	want := map[string]string{
+		"store_id":  "****abcd",
+		"username":  "****iadi",
+		"password":  "****",
+		"eski_alan": "****",
+	}
+	for k, v := range want {
+		if out.Credentials[k] != v {
+			t.Errorf("%s maskesi %q olmalı, %q geldi", k, v, out.Credentials[k])
+		}
 	}
 }

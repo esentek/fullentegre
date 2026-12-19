@@ -183,9 +183,12 @@ func request(ctx context.Context, c doer, key httpclient.Key, req *http.Request,
 			"pazaryeri kimlik bilgilerini kabul etmedi")
 	}
 	if resp.StatusCode >= 400 {
+		// HAM GÖVDE HATAYA YAZILMIYOR: pazaryeri hata gövdesinde
+		// gönderdiğimiz isteği (müşteri adı, adres) geri yansıtabiliyor ve
+		// bu hata log'a düşüyor. Yalnız durum kodu ve pazaryerinin kendi
+		// hata kodu / mesajı taşınıyor (errorSummary).
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("pazaryeri %d döndü: %s",
-			resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("pazaryeri %d döndü%s", resp.StatusCode, errorSummary(body))
 	}
 
 	if dest == nil {
@@ -227,6 +230,81 @@ func responseShape(body []byte) string {
 	}
 	sort.Strings(names)
 	return " (yanıttaki alanlar: " + strings.Join(names, ", ") + ")"
+}
+
+// errorSummary, pazaryerinin hata gövdesinden YALNIZ hata kodunu ve hata
+// mesajını çıkarır; ham gövde hiçbir zaman döndürülmez.
+//
+// Niçin: hata gövdesi gönderdiğimiz isteği yansıtabiliyor (müşteri adı,
+// adres, telefon). Hata metni log'a düşüyor; ham gövde orada kişisel veri
+// demek. Pazaryerlerinin hata biçimleri farklı ama alan adları ortak bir
+// kümeden geliyor (code, errorCode, key, messageCode / message,
+// userMessage, detail, title); bu adlardaki ilk dolu değer alınıyor.
+// "errors" dizisi varsa ilk elemanına bakılıyor.
+//
+// Gövde JSON değilse ya da bu alanlar yoksa boş döner: durum kodu tek
+// başına kalır.
+func errorSummary(body []byte) string {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil || len(obj) == 0 {
+		return ""
+	}
+	// Trendyol hatayı "errors" dizisinde veriyor.
+	if raw, ok := obj["errors"]; ok {
+		var list []map[string]json.RawMessage
+		if json.Unmarshal(raw, &list) == nil && len(list) > 0 {
+			for k, v := range list[0] {
+				if _, exists := obj[k]; !exists {
+					obj[k] = v
+				}
+			}
+		}
+	}
+
+	code := firstStringField(obj, "code", "errorCode", "messageCode", "key", "error")
+	msg := firstStringField(obj, "message", "userMessage", "errorMessage", "detail", "title")
+	parts := make([]string, 0, 2)
+	if code != "" {
+		parts = append(parts, "kod="+code)
+	}
+	if msg != "" {
+		parts = append(parts, "mesaj="+msg)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+// maxErrorField, hata özetine alınan tek alanın en uzun hâli. Mesaj alanı
+// da isteği yansıtabildiği için kısa tutuluyor.
+const maxErrorField = 160
+
+// firstStringField, verilen adlardan ilk DOLU metin ya da sayı alanını verir.
+func firstStringField(obj map[string]json.RawMessage, names ...string) string {
+	for _, n := range names {
+		raw, ok := obj[n]
+		if !ok {
+			continue
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			var num json.Number
+			if json.Unmarshal(raw, &num) != nil {
+				continue
+			}
+			s = num.String()
+		}
+		s = strings.Join(strings.Fields(s), " ")
+		if s == "" {
+			continue
+		}
+		if r := []rune(s); len(r) > maxErrorField {
+			s = string(r[:maxErrorField]) + "…"
+		}
+		return s
+	}
+	return ""
 }
 
 // key, hız sınırı ve devre kesicinin anahtarı: pazaryeri × satıcı.

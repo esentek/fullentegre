@@ -40,19 +40,65 @@ type mockRepo struct {
 	// lastCoveredSince, kayıp tespitine geçen tarih tabanı.
 	lastCoveredSince time.Time
 	countFilters     []application.PackageFilter
+
+	// status, "veritabanındaki" lokal durum. Sahte depo aggregate'i
+	// işaretçiyle sakladığı için handler'ın bellekteki değişikliği
+	// veritabanına yazılmış gibi görünürdü; koşullu yazma bu ayrı tabloya
+	// bakıyor.
+	status map[domain.PackageID]domain.LocalStatus
+	// claims, başarılı ClaimStatus çağrıları ("from->to").
+	claims []string
+	// rebuild verilirse FindOrderByPackage her çağrıda YENİ bir aggregate
+	// kuruyor (gerçek depo gibi); eşzamanlılık testleri bunu kullanıyor.
+	rebuild func(status domain.LocalStatus) *domain.Order
+	// beforeSave, koşullu yazmadan hemen önce çalışır; senkron turunun
+	// arada durumu değiştirmesini taklit etmek için.
+	beforeSave func()
 }
 
 func newMockRepo() *mockRepo {
 	return &mockRepo{
 		orders:  map[domain.PackageID]*domain.Order{},
 		cursors: map[string]application.SyncCursor{},
+		status:  map[domain.PackageID]domain.LocalStatus{},
 	}
 }
 
 func (m *mockRepo) add(o *domain.Order) {
 	for _, p := range o.Packages() {
 		m.orders[p.ID()] = o
+		m.status[p.ID()] = p.LocalStatus()
 	}
+}
+
+func (m *mockRepo) ClaimStatus(_ context.Context, sellerID string, id domain.PackageID,
+	from, to domain.LocalStatus) error {
+	o, ok := m.orders[id]
+	if !ok || o.SellerID() != sellerID {
+		return apperr.NotFound("package.not_found", "paket bulunamadı")
+	}
+	if m.status[id] != from {
+		return apperr.Conflict("package.status_changed", "paketin durumu değişti")
+	}
+	m.status[id] = to
+	m.claims = append(m.claims, string(from)+"->"+string(to))
+	return nil
+}
+
+func (m *mockRepo) SavePackageIf(_ context.Context, sellerID string, p *domain.Package,
+	expect application.PackageGuard) (bool, error) {
+	if m.beforeSave != nil {
+		m.beforeSave()
+	}
+	if m.failUpsert {
+		return false, errors.New("yazılamadı")
+	}
+	if m.status[p.ID()] != expect.LocalStatus {
+		return false, nil
+	}
+	m.status[p.ID()] = p.LocalStatus()
+	m.upserts++
+	return true, nil
 }
 
 func (m *mockRepo) Upsert(_ context.Context, o *domain.Order) error {
@@ -71,6 +117,9 @@ func (m *mockRepo) FindOrderByPackage(_ context.Context, sellerID string, id dom
 	o, ok := m.orders[id]
 	if !ok || o.SellerID() != sellerID {
 		return nil, apperr.NotFound("package.not_found", "paket bulunamadı")
+	}
+	if m.rebuild != nil {
+		return m.rebuild(m.status[id]), nil
 	}
 	return o, nil
 }

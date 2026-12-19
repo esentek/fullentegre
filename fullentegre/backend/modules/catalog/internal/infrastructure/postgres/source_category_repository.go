@@ -8,7 +8,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -225,8 +224,7 @@ func readSourceCategories(rows pgx.Rows) ([]domain.SourceCategory, error) {
 // Kullanıcı "%" yazarsa bütün ağaç dönerdi; "_" yazarsa tek harf joker
 // olurdu. İkisi de aramayı kullanıcının kastetmediği bir şeye çevirir.
 func escapedCategoryPattern(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
+	return escapeLike(s)
 }
 
 // ExistingExternalIDs, verilen kimliklerden ağaçta gerçekten var olanları

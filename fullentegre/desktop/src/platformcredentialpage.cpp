@@ -109,7 +109,7 @@ void PlatformCredentialPage::prefill(const QJsonObject &pending)
 // oradan anlaşılıyor (bkz. collectCredentials).
 void PlatformCredentialPage::loadStoredCredentials()
 {
-    m_api->getConnection(m_connectionId,
+    m_api->getConnection(m_connectionId, m_businessPartnerId,
         [this, kendim = QPointer<PlatformCredentialPage>(this)](bool ok, QJsonObject conn) {
         // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
         if (!kendim) return;
@@ -387,7 +387,7 @@ void PlatformCredentialPage::saveAndConnect()
     QJsonObject body;
     body.insert("credentials", creds);
 
-    m_api->updateConnection(m_connectionId, body,
+    m_api->updateConnection(m_connectionId, m_businessPartnerId, body,
         [this, kendim = QPointer<PlatformCredentialPage>(this)](bool ok, QJsonObject, QString err) {
         // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
         if (!kendim) return;
@@ -408,7 +408,7 @@ void PlatformCredentialPage::verify(const QString &connectionId)
     showInfo(QString::fromUtf8(
         "Kaydedildi. Pazaryerine ba\304\237lan\304\261l\304\261yor..."));
 
-    m_api->testConnection(connectionId,
+    m_api->testConnection(connectionId, m_businessPartnerId,
         [this, kendim = QPointer<PlatformCredentialPage>(this)](bool reached, QString outcome, QString message) {
         // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
         if (!kendim) return;
@@ -445,7 +445,7 @@ void PlatformCredentialPage::disconnectConnection()
     setBusy(true);
     showInfo(QString::fromUtf8("Ba\304\237lant\304\261 kesiliyor..."));
 
-    m_api->disconnectConnection(m_connectionId, [this, kendim = QPointer<PlatformCredentialPage>(this)](bool ok, QString err) {
+    m_api->disconnectConnection(m_connectionId, m_businessPartnerId, [this, kendim = QPointer<PlatformCredentialPage>(this)](bool ok, QString err) {
         // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
         if (!kendim) return;
         setBusy(false);

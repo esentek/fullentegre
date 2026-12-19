@@ -37,9 +37,18 @@ func Migrations() database.ModuleMigrations {
 	return database.ModuleMigrations{Module: "partners", Files: sub}
 }
 
+// ConnectionChecker, iş ortağının pazaryeri bağlantısı olup olmadığını
+// söyleyen sözleşme. account modülünün *Module tipi karşılıyor; main.go onu
+// verir. partners account'u import etmez.
+type ConnectionChecker = application.ConnectionChecker
+
 // Deps, partners modülünün dışarıdan aldığı bağımlılıklar.
+//
+// Connections verilmezse iş ortağı silme reddedilir: bağlantısı olup
+// olmadığı bilinmeden silmek sahipsiz şifreli kimlik bilgisi bırakabilir.
 type Deps struct {
-	Pool *pgxpool.Pool
+	Pool        *pgxpool.Pool
+	Connections ConnectionChecker
 }
 
 // Module, partners modülünün çalışma anındaki hali: repo + use case handler'ları.
@@ -58,7 +67,7 @@ func New(d Deps) *Module {
 				CreateBusinessPartner:     command.NewCreateBusinessPartnerHandler(repo),
 				UpdateBusinessPartner:     command.NewUpdateBusinessPartnerHandler(repo),
 				DeactivateBusinessPartner: command.NewDeactivateBusinessPartnerHandler(repo),
-				DeleteBusinessPartner:     command.NewDeleteBusinessPartnerHandler(repo),
+				DeleteBusinessPartner:     command.NewDeleteBusinessPartnerHandler(repo, d.Connections),
 			},
 			Queries: api.Queries{
 				GetOwner:           query.NewGetOwnerHandler(repo),

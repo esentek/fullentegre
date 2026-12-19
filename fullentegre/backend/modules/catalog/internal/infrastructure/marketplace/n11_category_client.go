@@ -119,7 +119,7 @@ func (c *N11CategoryClient) FetchTree(ctx context.Context,
 	}
 
 	var decoded n11CategoryResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, categoryBodyLimit)).Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("n11 kategori cevabı çözülemedi: %w", err)
 	}
 

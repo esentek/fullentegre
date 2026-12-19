@@ -7,7 +7,6 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -36,8 +35,9 @@ func NewCreateConnectionHandler(repo application.ConnectionRepository, enc appli
 }
 
 func (h *CreateConnectionHandler) Handle(ctx context.Context, req *CreateConnectionRequest) (*application.ConnectionResponse, error) {
-	if req.BusinessPartnerID == "" {
-		return nil, apperr.Invalid("connection.business_partner_required", "iş ortağı kimliği boş olamaz")
+	partnerID, err := application.ParseBusinessPartnerID(req.BusinessPartnerID)
+	if err != nil {
+		return nil, err
 	}
 	if req.Platform == "" {
 		return nil, apperr.Invalid("connection.platform_required", "platform boş olamaz")
@@ -63,30 +63,28 @@ func (h *CreateConnectionHandler) Handle(ctx context.Context, req *CreateConnect
 	if err := requireFields(platform, req.Credentials); err != nil {
 		return nil, err
 	}
-	// Biçim kuralları (ör. Trendyol entegratör adı alfanumerik olmalı).
-	// Burada yakalanmazsa pazaryeri isteği reddeder ve kullanıcı sebebini
-	// anlamaz.
+	// Sözleşme denetimi: tanımsız alan, aşırı uzun değer, URL'ye yazılan
+	// alanların biçimi ve platforma özel kurallar (ör. Trendyol entegratör
+	// adı). Burada yakalanmazsa pazaryeri isteği reddeder ve kullanıcı
+	// sebebini anlamaz.
 	if err := platform.ValidateCredentials(req.Credentials); err != nil {
 		return nil, err
 	}
 
-	credsJSON, err := json.Marshal(req.Credentials)
-	if err != nil {
-		return nil, fmt.Errorf("kimlik bilgisi JSON'a çevrilemedi: %w", err)
-	}
-
-	encrypted, err := h.enc.Encrypt(credsJSON)
-	if err != nil {
-		return nil, fmt.Errorf("kimlik bilgisi şifrelenemedi: %w", err)
-	}
-
+	// Kimlik ŞİFRELEMEDEN ÖNCE üretiliyor: şifreli metin bu kimliğe ve iş
+	// ortağına bağlanıyor (CredentialsAAD).
 	id, err := uuid.NewV7()
 	if err != nil {
 		return nil, fmt.Errorf("bağlantı kimliği üretilemedi: %w", err)
 	}
+	connID := domain.ConnectionID(id.String())
 
-	conn, err := domain.NewConnection(domain.ConnectionID(id.String()),
-		req.BusinessPartnerID, platform, encrypted)
+	encrypted, err := application.SealCredentials(h.enc, connID, partnerID, req.Credentials)
+	if err != nil {
+		return nil, err
+	}
+
+	conn, err := domain.NewConnection(connID, partnerID, platform, encrypted)
 	if err != nil {
 		return nil, err
 	}

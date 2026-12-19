@@ -9,6 +9,8 @@ rem TUZAK: PATH'i bu satirda genisletmek CALISMIYOR. cmd butun komutu
 rem bastan ayristirdigi icin %PATH% vcvars64 kosmadan ONCE genisliyor
 rem ve cl.exe kayboluyor.
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
-cd /d "c:\Users\omery\Desktop\FullEntegre\fullentegre\desktop\build"
+rem Yol betigin kendi klasorunden (%~dp0) turetiliyor; depo nereye
+rem kopyalanirsa kopyalansin calisir.
+cd /d "%~dp0build"
 "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe" %*
 echo NINJA_EXIT=%ERRORLEVEL%

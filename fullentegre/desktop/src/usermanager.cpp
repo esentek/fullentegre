@@ -24,38 +24,37 @@ static const QStringList ROLES = {
     "admin", "yonetici", "depo", "kargo_hazirlama", "pazaryeri"
 };
 
+// PANEL İZİNLERİ SUNUCUNUN SÖZLÜĞÜYLE BİREBİR AYNI (ADR-0038).
+//
+// Yaşanmış hata: buradaki anahtarlar ("siparis_listesi", "stok_takibi"
+// …) sunucuda hiç yoktu. Sunucu eskiden bilinmeyen anahtarı sessizce
+// kaydediyordu ve ekranda işaretlenen izinlerin hiçbiri bir kapıyı
+// açmıyordu. Artık sunucu bilinmeyen anahtarı 400 ile reddediyor.
+// Karşılığı: modules/identity/internal/domain/role.go.
 static const QStringList PANEL_KEYS = {
-    "siparis_listesi", "siparis_detay", "stok_takibi",
-    "urun_yonetimi", "kargo_hazirlama", "iade_yonetimi",
-    "musteri_mesajlari", "finans_rapor", "pazaryeri_ayarlari",
-    "kullanici_yonetimi", "sistem_ayarlari", "etkinlik_kaydi"
+    "panel.siparisler", "panel.musteri", "panel.urun",
+    "panel.ilanlar", "panel.marka", "panel.ayarlar", "panel.admin"
 };
 
+// ROL VARSAYILANLARI DA SUNUCUDAKİYLE AYNI (role.go · roleDefaults).
+// Admin izin kontrolünden muaf; kutuların hepsi işaretli görünüyor.
 static const QMap<QString, QStringList> ROLE_DEFAULTS = {
     {"admin", PANEL_KEYS},
-    {"yonetici", {"siparis_listesi", "siparis_detay", "stok_takibi",
-                  "urun_yonetimi", "kargo_hazirlama", "iade_yonetimi",
-                  "musteri_mesajlari", "finans_rapor", "pazaryeri_ayarlari",
-                  "kullanici_yonetimi"}},
-    {"depo", {"siparis_listesi", "stok_takibi", "urun_yonetimi"}},
-    {"kargo_hazirlama", {"siparis_listesi", "siparis_detay", "kargo_hazirlama"}},
-    {"pazaryeri", {"siparis_listesi", "siparis_detay", "musteri_mesajlari",
-                   "pazaryeri_ayarlari"}}
+    {"yonetici", {"panel.siparisler", "panel.musteri", "panel.urun",
+                  "panel.ilanlar", "panel.marka", "panel.ayarlar"}},
+    {"depo", {"panel.urun", "panel.ilanlar"}},
+    {"kargo_hazirlama", {"panel.siparisler"}},
+    {"pazaryeri", {"panel.ilanlar", "panel.urun", "panel.marka"}}
 };
 
 static const QMap<QString, QString> PERM_LABELS = {
-    {"siparis_listesi",    QString::fromUtf8("Sipari\305\237 Listesi")},
-    {"siparis_detay",      QString::fromUtf8("Sipari\305\237 Detay")},
-    {"stok_takibi",        QString::fromUtf8("Stok Takibi")},
-    {"urun_yonetimi",      QString::fromUtf8("\303\234r\303\274n Y\303\266netimi")},
-    {"kargo_hazirlama",    QString::fromUtf8("Kargo Haz\304\261rlama")},
-    {"iade_yonetimi",      QString::fromUtf8("\304\260ade Y\303\266netimi")},
-    {"musteri_mesajlari",  QString::fromUtf8("M\303\274\305\237teri Mesajlar\304\261")},
-    {"finans_rapor",       "Finans Rapor"},
-    {"pazaryeri_ayarlari", QString::fromUtf8("Pazaryeri Ayarlar\304\261")},
-    {"kullanici_yonetimi", QString::fromUtf8("Kullan\304\261c\304\261 Y\303\266netimi")},
-    {"sistem_ayarlari",    QString::fromUtf8("Sistem Ayarlar\304\261")},
-    {"etkinlik_kaydi",     QString::fromUtf8("Etkinlik Kayd\304\261")}
+    {"panel.siparisler", QString::fromUtf8("Siparişler")},
+    {"panel.musteri",    QString::fromUtf8("Müşteri ve Tedarikçi Yönetimi")},
+    {"panel.urun",       QString::fromUtf8("Kalem ve Ürün Yönetimi")},
+    {"panel.ilanlar",    QString::fromUtf8("Pazaryeri İlanları")},
+    {"panel.marka",      QString::fromUtf8("Marka Yönetimi")},
+    {"panel.ayarlar",    QString::fromUtf8("Hesap ve Yetkilendirme Ayarları")},
+    {"panel.admin",      QString::fromUtf8("Admin Ayarları")}
 };
 
 static void applyDefaults(const QString &role,

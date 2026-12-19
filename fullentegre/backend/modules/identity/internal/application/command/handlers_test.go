@@ -9,6 +9,7 @@ package command
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -23,8 +24,9 @@ import (
 // --- Sahte kullanıcı deposu ---
 
 type mockUsers struct {
-	rows      map[domain.UserID]*application.UserRow
-	updateErr error
+	rows        map[domain.UserID]*application.UserRow
+	updateErr   error
+	updateCalls int
 }
 
 func newMockUsers() *mockUsers {
@@ -53,19 +55,18 @@ func (m *mockUsers) Create(_ context.Context, u *domain.User, cred application.C
 	return nil
 }
 
-func (m *mockUsers) Update(_ context.Context, u *domain.User) error {
+// Update, gerçek depodaki gibi rol/aktiflik ve izinleri tek çağrıda yazar;
+// hata verirse hiçbirini yazmaz.
+func (m *mockUsers) Update(_ context.Context, u *domain.User, perms []domain.Permission) error {
+	m.updateCalls++
 	if m.updateErr != nil {
 		return m.updateErr
 	}
 	if r, ok := m.rows[u.ID()]; ok {
 		r.User = u
-	}
-	return nil
-}
-
-func (m *mockUsers) UpdatePermissions(_ context.Context, id domain.UserID, perms []domain.Permission) error {
-	if r, ok := m.rows[id]; ok {
-		r.Permissions = perms
+		if perms != nil {
+			r.Permissions = perms
+		}
 	}
 	return nil
 }
@@ -98,21 +99,33 @@ func (m *mockRevoked) IsRevoked(_ context.Context, jti string) (bool, error) {
 	return ok, nil
 }
 
+func (m *mockRevoked) Consume(_ context.Context, jti string, expiresAt time.Time) (bool, error) {
+	if _, ok := m.jtis[jti]; ok {
+		return false, nil
+	}
+	m.jtis[jti] = expiresAt
+	return true, nil
+}
+
 func (m *mockRevoked) DeleteExpired(context.Context) (int64, error) { return 0, nil }
 
 // --- Sahte giriş denemesi deposu ---
 
 type mockAttempts struct {
-	failures int // RecentFailures'ın döndüreceği sayı
-	recorded []bool
+	failures  int // RecentFailures'ın döndüreceği sayı
+	recorded  []bool
+	recordIPs []string
+	askedIPs  []string
 }
 
-func (m *mockAttempts) Record(_ context.Context, _, _ string, succeeded bool) error {
+func (m *mockAttempts) Record(_ context.Context, _, _, clientIP string, succeeded bool) error {
 	m.recorded = append(m.recorded, succeeded)
+	m.recordIPs = append(m.recordIPs, clientIP)
 	return nil
 }
 
-func (m *mockAttempts) RecentFailures(context.Context, string, string, time.Time) (int, error) {
+func (m *mockAttempts) RecentFailures(_ context.Context, _, _, clientIP string, _ time.Time) (int, error) {
+	m.askedIPs = append(m.askedIPs, clientIP)
 	return m.failures, nil
 }
 
@@ -146,11 +159,30 @@ func (mockHasher) Verify(plain string, c application.Credential) bool {
 	return plain == string(c.Hash)
 }
 
+// countingHasher, Verify'ın kaç kez çağrıldığını sayar. Zamanlama sızıntısı
+// testinde her yolun bir kez özütleme yaptığını ölçmek için.
+type countingHasher struct {
+	mockHasher
+	verifies int
+}
+
+func (h *countingHasher) Verify(plain string, c application.Credential) bool {
+	h.verifies++
+	return h.mockHasher.Verify(plain, c)
+}
+
 // --- Sahte jeton üreticisi ---
 
 type mockTokens struct {
 	verifyErr error
 	issued    int
+	// subjects, jeton dizisi başına Verify'ın döndüreceği kullanıcı kimliği;
+	// verilmemişse "u1".
+	subjects map[string]string
+	// errs, jeton dizisi başına Verify'ın döndüreceği hata.
+	errs map[string]error
+	// refreshN, üretilen refresh jetonlarını birbirinden ayırmak için sayaç.
+	refreshN int
 }
 
 func (m *mockTokens) IssueAccess(userID, _ string) (token.Issued, error) {
@@ -161,7 +193,9 @@ func (m *mockTokens) IssueAccess(userID, _ string) (token.Issued, error) {
 
 func (m *mockTokens) IssueRefresh(userID string) (token.Issued, error) {
 	m.issued++
-	return token.Issued{Token: "refresh-" + userID, JTI: "jti-refresh-" + userID,
+	m.refreshN++
+	tok := fmt.Sprintf("refresh-%s-%d", userID, m.refreshN)
+	return token.Issued{Token: tok, JTI: "jti-" + tok,
 		ExpiresAt: time.Now().Add(168 * time.Hour)}, nil
 }
 
@@ -169,10 +203,17 @@ func (m *mockTokens) Verify(tokenStr string, _ token.Type) (*token.Claims, error
 	if m.verifyErr != nil {
 		return nil, m.verifyErr
 	}
+	if err := m.errs[tokenStr]; err != nil {
+		return nil, err
+	}
+	sub := "u1"
+	if s, ok := m.subjects[tokenStr]; ok {
+		sub = s
+	}
 	return &token.Claims{
 		Role: "admin",
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   "u1",
+			Subject:   sub,
 			ID:        "jti-" + tokenStr,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
 		},
@@ -338,8 +379,8 @@ func TestRefreshSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("yenileme başarısız: %v", err)
 	}
-	if res.AccessToken == "" {
-		t.Error("access jetonu dönmedi")
+	if res.AccessToken == "" || res.RefreshToken == "" {
+		t.Error("jeton çifti dönmedi")
 	}
 }
 
@@ -415,12 +456,28 @@ func TestLogoutTokenRequired(t *testing.T) {
 
 // --- CreateUser ---
 
-func TestCreateUser(t *testing.T) {
+const strongPassword = "uzun-bir-sifre-123"
+
+// asActor, isteği yapan kullanıcıyı context'e koyar (AuthMiddleware'in işi).
+func asActor(id string) context.Context {
+	return application.WithActor(context.Background(), domain.UserID(id))
+}
+
+// usersWithActors, admin (adm) ve yönetici (mgr) actor'ları hazır bir depo.
+func usersWithActors(t *testing.T) *mockUsers {
+	t.Helper()
 	users := newMockUsers()
+	seedUser(t, users, "adm", "Admin", "Kisi", strongPassword, domain.RoleAdmin, true)
+	seedUser(t, users, "mgr", "Yonetici", "Kisi", strongPassword, domain.RoleManager, true)
+	return users
+}
+
+func TestCreateUser(t *testing.T) {
+	users := usersWithActors(t)
 	h := NewCreateUserHandler(users, mockHasher{})
 
-	res, err := h.Handle(context.Background(), &CreateUserRequest{
-		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleWarehouse,
+	res, err := h.Handle(asActor("adm"), &CreateUserRequest{
+		FirstName: "Yeni", LastName: "Kisi", Password: strongPassword, Role: domain.RoleWarehouse,
 	})
 	if err != nil {
 		t.Fatalf("kullanıcı oluşturulamadı: %v", err)
@@ -438,11 +495,11 @@ func TestCreateUser(t *testing.T) {
 }
 
 func TestCreateUserExplicitPermissionsWin(t *testing.T) {
-	users := newMockUsers()
+	users := usersWithActors(t)
 	h := NewCreateUserHandler(users, mockHasher{})
 
-	res, err := h.Handle(context.Background(), &CreateUserRequest{
-		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleWarehouse,
+	res, err := h.Handle(asActor("adm"), &CreateUserRequest{
+		FirstName: "Yeni", LastName: "Kisi", Password: strongPassword, Role: domain.RoleWarehouse,
 		Permissions: []domain.Permission{domain.PanelOrders},
 	})
 	if err != nil {
@@ -454,9 +511,9 @@ func TestCreateUserExplicitPermissionsWin(t *testing.T) {
 }
 
 func TestCreateUserFieldsRequired(t *testing.T) {
-	h := NewCreateUserHandler(newMockUsers(), mockHasher{})
+	h := NewCreateUserHandler(usersWithActors(t), mockHasher{})
 
-	_, err := h.Handle(context.Background(), &CreateUserRequest{
+	_, err := h.Handle(asActor("adm"), &CreateUserRequest{
 		FirstName: "Yeni", Role: domain.RoleWarehouse,
 	})
 	if !apperr.IsInvalid(err) {
@@ -465,10 +522,10 @@ func TestCreateUserFieldsRequired(t *testing.T) {
 }
 
 func TestCreateUserInvalidRole(t *testing.T) {
-	h := NewCreateUserHandler(newMockUsers(), mockHasher{})
+	h := NewCreateUserHandler(usersWithActors(t), mockHasher{})
 
-	_, err := h.Handle(context.Background(), &CreateUserRequest{
-		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: "sahte_rol",
+	_, err := h.Handle(asActor("adm"), &CreateUserRequest{
+		FirstName: "Yeni", LastName: "Kisi", Password: strongPassword, Role: "sahte_rol",
 	})
 	if !apperr.IsInvalid(err) {
 		t.Errorf("tanımsız rol KindInvalid döndürmeli: %v", err)
@@ -476,11 +533,11 @@ func TestCreateUserInvalidRole(t *testing.T) {
 }
 
 func TestCreateUserStoresNoPlaintextPassword(t *testing.T) {
-	users := newMockUsers()
+	users := usersWithActors(t)
 	h := NewCreateUserHandler(users, mockHasher{})
 
-	res, err := h.Handle(context.Background(), &CreateUserRequest{
-		FirstName: "Yeni", LastName: "Kisi", Password: "sifre123", Role: domain.RoleWarehouse,
+	res, err := h.Handle(asActor("adm"), &CreateUserRequest{
+		FirstName: "Yeni", LastName: "Kisi", Password: strongPassword, Role: domain.RoleWarehouse,
 	})
 	if err != nil {
 		t.Fatalf("kullanıcı oluşturulamadı: %v", err)
@@ -494,15 +551,111 @@ func TestCreateUserStoresNoPlaintextPassword(t *testing.T) {
 	}
 }
 
+// Şifre politikası: en az 12 karakter. Karakter sayılır, bayt değil —
+// Türkçe harfli 12 karakterlik şifre geçmeli.
+func TestCreateUserPasswordPolicy(t *testing.T) {
+	h := NewCreateUserHandler(usersWithActors(t), mockHasher{})
+
+	_, err := h.Handle(asActor("adm"), &CreateUserRequest{
+		FirstName: "Kisa", LastName: "Sifre", Password: "kisa-sifre1", Role: domain.RoleWarehouse,
+	})
+	if !apperr.IsInvalid(err) {
+		t.Errorf("11 karakterlik şifre KindInvalid döndürmeli: %v", err)
+	}
+
+	if _, err := h.Handle(asActor("adm"), &CreateUserRequest{
+		FirstName: "Tam", LastName: "Sinir", Password: "çğıöşüçğıöşü", Role: domain.RoleWarehouse,
+	}); err != nil {
+		t.Errorf("12 karakterlik şifre kabul edilmeli: %v", err)
+	}
+}
+
+func TestCreateUserRejectsUnknownPermission(t *testing.T) {
+	h := NewCreateUserHandler(usersWithActors(t), mockHasher{})
+
+	_, err := h.Handle(asActor("adm"), &CreateUserRequest{
+		FirstName: "Yeni", LastName: "Kisi", Password: strongPassword, Role: domain.RoleWarehouse,
+		Permissions: []domain.Permission{"panel.sahte"},
+	})
+	if !apperr.IsInvalid(err) {
+		t.Errorf("tanımsız izin KindInvalid döndürmeli: %v", err)
+	}
+}
+
+// Yetki yükseltme: yönetici (panel.ayarlar) admin açamaz, panel.admin veremez.
+func TestCreateUserManagerCannotCreateAdmin(t *testing.T) {
+	users := usersWithActors(t)
+	h := NewCreateUserHandler(users, mockHasher{})
+
+	for name, req := range map[string]*CreateUserRequest{
+		"admin rolü": {FirstName: "Sahte", LastName: "Admin", Password: strongPassword,
+			Role: domain.RoleAdmin},
+		"panel.admin izni": {FirstName: "Sahte", LastName: "Admin", Password: strongPassword,
+			Role: domain.RoleWarehouse, Permissions: []domain.Permission{domain.PanelAdmin}},
+	} {
+		if _, err := h.Handle(asActor("mgr"), req); !apperr.IsForbidden(err) {
+			t.Errorf("%s: KindForbidden beklendi: %v", name, err)
+		}
+	}
+	if len(users.rows) != 2 {
+		t.Errorf("reddedilen istek kullanıcı yazmamalı; %d kayıt var", len(users.rows))
+	}
+}
+
+func TestCreateUserManagerCanCreateStaff(t *testing.T) {
+	h := NewCreateUserHandler(usersWithActors(t), mockHasher{})
+
+	if _, err := h.Handle(asActor("mgr"), &CreateUserRequest{
+		FirstName: "Depo", LastName: "Kisi", Password: strongPassword, Role: domain.RoleWarehouse,
+	}); err != nil {
+		t.Errorf("yönetici depo kullanıcısı açabilmeli: %v", err)
+	}
+}
+
+func TestCreateUserWithoutActorDenied(t *testing.T) {
+	h := NewCreateUserHandler(usersWithActors(t), mockHasher{})
+
+	_, err := h.Handle(context.Background(), &CreateUserRequest{
+		FirstName: "Yeni", LastName: "Kisi", Password: strongPassword, Role: domain.RoleWarehouse,
+	})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("actor'suz istek KindForbidden döndürmeli: %v", err)
+	}
+}
+
+func TestCreateUserInactiveActorDenied(t *testing.T) {
+	users := usersWithActors(t)
+	users.rows["adm"].User.Deactivate()
+	h := NewCreateUserHandler(users, mockHasher{})
+
+	_, err := h.Handle(asActor("adm"), &CreateUserRequest{
+		FirstName: "Yeni", LastName: "Kisi", Password: strongPassword, Role: domain.RoleWarehouse,
+	})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("pasif actor KindForbidden döndürmeli: %v", err)
+	}
+}
+
+// Sistem actor'ı (ilk kurulum seed'i) admin açabilir.
+func TestCreateUserSystemActorCanSeedAdmin(t *testing.T) {
+	h := NewCreateUserHandler(newMockUsers(), mockHasher{})
+
+	if _, err := h.Handle(application.WithSystemActor(context.Background()), &CreateUserRequest{
+		FirstName: "Ilk", LastName: "Admin", Password: strongPassword, Role: domain.RoleAdmin,
+	}); err != nil {
+		t.Errorf("sistem actor'ı admin açabilmeli: %v", err)
+	}
+}
+
 // --- UpdateUser ---
 
 func TestUpdateUserRole(t *testing.T) {
-	users := newMockUsers()
+	users := usersWithActors(t)
 	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 
-	if _, err := h.Handle(context.Background(), &UpdateUserRequest{
+	if _, err := h.Handle(asActor("adm"), &UpdateUserRequest{
 		ID: "u1", Role: domain.RoleManager,
 	}); err != nil {
 		t.Fatalf("güncellenemedi: %v", err)
@@ -513,13 +666,13 @@ func TestUpdateUserRole(t *testing.T) {
 }
 
 func TestUpdateUserDeactivate(t *testing.T) {
-	users := newMockUsers()
+	users := usersWithActors(t)
 	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 	inactive := false
 
-	if _, err := h.Handle(context.Background(), &UpdateUserRequest{ID: "u1", Active: &inactive}); err != nil {
+	if _, err := h.Handle(asActor("adm"), &UpdateUserRequest{ID: "u1", Active: &inactive}); err != nil {
 		t.Fatalf("pasife alınamadı: %v", err)
 	}
 	if users.rows["u1"].User.IsActive() {
@@ -530,12 +683,12 @@ func TestUpdateUserDeactivate(t *testing.T) {
 // Active nil ise aktiflik değişmemeli: "gönderilmedi" ile "false gönderildi"
 // ayrı şeyler.
 func TestUpdateUserNilActiveLeavesStateAlone(t *testing.T) {
-	users := newMockUsers()
+	users := usersWithActors(t)
 	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 
-	if _, err := h.Handle(context.Background(), &UpdateUserRequest{ID: "u1", Role: domain.RoleWarehouse}); err != nil {
+	if _, err := h.Handle(asActor("adm"), &UpdateUserRequest{ID: "u1", Role: domain.RoleWarehouse}); err != nil {
 		t.Fatalf("güncellenemedi: %v", err)
 	}
 	if !users.rows["u1"].User.IsActive() {
@@ -544,12 +697,12 @@ func TestUpdateUserNilActiveLeavesStateAlone(t *testing.T) {
 }
 
 func TestUpdateUserPermissions(t *testing.T) {
-	users := newMockUsers()
+	users := usersWithActors(t)
 	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 
-	if _, err := h.Handle(context.Background(), &UpdateUserRequest{
+	if _, err := h.Handle(asActor("adm"), &UpdateUserRequest{
 		ID: "u1", Permissions: []domain.Permission{domain.PanelBrands},
 	}); err != nil {
 		t.Fatalf("izinler güncellenemedi: %v", err)
@@ -560,14 +713,36 @@ func TestUpdateUserPermissions(t *testing.T) {
 	}
 }
 
-// Boş dizi ile nil farkı: boş dizi "bütün izinleri kaldır" demek.
-func TestUpdateUserEmptyPermissionsClearsThem(t *testing.T) {
-	users := newMockUsers()
+// Rol ve izinler tek depo çağrısında (tek işlemde) yazılmalı; iki ayrı
+// çağrı, ikincisi düşerse kullanıcıyı yarım güncellenmiş bırakırdı.
+func TestUpdateUserWritesRoleAndPermissionsInOneCall(t *testing.T) {
+	users := usersWithActors(t)
 	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
 	h := NewUpdateUserHandler(users)
 
-	if _, err := h.Handle(context.Background(), &UpdateUserRequest{
+	if _, err := h.Handle(asActor("adm"), &UpdateUserRequest{
+		ID: "u1", Role: domain.RoleMarketplace, Permissions: []domain.Permission{domain.PanelBrands},
+	}); err != nil {
+		t.Fatalf("güncellenemedi: %v", err)
+	}
+	if users.updateCalls != 1 {
+		t.Errorf("tek depo çağrısı beklendi, %d yapıldı", users.updateCalls)
+	}
+	row := users.rows["u1"]
+	if row.User.Role() != domain.RoleMarketplace || len(row.Permissions) != 1 {
+		t.Errorf("rol ve izinler birlikte yazılmadı: %s %v", row.User.Role(), row.Permissions)
+	}
+}
+
+// Boş dizi ile nil farkı: boş dizi "bütün izinleri kaldır" demek.
+func TestUpdateUserEmptyPermissionsClearsThem(t *testing.T) {
+	users := usersWithActors(t)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
+
+	h := NewUpdateUserHandler(users)
+
+	if _, err := h.Handle(asActor("adm"), &UpdateUserRequest{
 		ID: "u1", Permissions: []domain.Permission{},
 	}); err != nil {
 		t.Fatalf("izinler temizlenemedi: %v", err)
@@ -577,10 +752,215 @@ func TestUpdateUserEmptyPermissionsClearsThem(t *testing.T) {
 	}
 }
 
-func TestUpdateMissingUser(t *testing.T) {
-	h := NewUpdateUserHandler(newMockUsers())
+func TestUpdateUserRejectsUnknownPermission(t *testing.T) {
+	users := usersWithActors(t)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
 
-	if _, err := h.Handle(context.Background(), &UpdateUserRequest{ID: "yok"}); !apperr.IsNotFound(err) {
+	h := NewUpdateUserHandler(users)
+
+	_, err := h.Handle(asActor("adm"), &UpdateUserRequest{
+		ID: "u1", Permissions: []domain.Permission{"panel.sahte"},
+	})
+	if !apperr.IsInvalid(err) {
+		t.Errorf("tanımsız izin KindInvalid döndürmeli: %v", err)
+	}
+	if users.updateCalls != 0 {
+		t.Error("reddedilen istek depoya yazmamalı")
+	}
+}
+
+func TestUpdateMissingUser(t *testing.T) {
+	h := NewUpdateUserHandler(usersWithActors(t))
+
+	if _, err := h.Handle(asActor("adm"), &UpdateUserRequest{ID: "yok"}); !apperr.IsNotFound(err) {
 		t.Errorf("olmayan kullanıcı KindNotFound döndürmeli: %v", err)
+	}
+}
+
+// Yetki yükseltme senaryoları: yönetici (panel.ayarlar iznine sahip) kendini
+// ya da başkasını admin yapamaz, panel.admin veremez, admini pasife alamaz;
+// kimse kendi rolüne/aktifliğine/izinlerine dokunamaz.
+func TestUpdateUserPrivilegeEscalationBlocked(t *testing.T) {
+	inactive := false
+
+	cases := []struct {
+		name  string
+		actor string
+		req   *UpdateUserRequest
+	}{
+		{"yönetici kendini admin yapar", "mgr", &UpdateUserRequest{ID: "mgr", Role: domain.RoleAdmin}},
+		{"yönetici kendine panel.admin verir", "mgr", &UpdateUserRequest{ID: "mgr",
+			Permissions: []domain.Permission{domain.PanelAdmin}}},
+		{"yönetici başkasını admin yapar", "mgr", &UpdateUserRequest{ID: "u1", Role: domain.RoleAdmin}},
+		{"yönetici başkasına panel.admin verir", "mgr", &UpdateUserRequest{ID: "u1",
+			Permissions: []domain.Permission{domain.PanelAdmin}}},
+		{"yönetici admini pasife alır", "mgr", &UpdateUserRequest{ID: "adm", Active: &inactive}},
+		{"yönetici adminin rolünü düşürür", "mgr", &UpdateUserRequest{ID: "adm", Role: domain.RoleWarehouse}},
+		{"admin kendini pasife alır", "adm", &UpdateUserRequest{ID: "adm", Active: &inactive}},
+		{"admin kendi rolünü düşürür", "adm", &UpdateUserRequest{ID: "adm", Role: domain.RoleManager}},
+	}
+
+	for _, c := range cases {
+		users := usersWithActors(t)
+		seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
+		h := NewUpdateUserHandler(users)
+
+		_, err := h.Handle(asActor(c.actor), c.req)
+		if !apperr.IsForbidden(err) {
+			t.Errorf("%s: KindForbidden beklendi: %v", c.name, err)
+		}
+		if users.updateCalls != 0 {
+			t.Errorf("%s: reddedilen istek depoya yazdı", c.name)
+		}
+	}
+}
+
+func TestUpdateUserManagerCanManageStaff(t *testing.T) {
+	users := usersWithActors(t)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
+	h := NewUpdateUserHandler(users)
+	inactive := false
+
+	if _, err := h.Handle(asActor("mgr"), &UpdateUserRequest{
+		ID: "u1", Active: &inactive, Permissions: []domain.Permission{domain.PanelOrders},
+	}); err != nil {
+		t.Errorf("yönetici depo personelini yönetebilmeli: %v", err)
+	}
+}
+
+func TestUpdateUserWithoutActorDenied(t *testing.T) {
+	users := usersWithActors(t)
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleWarehouse, true)
+	h := NewUpdateUserHandler(users)
+
+	_, err := h.Handle(context.Background(), &UpdateUserRequest{ID: "u1", Role: domain.RoleManager})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("actor'suz istek KindForbidden döndürmeli: %v", err)
+	}
+}
+
+// --- Login: kilit, zamanlama ---
+
+func TestLoginLockIsKeyedByClientIP(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleAdmin, true)
+
+	attempts := &mockAttempts{}
+	h := NewLoginHandler(users, attempts, &mockActivity{}, mockHasher{}, &mockTokens{})
+
+	ctx := application.WithClientIP(context.Background(), "10.0.0.7")
+	if _, err := h.Handle(ctx, &LoginRequest{FirstName: "Ali", LastName: "Veli", Password: "sifre123"}); err != nil {
+		t.Fatalf("giriş başarısız: %v", err)
+	}
+	if len(attempts.askedIPs) != 1 || attempts.askedIPs[0] != "10.0.0.7" {
+		t.Errorf("kilit sorgusu IP ile yapılmalı: %v", attempts.askedIPs)
+	}
+	if len(attempts.recordIPs) != 1 || attempts.recordIPs[0] != "10.0.0.7" {
+		t.Errorf("deneme IP ile kaydedilmeli: %v", attempts.recordIPs)
+	}
+}
+
+// Kullanıcı yok, pasif ya da şifre yanlış: her yolda tam bir şifre
+// doğrulaması yapılmalı ki yanıt süresinden kullanıcının varlığı anlaşılmasın.
+func TestLoginAlwaysVerifiesPassword(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleAdmin, true)
+	seedUser(t, users, "u2", "Pasif", "Kisi", "sifre123", domain.RoleWarehouse, false)
+
+	for name, req := range map[string]*LoginRequest{
+		"olmayan kullanıcı": {FirstName: "Yok", LastName: "Kisi", Password: "sifre123"},
+		"pasif hesap":       {FirstName: "Pasif", LastName: "Kisi", Password: "sifre123"},
+		"yanlış şifre":      {FirstName: "Ali", LastName: "Veli", Password: "yanlis"},
+	} {
+		hasher := &countingHasher{}
+		h := NewLoginHandler(users, &mockAttempts{}, &mockActivity{}, hasher, &mockTokens{})
+
+		_, _ = h.Handle(context.Background(), req)
+		if hasher.verifies != 1 {
+			t.Errorf("%s: 1 şifre doğrulaması beklendi, %d yapıldı", name, hasher.verifies)
+		}
+	}
+}
+
+// --- Refresh: döndürme ve tekrar kullanım ---
+
+func TestRefreshRotatesRefreshToken(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleAdmin, true)
+
+	revoked := newMockRevoked()
+	h := NewRefreshTokenHandler(users, revoked, &mockTokens{})
+
+	res, err := h.Handle(context.Background(), &RefreshTokenRequest{RefreshToken: "r"})
+	if err != nil {
+		t.Fatalf("yenileme başarısız: %v", err)
+	}
+	if res.RefreshToken == "" || res.RefreshToken == "r" {
+		t.Errorf("yeni refresh jetonu dönmeli: %q", res.RefreshToken)
+	}
+	if ok, _ := revoked.IsRevoked(context.Background(), "jti-r"); !ok {
+		t.Error("kullanılan refresh jetonu iptal edilmedi")
+	}
+}
+
+// Aynı refresh jetonu ikinci kez sunulursa (çalınmış jetonun tekrar
+// kullanımı) reddedilmeli.
+func TestRefreshReuseRejected(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", "sifre123", domain.RoleAdmin, true)
+
+	h := NewRefreshTokenHandler(users, newMockRevoked(), &mockTokens{})
+
+	if _, err := h.Handle(context.Background(), &RefreshTokenRequest{RefreshToken: "r"}); err != nil {
+		t.Fatalf("ilk yenileme başarısız: %v", err)
+	}
+	if _, err := h.Handle(context.Background(), &RefreshTokenRequest{RefreshToken: "r"}); !apperr.IsUnauthorized(err) {
+		t.Errorf("tekrar kullanılan refresh jetonu KindUnauthorized döndürmeli: %v", err)
+	}
+}
+
+// --- Logout: refresh jetonu iptali ---
+
+func TestLogoutRevokesRefreshToken(t *testing.T) {
+	revoked := newMockRevoked()
+	h := NewLogoutHandler(revoked, &mockActivity{}, &mockTokens{})
+
+	if _, err := h.Handle(context.Background(), &LogoutRequest{AccessToken: "a", RefreshToken: "r"}); err != nil {
+		t.Fatalf("çıkış başarısız: %v", err)
+	}
+	for _, jti := range []string{"jti-a", "jti-r"} {
+		if ok, _ := revoked.IsRevoked(context.Background(), jti); !ok {
+			t.Errorf("%s iptal edilmedi", jti)
+		}
+	}
+}
+
+func TestLogoutRejectsForeignRefreshToken(t *testing.T) {
+	revoked := newMockRevoked()
+	tokens := &mockTokens{subjects: map[string]string{"r": "baska-kullanici"}}
+	h := NewLogoutHandler(revoked, &mockActivity{}, tokens)
+
+	_, err := h.Handle(context.Background(), &LogoutRequest{AccessToken: "a", RefreshToken: "r"})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("başkasının refresh jetonu KindForbidden döndürmeli: %v", err)
+	}
+	if len(revoked.jtis) != 0 {
+		t.Errorf("reddedilen çıkış hiçbir şey iptal etmemeli: %v", revoked.jtis)
+	}
+}
+
+// Süresi dolmuş refresh jetonu zaten işe yaramaz; çıkış yine başarılı olmalı.
+func TestLogoutIgnoresExpiredRefreshToken(t *testing.T) {
+	revoked := newMockRevoked()
+	tokens := &mockTokens{errs: map[string]error{
+		"r": apperr.Unauthorized("token.expired", "oturum süresi doldu"),
+	}}
+	h := NewLogoutHandler(revoked, &mockActivity{}, tokens)
+
+	if _, err := h.Handle(context.Background(), &LogoutRequest{AccessToken: "a", RefreshToken: "r"}); err != nil {
+		t.Fatalf("süresi dolmuş refresh jetonuyla çıkış başarısız: %v", err)
+	}
+	if ok, _ := revoked.IsRevoked(context.Background(), "jti-a"); !ok {
+		t.Error("access jetonu iptal edilmedi")
 	}
 }

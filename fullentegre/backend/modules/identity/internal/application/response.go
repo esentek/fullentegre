@@ -16,9 +16,12 @@ type LoginResponse struct {
 	Role         string `json:"role"`
 }
 
-// RefreshResponse, yenilenmiş access jetonu.
+// RefreshResponse, yenilenmiş jeton çifti. Refresh jetonu tek kullanımlık:
+// istemci yanıttaki yeni refresh_token'ı saklar, gönderdiği eskisi artık
+// geçmez (refresh jetonu döndürme).
 type RefreshResponse struct {
-	AccessToken string `json:"access_token"`
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
 }
 
 // UserResponse, bir kullanıcının dışa dönen gösterimi. Şifre özütü taşımaz

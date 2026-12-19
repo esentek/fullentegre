@@ -343,6 +343,43 @@ func TestTrendyolPutsSupplierIDInPath(t *testing.T) {
 	}
 }
 
+// Yola yazılan kullanıcı girdisi kaçışlanmalı: "/" ya da "?" isteği başka
+// bir uca yöneltemez. Biçim domain'de denetleniyor; bu ikinci savunma hattı
+// eski, denetimden önce kaydedilmiş değerler için.
+func TestPathValuesAreEscaped(t *testing.T) {
+	cases := []struct {
+		platform domain.Platform
+		key      string
+		wantPath string
+	}{
+		{domain.PlatformTrendyol, "supplier_id",
+			"/integration/product/sellers/1%2F..%2Fx%3Fy/products/approved"},
+		{domain.PlatformHepsiburada, "store_id",
+			"/orders/merchantid/1%2F..%2Fx%3Fy"},
+	}
+	for _, d := range cases {
+		t.Run(string(d.platform), func(t *testing.T) {
+			var raw, query string
+			v := newVerifier(t, d.platform, func(w http.ResponseWriter, r *http.Request) {
+				raw = r.URL.EscapedPath()
+				query = r.URL.RawQuery
+				w.WriteHeader(http.StatusOK)
+			})
+			creds := validCreds(d.platform)
+			creds[d.key] = "1/../x?y"
+			if _, err := v.Verify(context.Background(), d.platform, "satici1", creds); err != nil {
+				t.Fatalf("doğrulama başarısız: %v", err)
+			}
+			if raw != d.wantPath {
+				t.Errorf("yol kaçışlanmamış: %s", raw)
+			}
+			if strings.HasPrefix(query, "y") {
+				t.Errorf("girdi sorgu dizisine taşmış: %s", query)
+			}
+		})
+	}
+}
+
 // --- Platform başına istek biçimi ---
 
 func TestN11SendsCredentialsInHeaders(t *testing.T) {

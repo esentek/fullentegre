@@ -68,6 +68,7 @@ func (d *SellerDirectory) ListSellers(ctx context.Context) ([]application.Seller
 			Title:        p.Title,
 			IsOwner:      p.Role == "owner",
 			Marketplaces: mps,
+			Active:       p.Active,
 		})
 	}
 	return out, nil

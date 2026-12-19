@@ -16,6 +16,9 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
+// testPartner, testlerdeki iş ortağı. Kimlik artık UUID olmak zorunda.
+const testPartner = "0190f3a0-0000-7000-8000-000000000001"
+
 // --- Sahte depo (application.ConnectionRepository'yi karşılar) ---
 
 type mockRepo struct {
@@ -36,9 +39,10 @@ func (m *mockRepo) Create(_ context.Context, c *domain.PlatformConnection) error
 	return nil
 }
 
-func (m *mockRepo) FindByID(_ context.Context, id domain.ConnectionID) (*domain.PlatformConnection, error) {
+// FindByID, gerçek depo gibi sahibe bakar: başka iş ortağının kaydı yok sayılır.
+func (m *mockRepo) FindByID(_ context.Context, id domain.ConnectionID, businessPartnerID string) (*domain.PlatformConnection, error) {
 	c, ok := m.conns[id]
-	if !ok {
+	if !ok || c.BusinessPartnerID() != businessPartnerID {
 		return nil, apperr.NotFound("connection.not_found", "bağlantı bulunamadı")
 	}
 	return c, nil
@@ -73,7 +77,10 @@ func (m *mockRepo) Update(_ context.Context, c *domain.PlatformConnection) error
 	return nil
 }
 
-func (m *mockRepo) Delete(_ context.Context, id domain.ConnectionID) error {
+func (m *mockRepo) Delete(_ context.Context, id domain.ConnectionID, businessPartnerID string) error {
+	if c, ok := m.conns[id]; !ok || c.BusinessPartnerID() != businessPartnerID {
+		return apperr.NotFound("connection.not_found", "bağlantı bulunamadı")
+	}
 	delete(m.conns, id)
 	return nil
 }
@@ -81,11 +88,30 @@ func (m *mockRepo) Delete(_ context.Context, id domain.ConnectionID) error {
 // --- Sahte şifreleyici (application.Encryptor'u karşılar) ---
 //
 // Gerçek AES yerine XOR: testin şifrelemeyi değil iş kuralını ölçmesi için.
+// AAD davranışı taklit ediliyor: yeni biçim "V1|<aad>|<xor>"; çözerken aad
+// tutmazsa hata. Öneki olmayan metin eski (AAD'siz) biçim sayılır ve
+// legacy=true döner — gerçek şifreleyicinin sözleşmesi bu.
 
 type mockEncryptor struct{}
 
-func (mockEncryptor) Encrypt(plaintext []byte) ([]byte, error)  { return xorAll(plaintext), nil }
-func (mockEncryptor) Decrypt(ciphertext []byte) ([]byte, error) { return xorAll(ciphertext), nil }
+const mockV1 = "V1|"
+
+func (mockEncryptor) Encrypt(plaintext, aad []byte) ([]byte, error) {
+	out := []byte(mockV1 + string(aad) + "|")
+	return append(out, xorAll(plaintext)...), nil
+}
+
+func (mockEncryptor) Decrypt(ciphertext, aad []byte) ([]byte, bool, error) {
+	if strings.HasPrefix(string(ciphertext), mockV1) {
+		rest := string(ciphertext[len(mockV1):])
+		want := string(aad) + "|"
+		if !strings.HasPrefix(rest, want) {
+			return nil, false, apperr.Invalid("test.aad_mismatch", "kayda ait değil")
+		}
+		return xorAll([]byte(rest[len(want):])), false, nil
+	}
+	return xorAll(ciphertext), true, nil
+}
 
 func xorAll(in []byte) []byte {
 	out := make([]byte, len(in))
@@ -99,8 +125,8 @@ func xorAll(in []byte) []byte {
 // durumu taklit eder.
 type brokenEncryptor struct{ mockEncryptor }
 
-func (brokenEncryptor) Decrypt([]byte) ([]byte, error) {
-	return nil, apperr.Invalid("test.decrypt_failed", "çözülemedi")
+func (brokenEncryptor) Decrypt([]byte, []byte) ([]byte, bool, error) {
+	return nil, false, apperr.Invalid("test.decrypt_failed", "çözülemedi")
 }
 
 // sampleCreds, Trendyol'un zorunlu alanlarını doldurur.
@@ -116,7 +142,7 @@ func credsFor(p domain.Platform) map[string]string {
 	case domain.PlatformTrendyol:
 		return sampleCreds()
 	case domain.PlatformHepsiburada:
-		return map[string]string{"store_id": "magaza1", "username": "kullanici", "password": "servisanahtari"}
+		return map[string]string{"store_id": "1a2b3c4d-0000-4000-8000-00000000abcd", "username": "kullanici", "password": "servisanahtari"}
 	case domain.PlatformN11:
 		return map[string]string{"app_key": "appanahtar", "app_secret": "appgizli"}
 	case domain.PlatformPazarama:
@@ -163,7 +189,7 @@ func seedConnection(t *testing.T, repo *mockRepo, platform domain.Platform, cred
 
 	create := NewCreateConnectionHandler(repo, mockEncryptor{})
 	resp, err := create.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          string(platform),
 		Credentials:       creds,
 	})
@@ -179,7 +205,7 @@ func TestCreateConnection(t *testing.T) {
 	h := NewCreateConnectionHandler(newMockRepo(), mockEncryptor{})
 
 	resp, err := h.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          string(domain.PlatformTrendyol),
 		Credentials:       sampleCreds(),
 	})
@@ -199,7 +225,7 @@ func TestCreateConnectionStoresCiphertext(t *testing.T) {
 	h := NewCreateConnectionHandler(repo, mockEncryptor{})
 
 	resp, err := h.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          string(domain.PlatformTrendyol),
 		Credentials:       sampleCreds(),
 	})
@@ -234,7 +260,7 @@ func TestPlatformRequired(t *testing.T) {
 	h := NewCreateConnectionHandler(newMockRepo(), mockEncryptor{})
 
 	_, err := h.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 	})
 	if !apperr.IsInvalid(err) {
 		t.Errorf("platform boşken KindInvalid beklenir: %v", err)
@@ -246,7 +272,7 @@ func TestComingSoonPlatformRejected(t *testing.T) {
 
 	// Amazon, İdefix ve PttAVM için henüz API desteği yok; bağlantı kurulamaz.
 	_, err := h.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          string(domain.PlatformAmazon),
 		Credentials:       sampleCreds(),
 	})
@@ -259,7 +285,7 @@ func TestUnknownPlatformRejected(t *testing.T) {
 	h := NewCreateConnectionHandler(newMockRepo(), mockEncryptor{})
 
 	_, err := h.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          "bilinmeyen_pazaryeri",
 		Credentials:       sampleCreds(),
 	})
@@ -273,7 +299,7 @@ func TestSameBusinessPartnerAndPlatformIsUnique(t *testing.T) {
 	ctx := context.Background()
 
 	req := &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          string(domain.PlatformTrendyol),
 		Credentials:       sampleCreds(),
 	}
@@ -294,19 +320,19 @@ func TestUpdateConnectionResetsStatus(t *testing.T) {
 	ctx := context.Background()
 
 	created, err := create.Handle(ctx, &CreateConnectionRequest{
-		BusinessPartnerID: "p1", Platform: string(domain.PlatformN11), Credentials: credsFor(domain.PlatformN11),
+		BusinessPartnerID: testPartner, Platform: string(domain.PlatformN11), Credentials: credsFor(domain.PlatformN11),
 	})
 	if err != nil {
 		t.Fatalf("bağlantı oluşturulamadı: %v", err)
 	}
 
 	// Önce doğrulanıp "ok" yapılıyor, sonra güncelleme durumu geri almalı.
-	if _, err := test.Handle(ctx, &TestConnectionRequest{ID: created.ID}); err != nil {
+	if _, err := test.Handle(ctx, &TestConnectionRequest{BusinessPartnerID: testPartner, ID: created.ID}); err != nil {
 		t.Fatalf("doğrulama başarısız: %v", err)
 	}
 
 	updated, err := update.Handle(ctx, &UpdateConnectionRequest{
-		ID: created.ID, Credentials: map[string]string{"app_key": "yeni", "app_secret": "yenigizli"},
+		BusinessPartnerID: testPartner, ID: created.ID, Credentials: map[string]string{"app_key": "yeni", "app_secret": "yenigizli"},
 	})
 	if err != nil {
 		t.Fatalf("güncellenemedi: %v", err)
@@ -319,7 +345,7 @@ func TestUpdateConnectionResetsStatus(t *testing.T) {
 func TestUpdateMissingConnection(t *testing.T) {
 	h := NewUpdateConnectionHandler(newMockRepo(), mockEncryptor{})
 
-	_, err := h.Handle(context.Background(), &UpdateConnectionRequest{ID: "yok"})
+	_, err := h.Handle(context.Background(), &UpdateConnectionRequest{BusinessPartnerID: testPartner, ID: "yok"})
 	if !apperr.IsNotFound(err) {
 		t.Errorf("olmayan bağlantı KindNotFound döndürmeli: %v", err)
 	}
@@ -332,16 +358,16 @@ func TestDeleteConnection(t *testing.T) {
 	ctx := context.Background()
 
 	created, err := create.Handle(ctx, &CreateConnectionRequest{
-		BusinessPartnerID: "p1", Platform: string(domain.PlatformPazarama), Credentials: credsFor(domain.PlatformPazarama),
+		BusinessPartnerID: testPartner, Platform: string(domain.PlatformPazarama), Credentials: credsFor(domain.PlatformPazarama),
 	})
 	if err != nil {
 		t.Fatalf("bağlantı oluşturulamadı: %v", err)
 	}
 
-	if _, err := del.Handle(ctx, &DeleteConnectionRequest{ID: created.ID}); err != nil {
+	if _, err := del.Handle(ctx, &DeleteConnectionRequest{BusinessPartnerID: testPartner, ID: created.ID}); err != nil {
 		t.Fatalf("silinemedi: %v", err)
 	}
-	if _, err := repo.FindByID(ctx, domain.ConnectionID(created.ID)); !apperr.IsNotFound(err) {
+	if _, err := repo.FindByID(ctx, domain.ConnectionID(created.ID), testPartner); !apperr.IsNotFound(err) {
 		t.Error("silinen bağlantı hâlâ depoda")
 	}
 }
@@ -349,7 +375,7 @@ func TestDeleteConnection(t *testing.T) {
 func TestDeleteMissingConnection(t *testing.T) {
 	h := NewDeleteConnectionHandler(newMockRepo())
 
-	_, err := h.Handle(context.Background(), &DeleteConnectionRequest{ID: "yok"})
+	_, err := h.Handle(context.Background(), &DeleteConnectionRequest{BusinessPartnerID: testPartner, ID: "yok"})
 	if !apperr.IsNotFound(err) {
 		t.Errorf("olmayan bağlantının silinmesi KindNotFound döndürmeli: %v", err)
 	}
@@ -378,7 +404,7 @@ func TestTestConnectionStoresEachOutcome(t *testing.T) {
 			test := NewTestConnectionHandler(repo, mockEncryptor{},
 				&mockVerifier{outcome: d.outcome})
 
-			res, err := test.Handle(context.Background(), &TestConnectionRequest{ID: id})
+			res, err := test.Handle(context.Background(), &TestConnectionRequest{BusinessPartnerID: testPartner, ID: id})
 			if err != nil {
 				t.Fatalf("doğrulama hata döndürmemeliydi: %v", err)
 			}
@@ -386,7 +412,7 @@ func TestTestConnectionStoresEachOutcome(t *testing.T) {
 				t.Errorf("yanıt durumu %s olmalı, %s geldi", d.outcome, res.Status)
 			}
 
-			conn, _ := repo.FindByID(context.Background(), domain.ConnectionID(id))
+			conn, _ := repo.FindByID(context.Background(), domain.ConnectionID(id), testPartner)
 			if conn.Status() != d.wantStored {
 				t.Errorf("kayıt %s olmalı, %s geldi", d.wantStored, conn.Status())
 			}
@@ -403,7 +429,7 @@ func TestTestConnectionSendsDecryptedCredentialsToVerifier(t *testing.T) {
 	ver := &mockVerifier{outcome: application.VerifyOK}
 	test := NewTestConnectionHandler(repo, mockEncryptor{}, ver)
 
-	if _, err := test.Handle(context.Background(), &TestConnectionRequest{ID: id}); err != nil {
+	if _, err := test.Handle(context.Background(), &TestConnectionRequest{BusinessPartnerID: testPartner, ID: id}); err != nil {
 		t.Fatalf("doğrulama başarısız: %v", err)
 	}
 
@@ -413,7 +439,7 @@ func TestTestConnectionSendsDecryptedCredentialsToVerifier(t *testing.T) {
 	if ver.seenPlatform != domain.PlatformN11 {
 		t.Errorf("platform yanlış gitti: %s", ver.seenPlatform)
 	}
-	if ver.seenPartner != "p1" {
+	if ver.seenPartner != testPartner {
 		t.Errorf("iş ortağı kimliği yanlış gitti: %s", ver.seenPartner)
 	}
 	// Şifreli değil, çözülmüş hâli gitmeli.
@@ -432,7 +458,7 @@ func TestTestConnectionSkipsVerifierWhenDecryptFails(t *testing.T) {
 	ver := &mockVerifier{outcome: application.VerifyOK}
 	test := NewTestConnectionHandler(repo, brokenEncryptor{}, ver)
 
-	res, err := test.Handle(context.Background(), &TestConnectionRequest{ID: id})
+	res, err := test.Handle(context.Background(), &TestConnectionRequest{BusinessPartnerID: testPartner, ID: id})
 	if err != nil {
 		t.Fatalf("hata dönmemeli, sonuç dönmeli: %v", err)
 	}
@@ -443,7 +469,7 @@ func TestTestConnectionSkipsVerifierWhenDecryptFails(t *testing.T) {
 		t.Error("çözülemeyen kayıt için pazaryerine gidilmemeli")
 	}
 
-	conn, _ := repo.FindByID(context.Background(), domain.ConnectionID(id))
+	conn, _ := repo.FindByID(context.Background(), domain.ConnectionID(id), testPartner)
 	if conn.Status() != domain.StatusFailed {
 		t.Errorf("kayıt failed olmalı: %s", conn.Status())
 	}
@@ -459,12 +485,12 @@ func TestDisconnectKeepsStoredCredentials(t *testing.T) {
 	// Önce doğrula.
 	test := NewTestConnectionHandler(repo, mockEncryptor{},
 		&mockVerifier{outcome: application.VerifyOK})
-	if _, err := test.Handle(ctx, &TestConnectionRequest{ID: id}); err != nil {
+	if _, err := test.Handle(ctx, &TestConnectionRequest{BusinessPartnerID: testPartner, ID: id}); err != nil {
 		t.Fatalf("doğrulama başarısız: %v", err)
 	}
 
-	disconnect := NewDisconnectConnectionHandler(repo)
-	res, err := disconnect.Handle(ctx, &DisconnectConnectionRequest{ID: id})
+	disconnect := NewDisconnectConnectionHandler(repo, mockEncryptor{})
+	res, err := disconnect.Handle(ctx, &DisconnectConnectionRequest{BusinessPartnerID: testPartner, ID: id})
 	if err != nil {
 		t.Fatalf("bağlantı kesilemedi: %v", err)
 	}
@@ -476,7 +502,7 @@ func TestDisconnectKeepsStoredCredentials(t *testing.T) {
 		t.Error("kesilmiş bağlantı bağlı görünmemeli")
 	}
 
-	conn, _ := repo.FindByID(ctx, domain.ConnectionID(id))
+	conn, _ := repo.FindByID(ctx, domain.ConnectionID(id), testPartner)
 	if len(conn.Credentials()) == 0 {
 		t.Error("bağlantı kesilince kimlik bilgisi silinmemeli")
 	}
@@ -490,15 +516,15 @@ func TestDisconnectedConnectionCanBeReverified(t *testing.T) {
 		credsFor(domain.PlatformPazarama))
 	ctx := context.Background()
 
-	if _, err := NewDisconnectConnectionHandler(repo).Handle(ctx,
-		&DisconnectConnectionRequest{ID: id}); err != nil {
+	if _, err := NewDisconnectConnectionHandler(repo, mockEncryptor{}).Handle(ctx,
+		&DisconnectConnectionRequest{BusinessPartnerID: testPartner, ID: id}); err != nil {
 		t.Fatalf("bağlantı kesilemedi: %v", err)
 	}
 
 	ver := &mockVerifier{outcome: application.VerifyOK}
 	test := NewTestConnectionHandler(repo, mockEncryptor{}, ver)
 
-	res, err := test.Handle(ctx, &TestConnectionRequest{ID: id})
+	res, err := test.Handle(ctx, &TestConnectionRequest{BusinessPartnerID: testPartner, ID: id})
 	if err != nil {
 		t.Fatalf("yeniden doğrulama başarısız: %v", err)
 	}
@@ -512,10 +538,10 @@ func TestDisconnectedConnectionCanBeReverified(t *testing.T) {
 }
 
 func TestDisconnectMissingConnection(t *testing.T) {
-	h := NewDisconnectConnectionHandler(newMockRepo())
+	h := NewDisconnectConnectionHandler(newMockRepo(), mockEncryptor{})
 
 	if _, err := h.Handle(context.Background(),
-		&DisconnectConnectionRequest{ID: "yok"}); !apperr.IsNotFound(err) {
+		&DisconnectConnectionRequest{BusinessPartnerID: testPartner, ID: "yok"}); !apperr.IsNotFound(err) {
 		t.Errorf("olmayan bağlantı KindNotFound döndürmeli: %v", err)
 	}
 }
@@ -535,10 +561,11 @@ func TestUpdateKeepsMaskedFieldUnchanged(t *testing.T) {
 
 	// api_key maskeli geliyor (dokunulmadı), api_secret yeni değerle geliyor.
 	if _, err := update.Handle(ctx, &UpdateConnectionRequest{
-		ID: id,
+		BusinessPartnerID: testPartner,
+		ID:                id,
 		Credentials: map[string]string{
 			"supplier_id": creds["supplier_id"],
-			"api_key":     application.MaskValue(creds["api_key"]),
+			"api_key":     application.MaskValue(creds["api_key"], true),
 			"api_secret":  "yenigizlianahtar",
 		},
 	}); err != nil {
@@ -572,8 +599,9 @@ func TestUpdateKeepsOmittedField(t *testing.T) {
 
 	// Yalnız api_secret gönderiliyor.
 	if _, err := update.Handle(context.Background(), &UpdateConnectionRequest{
-		ID:          id,
-		Credentials: map[string]string{"api_secret": "baskasi"},
+		BusinessPartnerID: testPartner,
+		ID:                id,
+		Credentials:       map[string]string{"api_secret": "baskasi"},
 	}); err != nil {
 		t.Fatalf("güncellenemedi: %v", err)
 	}
@@ -592,8 +620,9 @@ func TestUpdateRejectsEmptiedRequiredField(t *testing.T) {
 	update := NewUpdateConnectionHandler(repo, mockEncryptor{})
 
 	_, err := update.Handle(context.Background(), &UpdateConnectionRequest{
-		ID:          id,
-		Credentials: map[string]string{"api_key": ""},
+		BusinessPartnerID: testPartner,
+		ID:                id,
+		Credentials:       map[string]string{"api_key": ""},
 	})
 	if !apperr.IsInvalid(err) {
 		t.Errorf("boş zorunlu alan KindInvalid döndürmeli: %v", err)
@@ -607,7 +636,7 @@ func TestCreateRejectsMissingRequiredField(t *testing.T) {
 
 	// api_secret eksik.
 	_, err := h.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          string(domain.PlatformTrendyol),
 		Credentials:       map[string]string{"supplier_id": "1", "api_key": "k"},
 	})
@@ -622,7 +651,7 @@ func TestCreateAllowsEmptyIntegratorName(t *testing.T) {
 	h := NewCreateConnectionHandler(repo, mockEncryptor{})
 
 	if _, err := h.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          string(domain.PlatformTrendyol),
 		Credentials:       sampleCreds(), // integrator_name yok
 	}); err != nil {
@@ -634,7 +663,7 @@ func TestCreateRejectsDeferredPlatform(t *testing.T) {
 	h := NewCreateConnectionHandler(newMockRepo(), mockEncryptor{})
 
 	_, err := h.Handle(context.Background(), &CreateConnectionRequest{
-		BusinessPartnerID: "p1",
+		BusinessPartnerID: testPartner,
 		Platform:          string(domain.PlatformIdeaSoft),
 		Credentials: map[string]string{
 			"client_id": "a", "client_secret": "b", "redirect_uri": "c",
@@ -649,11 +678,12 @@ func TestCreateRejectsDeferredPlatform(t *testing.T) {
 func storedCreds(t *testing.T, repo *mockRepo, id string) map[string]string {
 	t.Helper()
 
-	conn, err := repo.FindByID(context.Background(), domain.ConnectionID(id))
+	conn, err := repo.FindByID(context.Background(), domain.ConnectionID(id), testPartner)
 	if err != nil {
 		t.Fatalf("kayıt bulunamadı: %v", err)
 	}
-	plain, err := mockEncryptor{}.Decrypt(conn.Credentials())
+	plain, _, err := mockEncryptor{}.Decrypt(conn.Credentials(),
+		application.CredentialsAAD(conn.ID(), conn.BusinessPartnerID()))
 	if err != nil {
 		t.Fatalf("çözülemedi: %v", err)
 	}

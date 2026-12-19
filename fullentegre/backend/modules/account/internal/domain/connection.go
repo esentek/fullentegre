@@ -112,6 +112,17 @@ func (c *PlatformConnection) UpdateCredentials(encrypted []byte) error {
 	return nil
 }
 
+// RewrapCredentials, AYNI kimlik bilgisinin yeniden şifrelenmiş hâlini koyar.
+// UpdateCredentials'tan farkı durumu değiştirmemesi: içerik aynı, yalnız
+// şifreli biçimi yenilendi (eski biçimden kayda bağlı biçime geçiş).
+func (c *PlatformConnection) RewrapCredentials(encrypted []byte) error {
+	if len(encrypted) == 0 {
+		return apperr.Invalid("connection.credentials_required", "kimlik bilgisi boş olamaz")
+	}
+	c.credentials = encrypted
+	return nil
+}
+
 // MarkOK, bağlantı testinin başarılı olduğunu işaretler.
 func (c *PlatformConnection) MarkOK() { c.status = StatusOK }
 

@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 
 	"fullentegre/modules/catalog/internal/domain"
@@ -29,6 +30,16 @@ type doer interface {
 }
 
 // defaultBase, Trendyol'un genel API adresi.
+// Pazaryeri cevaplarından okunacak azami bayt.
+//
+// SINIRSIZ OKUNMUYOR: bozuk ya da kötü niyetli bir cevap sonu gelmeyen bir
+// gövde gönderebilir ve tamamı belleğe alınırsa süreç düşer. Kategori
+// ağacı büyük (on binlerce düğüm); sınır gerçek ağacın çok üstünde.
+const (
+	categoryBodyLimit = 32 << 20
+	smallBodyLimit    = 4 << 20
+)
+
 const defaultBase = "https://apigw.trendyol.com"
 
 // categoryPath, bütün kategori ağacını döndüren uç.
@@ -102,7 +113,7 @@ func (c *CategoryClient) FetchTree(ctx context.Context,
 	}
 
 	var response externalResponse
-	if err := json.NewDecoder(res.Body).Decode(&response); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, categoryBodyLimit)).Decode(&response); err != nil {
 		return nil, fmt.Errorf("trendyol kategori ağacı çözülemedi: %w", err)
 	}
 	if len(response.Categories) == 0 {

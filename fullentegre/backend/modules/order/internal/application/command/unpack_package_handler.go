@@ -8,7 +8,6 @@ package command
 
 import (
 	"context"
-	"time"
 
 	"fullentegre/modules/order/internal/application"
 	"fullentegre/modules/order/internal/domain"
@@ -63,22 +62,39 @@ func (h *UnpackPackageHandler) Handle(ctx context.Context, req *UnpackPackageReq
 		return nil, domain.ErrUnsupportedOperation("paket bozma")
 	}
 
+	from, channelBefore := p.LocalStatus(), p.ChannelStatus()
 	if err := p.Unpack(); err != nil {
 		return nil, err
 	}
+	to := p.LocalStatus()
 
+	// Bildirimin ön koşulları sahiplenmeden önce sınanıyor; hazırlıktaki
+	// gerekçenin aynısı (prepare_package_handler.go).
+	var preparer application.PackagePreparer
+	var creds map[string]string
 	if caps.UnpackPushes {
-		preparer, ok := h.preparers[o.Marketplace()]
+		var ok bool
+		preparer, ok = h.preparers[o.Marketplace()]
 		if !ok {
 			return nil, apperr.Invalid("package.preparer_missing",
 				"bu pazaryeri için bozma bildirimi tanımlı değil")
 		}
-		creds, err := h.sellers.Credentials(ctx, req.SellerID, o.Marketplace())
+		creds, err = h.sellers.Credentials(ctx, req.SellerID, o.Marketplace())
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	// Durum pazaryerine gitmeden önce sahipleniliyor: aynı anda gelen
+	// ikinci bozma isteği Conflict alıyor ve pazaryerine gitmiyor.
+	if err := h.repo.ClaimStatus(ctx, req.SellerID, p.ID(), from, to); err != nil {
+		return nil, err
+	}
+
+	if caps.UnpackPushes {
 		if err := preparer.Unpack(ctx, creds, o, p); err != nil {
-			return nil, err // durum yazılmadı
+			// Bildirim gitmedi: sahiplenme geri alınıyor.
+			return nil, releaseClaim(ctx, h.repo, req.SellerID, p.ID(), to, from, err)
 		}
 
 		// Pazaryerinin durumu hemen yazılıyor; hazırlıktaki gerekçenin
@@ -94,10 +110,6 @@ func (h *UnpackPackageHandler) Handle(ctx context.Context, req *UnpackPackageReq
 		p.ClearCargo()
 	}
 
-	if err := h.repo.Upsert(ctx, o); err != nil {
-		return nil, err
-	}
-
-	resp := application.ToPackageResponse(o, p, caps, time.Now().UTC())
-	return &resp, nil
+	return saveCommandResult(ctx, h.repo, req.SellerID, o, p, caps,
+		application.PackageGuard{LocalStatus: to, ChannelStatus: channelBefore})
 }

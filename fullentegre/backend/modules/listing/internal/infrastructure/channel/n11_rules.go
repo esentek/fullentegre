@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -334,9 +335,9 @@ func (s *N11AttributeSource) FetchAttributes(ctx context.Context,
 		"app_key", "app_secret"); err != nil {
 		return nil, nil, err
 	}
-	category := strings.TrimSpace(categoryExternalID)
-	if category == "" {
-		return nil, nil, fmt.Errorf("n11 öznitelik: kategori boş")
+	category, err := numericCategoryID("n11 öznitelik", categoryExternalID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	url := s.baseURL + fmt.Sprintf(n11AttributePath, category)
@@ -361,7 +362,7 @@ func (s *N11AttributeSource) FetchAttributes(ctx context.Context,
 	}
 
 	var decoded n11CategoryAttributes
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, schemaBodyLimit)).Decode(&decoded); err != nil {
 		return nil, nil, fmt.Errorf("n11 öznitelik cevabı çözülemedi: %w", err)
 	}
 

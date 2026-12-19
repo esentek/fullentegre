@@ -30,6 +30,21 @@ func (r *RevokedTokenRepo) Revoke(ctx context.Context, jti string, expiresAt tim
 	return err
 }
 
+// Consume, jti'yi iptal listesine yazar; satır gerçekten eklendiyse (jti daha
+// önce iptal edilmemişse) true döner. ON CONFLICT DO NOTHING ile kontrol ve
+// yazma tek sorguda: eşzamanlı iki istekten yalnız biri true alır.
+func (r *RevokedTokenRepo) Consume(ctx context.Context, jti string, expiresAt time.Time) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		INSERT INTO identity.revoked_tokens (jti, expires_at)
+		VALUES ($1, $2)
+		ON CONFLICT (jti) DO NOTHING`,
+		jti, expiresAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 func (r *RevokedTokenRepo) IsRevoked(ctx context.Context, jti string) (bool, error) {
 	var exists bool
 	err := r.pool.QueryRow(ctx, `

@@ -67,11 +67,20 @@ type Manager struct {
 	now        func() time.Time
 }
 
-// NewManager, bir Manager kurar. secret boşsa hata döner — imzasız jeton
-// üretilemez (ADR-0036 kural 28, imza anahtarı .env'de).
+// MinSecretLength, imza anahtarının en az bayt sayısı. HS256 SHA-256 ile
+// imzalar; anahtar 32 bayttan (256 bit) kısaysa kaba kuvvetle tahmin edilip
+// sahte jeton üretilebilir.
+const MinSecretLength = 32
+
+// NewManager, bir Manager kurar. secret boşsa ya da 32 bayttan kısaysa hata
+// döner — zayıf anahtarla jeton üretilmez (ADR-0036 kural 28, imza anahtarı
+// .env'de).
 func NewManager(secret string, accessTTL, refreshTTL time.Duration) (*Manager, error) {
 	if secret == "" {
 		return nil, errors.New("jeton imza anahtarı boş olamaz")
+	}
+	if len(secret) < MinSecretLength {
+		return nil, fmt.Errorf("jeton imza anahtarı en az %d bayt olmalı", MinSecretLength)
 	}
 	if accessTTL <= 0 || refreshTTL <= 0 {
 		return nil, errors.New("jeton ömürleri sıfırdan büyük olmalı")
@@ -85,8 +94,9 @@ func NewManager(secret string, accessTTL, refreshTTL time.Duration) (*Manager, e
 }
 
 // IssueAccess, bir access jetonu üretir. Kullanıcı kimliğini ve rolünü taşır;
-// her istekte gönderilir ve rolü sayesinde admin muafiyeti DB'ye gitmeden
-// kontrol edilebilir (ADR-0038).
+// her istekte gönderilir. Rol bilgi amaçlıdır: yetki kararı veritabanındaki
+// güncel role göre verilir, çünkü rol jetonun 15 dakikalık ömrü içinde
+// değişebilir (ADR-0038).
 func (m *Manager) IssueAccess(userID, role string) (Issued, error) {
 	return m.issue(userID, role, TypeAccess, m.accessTTL)
 }

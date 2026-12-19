@@ -70,6 +70,36 @@ type OrderRepository interface {
 	// sellerID zorunlu.
 	FindOrderByPackage(ctx context.Context, sellerID string, id domain.PackageID) (*domain.Order, error)
 
+	// --- Kullanıcı komutlarının yazma yolu ---
+	//
+	// Komutlar (hazırla / boz / kargo değiştir) Upsert'i KULLANMIYOR. Upsert
+	// satırı koşulsuz eziyor; komut ise pazaryerine gidip dönene kadar
+	// saniyeler geçiyor ve bu arada iki şey olabiliyor:
+	//
+	//	ayni pakete ikinci bir komut  -> iki istek de "yeni" okur, iki
+	//	                                 kez pazaryerine gider
+	//	senkron turu daha yeni durum  -> yavas komut onu eski haliyle ezer
+	//	yazar
+	//
+	// İkisi de iki adımla kapanıyor: önce durum ATOMİK olarak sahiplenilir
+	// (ClaimStatus), pazaryerine ancak ondan sonra gidilir; sonuç da yalnız
+	// satır hâlâ sahiplenilen durumdaysa yazılır (SavePackageIf).
+
+	// ClaimStatus, paketin lokal durumunu TEK KOŞULLU YAZMAYLA from'dan
+	// to'ya geçirir. Paket artık from durumunda değilse (başka bir istek
+	// ya da senkron turu önce davrandı) apperr.Conflict döner ve hiçbir
+	// şey yazılmaz; paket yoksa NotFound. sellerID zorunlu (ADR-0036).
+	ClaimStatus(ctx context.Context, sellerID string, id domain.PackageID,
+		from, to domain.LocalStatus) error
+
+	// SavePackageIf, komutun sonucunu (paket numarası, kargo bilgisi,
+	// lokal ve pazaryeri durumu) YALNIZ satır hâlâ expect'te yazılan
+	// durumdaysa yazar. false dönerse arada senkron turu daha yeni bir
+	// durum yazmıştır; o durum korunur ve hiçbir şey yazılmaz. Kalemlere
+	// ve siparişe dokunmaz. sellerID zorunlu (ADR-0036).
+	SavePackageIf(ctx context.Context, sellerID string, p *domain.Package,
+		expect PackageGuard) (bool, error)
+
 	// ListPackages, süzgece uyan paketleri siparişleriyle birlikte getirir.
 	ListPackages(ctx context.Context, f PackageFilter) ([]*domain.Order, error)
 
@@ -166,6 +196,16 @@ type OrderRepository interface {
 	// İlerleme SAYFA SAYFA yazılıyor, tur sonunda değil.
 	LoadCursor(ctx context.Context, sellerID string, mp domain.Marketplace, job string) (SyncCursor, error)
 	SaveCursor(ctx context.Context, sellerID string, mp domain.Marketplace, job string, c SyncCursor) error
+}
+
+// PackageGuard, SavePackageIf'in "satır hâlâ böyle mi" koşulu.
+//
+// İki alan birlikte sınanıyor: senkron turu lokal durumu değiştirmeden
+// yalnız pazaryeri durumunu da ilerletebiliyor (örneğin "paketlendi" ->
+// "kargoda"). İkisinden biri değiştiyse elimizdeki paket eskimiştir.
+type PackageGuard struct {
+	LocalStatus   domain.LocalStatus
+	ChannelStatus string
 }
 
 // SyncCursor, bir çekme turunun ilerlemesi. Veritabanında saklanan biçim.
@@ -629,6 +669,10 @@ type Seller struct {
 	Title        string // unvan; kanal satıcı adı boşsa kullanılır
 	IsOwner      bool
 	Marketplaces []domain.Marketplace
+	// Active, iş ortağının pasife alınmamış olduğu. Pasif iş ortağı panelde
+	// görünmeye devam ediyor (eski siparişleri okunabilsin) ama senkron
+	// turu onun adına pazaryerine GİTMİYOR.
+	Active bool
 }
 
 // SellerDirectory, satıcı listesini iki modülün kesişiminden kuran gateway.

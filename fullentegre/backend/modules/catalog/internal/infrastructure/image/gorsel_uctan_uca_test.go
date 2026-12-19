@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"fullentegre/modules/catalog/internal/application"
 	"fullentegre/modules/catalog/internal/application/command"
 	"fullentegre/modules/catalog/internal/domain"
 )
@@ -30,12 +31,13 @@ func TestGorselYuklenirAdresUretilirOluAdresYenilenir(t *testing.T) {
 
 	local := NewLocalStore(t.TempDir())
 	host := &PublicHost{client: doer, hosts: []hostOption{
-		fakeHost("saglam", srv.URL+"/up/ok", lifetimeForever),
+		fakeHost("saglam", srv.URL+"/up/ok", longLife),
 	}}
 	store := NewStore(local, host)
 
 	// ── 1 · Görsel yükleniyor ────────────────────────────────────────
-	upload := command.NewUploadProductImageHandler(store)
+	uploads := &uploadRecorder{}
+	upload := command.NewUploadProductImageHandler(store, uploads)
 	view, err := upload.Handle(ctx, &command.UploadProductImageRequest{
 		SellerID: "11111111-1111-1111-1111-111111111111",
 		FileName: "panduf.jpg",
@@ -51,6 +53,12 @@ func TestGorselYuklenirAdresUretilirOluAdresYenilenir(t *testing.T) {
 	}
 	if view.ContentType != "image/jpeg" {
 		t.Errorf("içerik tipi içerikten okunmadı: %q", view.ContentType)
+	}
+	// YÜKLEYEN SATICI KAYDEDİLDİ: ürün kaydında kimlik bununla eşleşiyor.
+	rec, ok := uploads.records[view.ImageID]
+	if !ok || rec.SellerID != "11111111-1111-1111-1111-111111111111" ||
+		rec.PublicURL != view.PublicURL {
+		t.Fatalf("yükleme satıcıyla kaydedilmedi: %+v", rec)
 	}
 	// YEREL YOL SIZMIYOR: istemciye yalnız kimlik dönüyor.
 	if strings.ContainsAny(view.ImageID, "/\\") {
@@ -82,4 +90,22 @@ func TestGorselYuklenirAdresUretilirOluAdresYenilenir(t *testing.T) {
 	if out[0].ByteSize == 0 {
 		t.Error("boyut yerel kopyadan okunmadı")
 	}
+}
+
+// uploadRecorder, ürün deposunun yalnız yükleme kaydını tutan yüzü.
+//
+// Gömülü arayüz nil: başka bir metot çağrılırsa test paniğe düşüyor ve
+// beklenmedik bir depo kullanımı sessiz kalmıyor.
+type uploadRecorder struct {
+	application.ProductRepository
+	records map[string]application.UploadedImage
+}
+
+func (r *uploadRecorder) RecordUploadedImage(_ context.Context,
+	img application.UploadedImage) error {
+	if r.records == nil {
+		r.records = map[string]application.UploadedImage{}
+	}
+	r.records[img.ImageID] = img
+	return nil
 }

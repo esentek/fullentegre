@@ -335,8 +335,13 @@ type packageClaim struct {
 // ayrı satır açıyor: fazladan bir satır kullanıcıya görünür ve
 // düzeltilebilir, yanlış birleştirme sessizce yanlış kalır.
 func resolvePackage(ctx context.Context, tx pgx.Tx, c packageClaim) (storedPackage, bool, error) {
+	// SATIR KİLİTLENİYOR (FOR UPDATE). Senkron turu satırı okuyup yeni
+	// durumu OKUDUĞU değerden hesaplıyor. Kilit olmadan araya giren bir
+	// kullanıcı komutu (ClaimStatus) durumu değiştirebiliyor ve tur, eski
+	// okumasıyla onun üstüne yazıyordu. Kilitle komut turun işlemi bitene
+	// kadar bekliyor ve koşulunu turun yazdığı değere göre yeniden sınıyor.
 	find := func(sql string, args ...any) (storedPackage, bool, error) {
-		s, err := scanPackage(tx.QueryRow(ctx, sql, args...))
+		s, err := scanPackage(tx.QueryRow(ctx, sql+` FOR UPDATE OF p`, args...))
 		switch {
 		case err == nil:
 			return s, true, nil

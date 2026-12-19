@@ -45,11 +45,7 @@ func (m *mockUsers) Create(_ context.Context, u *domain.User, cred application.C
 	return nil
 }
 
-func (m *mockUsers) Update(context.Context, *domain.User) error { return nil }
-
-func (m *mockUsers) UpdatePermissions(context.Context, domain.UserID, []domain.Permission) error {
-	return nil
-}
+func (m *mockUsers) Update(context.Context, *domain.User, []domain.Permission) error { return nil }
 
 func (m *mockUsers) List(_ context.Context) ([]*domain.User, error) {
 	out := make([]*domain.User, 0, len(m.rows))
@@ -219,17 +215,61 @@ func TestListActivityFormatsTime(t *testing.T) {
 
 // --- CheckPermission ---
 
-// Admin hiç veritabanına gitmemeli (ADR-0038 admin muafiyeti).
-func TestCheckPermissionAdminSkipsRepo(t *testing.T) {
-	users := newMockUsers() // boş: admin için sorgu yapılmamalı
+// Admin muafiyeti depodaki güncel role göre uygulanır: admin hiç izni olmasa
+// da geçer.
+func TestCheckPermissionAdminFromRepo(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "a1", "Admin", "Kisi", domain.RoleAdmin, nil)
 	h := NewCheckPermissionHandler(users)
 
 	if _, err := h.Handle(context.Background(), &CheckPermissionRequest{
-		UserID: "yok-boyle-bir-kullanici",
-		Role:   domain.RoleAdmin,
-		Want:   domain.PanelSettings,
+		UserID: "a1", Want: domain.PanelSettings,
 	}); err != nil {
 		t.Errorf("admin her panele erişmeli: %v", err)
+	}
+}
+
+// Jetonu admin rolüyle alınmış ama sonradan silinmiş kullanıcı geçemez.
+// Eskiden admin rolü veritabanına hiç bakılmadan geçiyordu.
+func TestCheckPermissionAdminGoneIsDenied(t *testing.T) {
+	h := NewCheckPermissionHandler(newMockUsers())
+
+	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
+		UserID: "yok-boyle-bir-kullanici", Want: domain.PanelSettings,
+	})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("silinmiş admin KindForbidden almalı: %v", err)
+	}
+}
+
+// Rolü admin'den düşürülmüş kullanıcı, eski jetonu geçerli olsa da artık
+// admin muafiyetinden yararlanamaz.
+func TestCheckPermissionDemotedAdminLosesExemption(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleWarehouse,
+		[]domain.Permission{domain.PanelCatalog})
+	h := NewCheckPermissionHandler(users)
+
+	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
+		UserID: "u1", Want: domain.PanelAdmin,
+	})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("rolü düşürülmüş kullanıcı KindForbidden almalı: %v", err)
+	}
+}
+
+// Pasife alınmış kullanıcı, izni olsa ve jetonu geçerli olsa da geçemez.
+func TestCheckPermissionInactiveDenied(t *testing.T) {
+	users := newMockUsers()
+	seedUser(t, users, "u1", "Ali", "Veli", domain.RoleAdmin, nil)
+	users.rows["u1"].User.Deactivate()
+	h := NewCheckPermissionHandler(users)
+
+	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
+		UserID: "u1", Want: domain.PanelCatalog,
+	})
+	if !apperr.IsForbidden(err) {
+		t.Errorf("pasif kullanıcı KindForbidden almalı: %v", err)
 	}
 }
 
@@ -241,7 +281,7 @@ func TestCheckPermissionGranted(t *testing.T) {
 	h := NewCheckPermissionHandler(users)
 
 	if _, err := h.Handle(context.Background(), &CheckPermissionRequest{
-		UserID: "u1", Role: domain.RoleWarehouse, Want: domain.PanelCatalog,
+		UserID: "u1", Want: domain.PanelCatalog,
 	}); err != nil {
 		t.Errorf("izin verilmiş panele erişilememeli: %v", err)
 	}
@@ -255,7 +295,7 @@ func TestCheckPermissionDenied(t *testing.T) {
 	h := NewCheckPermissionHandler(users)
 
 	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
-		UserID: "u1", Role: domain.RoleWarehouse, Want: domain.PanelSettings,
+		UserID: "u1", Want: domain.PanelSettings,
 	})
 	if !apperr.IsForbidden(err) {
 		t.Errorf("izinsiz panel KindForbidden döndürmeli: %v", err)
@@ -266,7 +306,7 @@ func TestCheckPermissionUserGone(t *testing.T) {
 	h := NewCheckPermissionHandler(newMockUsers())
 
 	_, err := h.Handle(context.Background(), &CheckPermissionRequest{
-		UserID: "yok", Role: domain.RoleWarehouse, Want: domain.PanelCatalog,
+		UserID: "yok", Want: domain.PanelCatalog,
 	})
 	if !apperr.IsForbidden(err) {
 		t.Errorf("silinmiş kullanıcı KindForbidden döndürmeli: %v", err)

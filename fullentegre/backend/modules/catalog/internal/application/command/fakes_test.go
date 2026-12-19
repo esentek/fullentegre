@@ -717,6 +717,47 @@ type fakeProductRepo struct {
 	// Son yazılanı okuyabilmek için duruyor: kategori alanlarının
 	// gerçekten yazılıp yazılmadığı ancak böyle görülüyor.
 	records []domain.Product
+
+	// uploads, yükleme ucunun kaydettiği görseller (kimliğe göre).
+	uploads map[string]application.UploadedImage
+
+	// inUse, başka bir üründe hâlâ kullanılan herkese açık adresler.
+	inUse map[string]bool
+
+	// publicUpdates, SetImagePublicURL ile yenilenen adresler.
+	publicUpdates map[string]string
+}
+
+func (r *fakeProductRepo) RecordUploadedImage(_ context.Context,
+	img application.UploadedImage) error {
+	if r.uploads == nil {
+		r.uploads = map[string]application.UploadedImage{}
+	}
+	r.uploads[img.ImageID] = img
+	return nil
+}
+
+func (r *fakeProductRepo) FindUploadedImage(_ context.Context,
+	sellerID, imageID string) (*application.UploadedImage, error) {
+	img, ok := r.uploads[imageID]
+	if !ok || img.SellerID != sellerID {
+		return nil, domain.ErrProductImageUnknown()
+	}
+	return &img, nil
+}
+
+func (r *fakeProductRepo) SetImagePublicURL(_ context.Context,
+	_, productImageID, url, _ string) error {
+	if r.publicUpdates == nil {
+		r.publicUpdates = map[string]string{}
+	}
+	r.publicUpdates[productImageID] = url
+	return nil
+}
+
+func (r *fakeProductRepo) PublicURLInUse(_ context.Context,
+	_, url string) (bool, error) {
+	return r.inUse[url], nil
 }
 
 // lastSaved, depoya en son yazılan ürünü verir.

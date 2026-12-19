@@ -7,6 +7,7 @@ package verify
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	"fullentegre/modules/account/internal/application"
 )
@@ -56,9 +57,13 @@ func (hepsiburada) request(ctx context.Context, base string, creds map[string]st
 	}
 
 	// Mağazaya özel, salt okuma bir liste sorgusu; tek kayıt isteniyor.
-	url := base + "/orders/merchantid/" + storeID + "?limit=1&offset=0"
+	//
+	// Mağaza ID'si kullanıcı girdisi ve URL YOLUNA yazılıyor: biçimi
+	// domain'de denetleniyor (GUID), burada da kaçışlanıyor ki "/" ya da
+	// "?" isteği başka bir uca yöneltemesin.
+	target := base + "/orders/merchantid/" + url.PathEscape(storeID) + "?limit=1&offset=0"
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
 	}

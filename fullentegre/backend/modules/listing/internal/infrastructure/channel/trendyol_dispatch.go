@@ -238,7 +238,7 @@ func (p *TrendyolPublisher) Publish(ctx context.Context,
 	}
 
 	supplier := strings.TrimSpace(creds["supplier_id"])
-	target := p.baseURL + fmt.Sprintf(tyCreatePath, supplier)
+	target := p.baseURL + fmt.Sprintf(tyCreatePath, url.PathEscape(supplier))
 
 	httpReq, err := postJSON(ctx, target, tyCreateRequest{Items: items},
 		func(c context.Context, method, u string, body io.Reader) (
@@ -333,7 +333,7 @@ func (r *TrendyolDispatchResult) ReadResult(ctx context.Context,
 	}
 
 	supplier := strings.TrimSpace(creds["supplier_id"])
-	target := r.baseURL + fmt.Sprintf(tyBatchPath, supplier,
+	target := r.baseURL + fmt.Sprintf(tyBatchPath, url.PathEscape(supplier),
 		url.PathEscape(key))
 
 	req, err := tyRequest(ctx, http.MethodGet, target, creds)

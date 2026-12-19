@@ -272,10 +272,11 @@ func (r *ProductionRepo) ProductionReport(ctx context.Context,
 				strconv.Itoa(len(args)))
 	}
 	if f.Query != "" {
-		args = append(args, "%"+f.Query+"%")
+		args = append(args, likeContains(f.Query))
 		n := "$" + strconv.Itoa(len(args))
-		conditions = append(conditions, "(i.name ILIKE "+n+
-			" OR i.stock_code ILIKE "+n+" OR i.barcode ILIKE "+n+")")
+		conditions = append(conditions, "(i.name ILIKE "+n+likeEscapeClause+
+			" OR i.stock_code ILIKE "+n+likeEscapeClause+
+			" OR i.barcode ILIKE "+n+likeEscapeClause+")")
 	}
 	// GERİ ALINAN ÜRETİM LİSTEDE YOK.
 	//

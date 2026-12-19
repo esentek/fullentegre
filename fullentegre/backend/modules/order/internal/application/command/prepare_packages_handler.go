@@ -7,6 +7,7 @@ package command
 
 import (
 	"context"
+	"fmt"
 
 	"fullentegre/modules/order/internal/application"
 	"fullentegre/pkg/apperr"
@@ -36,6 +37,9 @@ func (h *PreparePackagesHandler) Handle(ctx context.Context, req *PreparePackage
 	if len(req.PackageIDs) == 0 {
 		return nil, apperr.Invalid("package.selection_required", "hiç paket seçilmedi")
 	}
+	if err := checkBatchSize(len(req.PackageIDs)); err != nil {
+		return nil, err
+	}
 
 	out := &application.PrepareBatchResponse{
 		Results: make([]application.PrepareResultResponse, 0, len(req.PackageIDs)),
@@ -56,6 +60,24 @@ func (h *PreparePackagesHandler) Handle(ctx context.Context, req *PreparePackage
 		})
 	}
 	return out, nil
+}
+
+// MaxBatchSize, toplu bir istekte en çok kaç paket işlenebileceği.
+//
+// Niçin sınır var: her paket sırayla pazaryerine gidiyor. Sınırsız liste
+// tek bir isteği dakikalarca açık tutar, satıcının pazaryeri hız sınırını
+// tüketir ve sunucuyu meşgul eder. Panelin bir sayfası bu sayının altında
+// kalıyor; daha fazlası birkaç parçada gönderilir.
+const MaxBatchSize = 200
+
+// checkBatchSize, toplu istek sınırını üç toplu komut için tek yerde sınar.
+func checkBatchSize(n int) error {
+	if n > MaxBatchSize {
+		return apperr.Invalid("package.batch_too_large", fmt.Sprintf(
+			"tek seferde en çok %d paket seçilebilir; %d paket seçildi",
+			MaxBatchSize, n))
+	}
+	return nil
 }
 
 // userMessage, hatayı kullanıcıya gösterilecek metne çevirir. Ham hata

@@ -441,7 +441,7 @@ void PlatformGrid::flushPending()
                 return;
             }
             // Kayıt açıldı; şimdi doğrula.
-            m_api->testConnection(conn.value("id").toString(),
+            m_api->testConnection(conn.value("id").toString(), m_businessPartnerId,
                 [this, key, kendim = QPointer<PlatformGrid>(this)](bool reached, QString outcome, QString message) {
         // Sahip silindiyse geri çağrım HİÇ çalışmıyor: `this` sarkıyor.
         if (!kendim) return;

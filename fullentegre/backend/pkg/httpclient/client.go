@@ -14,9 +14,11 @@ package httpclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -176,7 +178,8 @@ func (c *Client) send(ctx context.Context, timeout time.Duration, retryMax int, 
 	rc.RetryMax = retryMax
 	rc.RetryWaitMin = c.defaults.RetryWaitMin
 	rc.RetryWaitMax = c.defaults.RetryWaitMax
-	rc.HTTPClient = &http.Client{}
+	rc.HTTPClient = &http.Client{CheckRedirect: sameHostRedirect}
+	rc.CheckRetry = noRetryOnRedirectRefusal
 	rc.Logger = nil // log yalnız api/ katmanında (ADR-0024)
 
 	resp, err := rc.Do(rr)
@@ -202,6 +205,47 @@ func (c *Client) send(ctx context.Context, timeout time.Duration, retryMax int, 
 		return resp, &serverError{status: resp.StatusCode}
 	}
 	return resp, nil
+}
+
+// errCrossHostRedirect, başka bir sunucuya yönlendirme reddedildiğinde dönen
+// hata.
+var errCrossHostRedirect = errors.New("httpclient: başka bir sunucuya yönlendirme reddedildi")
+
+// maxRedirects, aynı sunucu içinde izlenen en fazla yönlendirme. Go'nun kendi
+// varsayılanıyla aynı.
+const maxRedirects = 10
+
+// sameHostRedirect, yönlendirmeyi yalnız aynı sunucu ve aynı ya da daha
+// güvenli şema içindeyse izler.
+//
+// NEDEN: Go başka sunucuya yönlendirmede yalnız Authorization ve Cookie
+// başlıklarını siliyor. Pazaryerlerinin kendi kimlik başlıkları (n11'in
+// appKey / appSecret'i gibi) olduğu gibi yeni adrese taşınıyordu; karşı
+// taraf ya da araya giren biri bir 302 ile satıcının anahtarını başka bir
+// sunucuya gönderttirebilirdi. https'ten http'ye inişte de anahtar ağda düz
+// metin giderdi.
+func sameHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("httpclient: %d yönlendirmeden sonra durduruldu", maxRedirects)
+	}
+	first := via[0].URL
+	if !strings.EqualFold(req.URL.Host, first.Host) {
+		return errCrossHostRedirect
+	}
+	if first.Scheme == "https" && req.URL.Scheme != "https" {
+		return errCrossHostRedirect
+	}
+	return nil
+}
+
+// noRetryOnRedirectRefusal, reddedilen yönlendirmeyi yeniden denemez: aynı
+// istek aynı yönlendirmeyi alacak, denemek yalnız zaman kaybı. Geri kalan
+// her durumda retryablehttp'nin varsayılan kararı geçerli.
+func noRetryOnRedirectRefusal(ctx context.Context, resp *http.Response, err error) (bool, error) {
+	if errors.Is(err, errCrossHostRedirect) {
+		return false, err
+	}
+	return retryablehttp.DefaultRetryPolicy(ctx, resp, err)
 }
 
 // cancelOnClose, gövde kapandığında isteğin context'ini iptal eder.

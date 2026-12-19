@@ -50,6 +50,9 @@ func (h *ChangeCarriersHandler) Handle(ctx context.Context, req *ChangeCarriersR
 	if len(req.Selections) == 0 {
 		return nil, apperr.Invalid("package.selection_required", "hiç paket seçilmedi")
 	}
+	if err := checkBatchSize(len(req.Selections)); err != nil {
+		return nil, err
+	}
 
 	out := &application.CarrierChangeBatchResponse{
 		Results: make([]application.CarrierChangeResultResponse, 0, len(req.Selections)),

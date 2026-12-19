@@ -121,3 +121,23 @@ func nullIfZero(q domain.Quantity) *string {
 	s := q.String()
 	return &s
 }
+
+// likeEscaper, LIKE/ILIKE desenindeki joker karakterleri kaçırır.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// escapeLike, kullanıcının yazdığı metni LIKE deseninde DÜZ METİN yapar.
+//
+// Kullanıcı "%" yazarsa bütün kayıtlar dönerdi; "_" yazarsa tek harf joker
+// olurdu. Kaçış karakteri PostgreSQL'in varsayılanı olan ters bölü; sorgular
+// yine de `ESCAPE '\'` yazarak bunu açıkça söylüyor.
+func escapeLike(s string) string {
+	return likeEscaper.Replace(s)
+}
+
+// likeEscapeClause, dizeyle kurulan sorgularda desenin arkasına eklenir.
+const likeEscapeClause = ` ESCAPE '\'`
+
+// likeContains, "içinde geçen" araması için kaçırılmış desen verir.
+func likeContains(s string) string {
+	return "%" + escapeLike(s) + "%"
+}

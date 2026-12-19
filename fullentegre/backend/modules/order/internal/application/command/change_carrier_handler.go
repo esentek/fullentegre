@@ -7,7 +7,6 @@ package command
 
 import (
 	"context"
-	"time"
 
 	"fullentegre/modules/order/internal/application"
 	"fullentegre/modules/order/internal/domain"
@@ -21,6 +20,10 @@ type ChangeCarrierRequest struct {
 	// CarrierCode, pazaryerine gönderilecek kod. Listeleme ucundan
 	// alınıyor; elle yazılmıyor.
 	CarrierCode string `json:"carrier_code"`
+	// CarrierName YOK SAYILIYOR. Eski istemciler göndermeye devam
+	// edebilsin diye alan duruyor; panelde gösterilecek ad sunucuda,
+	// pazaryerinin taşıyıcı listesinden koda göre çözülüyor. İstemcinin
+	// yazdığı serbest metin kayda girmiyor.
 	CarrierName string `json:"carrier_name"`
 }
 
@@ -47,6 +50,10 @@ func (h *ChangeCarrierHandler) Handle(ctx context.Context, req *ChangeCarrierReq
 		return nil, apperr.Invalid("cargo.carrier_required",
 			"kargo firması seçilmedi")
 	}
+	if len(req.CarrierCode) > maxCarrierCode {
+		return nil, apperr.Invalid("cargo.carrier_invalid",
+			"kargo firması kodu geçersiz")
+	}
 
 	o, p, caps, err := loadForCarrierCmd(ctx, h.repo, h.caps, req.SellerID, req.PackageID)
 	if err != nil {
@@ -70,11 +77,18 @@ func (h *ChangeCarrierHandler) Handle(ctx context.Context, req *ChangeCarrierReq
 		return nil, err
 	}
 
+	// Görünen ad pazaryerinin listesinden geliyor, istemciden değil.
+	name, err := resolveCarrierName(ctx, changer, creds, o, p, req.CarrierCode)
+	if err != nil {
+		return nil, err
+	}
+	localBefore, channelBefore := p.LocalStatus(), p.ChannelStatus()
+
 	// Pazaryeri KABUL ETMEZSE yerel kayıt değişmiyor: kullanıcıya yalan
 	// söylenmiyor. Hata sınıflandırması adapter'da yapıldı; buraya
 	// kullanıcının okuyabileceği hâliyle geliyor.
 	if err := changer.ChangeCarrier(ctx, creds, o, p, application.CargoCarrier{
-		Code: req.CarrierCode, Name: req.CarrierName,
+		Code: req.CarrierCode, Name: name,
 	}); err != nil {
 		return nil, err
 	}
@@ -82,23 +96,47 @@ func (h *ChangeCarrierHandler) Handle(ctx context.Context, req *ChangeCarrierReq
 	// Pazaryeri kabul etti: taşıyıcı adı bir sonraki tur beklenmeden
 	// yazılıyor. PAKET NUMARASI VE KARGO KODU ELLENMİYOR — belge kuralı:
 	// "Kargo değişikliğinde paket numarası ve barkod değişmez."
-	p.SetCarrier(carrierDisplayName(req))
+	p.SetCarrier(name)
 
-	if err := h.repo.Upsert(ctx, o); err != nil {
-		return nil, err
-	}
-
-	resp := application.ToPackageResponse(o, p, caps, time.Now().UTC())
-	return &resp, nil
+	// Koşullu yazma: arada senkron turu paketi ilerlettiyse (örneğin
+	// kargoya çıktı) o durum eski hâliyle ezilmiyor.
+	return saveCommandResult(ctx, h.repo, req.SellerID, o, p, caps,
+		application.PackageGuard{LocalStatus: localBefore, ChannelStatus: channelBefore})
 }
 
-// carrierDisplayName, panelde gösterilecek taşıyıcı adı. Ad gelmediyse kod
-// yazılıyor; boş bırakmak satırı kimliksiz bırakırdı.
-func carrierDisplayName(req *ChangeCarrierRequest) string {
-	if req.CarrierName != "" {
-		return req.CarrierName
+// maxCarrierCode, taşıyıcı kodunun en uzun hâli. Pazaryeri kodları kısa
+// (Trendyol "SURATMP", Pazarama kimlik); sınır uzun serbest metnin
+// pazaryerine ve log'a gitmesini engelliyor.
+const maxCarrierCode = 64
+
+// resolveCarrierName, panelde gösterilecek taşıyıcı adını PAZARYERİNİN
+// LİSTESİNDEN koda göre çözer.
+//
+// Niçin: ad eskiden istemciden serbest metin olarak alınıp kayda
+// yazılıyordu; istemci istediği metni paketin taşıyıcısı olarak
+// kaydettirebiliyordu.
+//
+//	liste geldi, kod listede   -> listedeki ad
+//	liste geldi, kod yok       -> reddediliyor; pazaryerine hiç gidilmiyor
+//	liste alınamadı            -> ad olarak kod yazılıyor; kodun geçerli
+//	                              olup olmadığına pazaryeri karar veriyor
+func resolveCarrierName(ctx context.Context, changer application.CargoCarrierChanger,
+	creds map[string]string, o *domain.Order, p *domain.Package, code string,
+) (string, error) {
+	carriers, err := changer.AvailableCarriers(ctx, creds, o, p)
+	if err != nil {
+		return code, nil
 	}
-	return req.CarrierCode
+	for _, c := range carriers {
+		if c.Code == code {
+			if c.Name == "" {
+				return code, nil
+			}
+			return c.Name, nil
+		}
+	}
+	return "", apperr.Invalid("cargo.unknown_carrier",
+		"seçilen kargo firması bu paket için listede yok")
 }
 
 // loadForCarrierCmd, paketi siparişiyle ve yetenek beyanıyla getirir.

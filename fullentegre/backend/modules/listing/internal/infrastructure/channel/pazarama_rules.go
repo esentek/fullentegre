@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -324,7 +325,7 @@ func pzToken(ctx context.Context, client doer, tokenURL string,
 	}
 
 	var decoded pzTokenResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, smallBodyLimit)).Decode(&decoded); err != nil {
 		return "", fmt.Errorf("pazarama jeton cevabı çözülemedi: %w", err)
 	}
 	if decoded.AccessToken == "" {
@@ -433,7 +434,7 @@ func (s *PazaramaAttributeSource) FetchAttributes(ctx context.Context,
 	}
 
 	var decoded pzCategoryAttributes
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, schemaBodyLimit)).Decode(&decoded); err != nil {
 		return nil, nil, fmt.Errorf(
 			"pazarama öznitelik cevabı çözülemedi: %w", err)
 	}
@@ -625,7 +626,7 @@ func (q *PazaramaCatalogQuery) lookupOne(ctx context.Context, token string,
 	}
 
 	var decoded pzCatalogResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, smallBodyLimit)).Decode(&decoded); err != nil {
 		return application.CatalogMatch{}, fmt.Errorf(
 			"pazarama katalog cevabı çözülemedi: %w", err)
 	}

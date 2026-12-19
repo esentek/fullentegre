@@ -15,7 +15,11 @@ import (
 // ConnectionRepository, bağlantı deposu sözleşmesi.
 type ConnectionRepository interface {
 	Create(ctx context.Context, c *domain.PlatformConnection) error
-	FindByID(ctx context.Context, id domain.ConnectionID) (*domain.PlatformConnection, error)
+
+	// FindByID, bağlantıyı SAHİBİYLE BİRLİKTE arar (ADR-0036 kural 10):
+	// kimlik doğru ama iş ortağı farklıysa kayıt yokmuş gibi NotFound döner.
+	FindByID(ctx context.Context, id domain.ConnectionID,
+		businessPartnerID string) (*domain.PlatformConnection, error)
 	FindByBusinessPartnerID(ctx context.Context, businessPartnerID string) ([]*domain.PlatformConnection, error)
 
 	// FindConnectedByPlatform, bir pazaryerine bağlı ve DOĞRULANMIŞ
@@ -26,14 +30,21 @@ type ConnectionRepository interface {
 	// kendi ağacı ve her satıcı için aynı (ADR-0047 §2).
 	FindConnectedByPlatform(ctx context.Context, platform string) (
 		[]*domain.PlatformConnection, error)
+
+	// Update ve Delete de sahiple birlikte çalışır: Update kaydın kendi
+	// iş ortağı kimliğini koşula koyar, Delete parametre olarak alır.
 	Update(ctx context.Context, c *domain.PlatformConnection) error
-	Delete(ctx context.Context, id domain.ConnectionID) error
+	Delete(ctx context.Context, id domain.ConnectionID, businessPartnerID string) error
 }
 
 // Encryptor, kimlik bilgisi şifreleme/çözme sözleşmesi (ADR-0022).
+//
+// aad (ek doğrulanan veri) şifreli metni kaydına bağlar; bkz. CredentialsAAD.
+// Decrypt'in legacy dönüşü, kaydın eski (AAD'siz) biçimde olduğunu söyler:
+// çağıran bir sonraki yazımda kaydı yeniden şifreler.
 type Encryptor interface {
-	Encrypt(plaintext []byte) ([]byte, error)
-	Decrypt(ciphertext []byte) ([]byte, error)
+	Encrypt(plaintext, aad []byte) ([]byte, error)
+	Decrypt(ciphertext, aad []byte) (plaintext []byte, legacy bool, err error)
 }
 
 // VerifyOutcome, doğrulama denemesinin sonucu. Üç hâl ayrı tutuluyor çünkü

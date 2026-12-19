@@ -10,6 +10,7 @@
 
 const QString TokenVault::ACCESS_KEY = QStringLiteral("access_token");
 const QString TokenVault::REFRESH_KEY = QStringLiteral("refresh_token");
+const QString TokenVault::SERVER_URL_KEY = QStringLiteral("server_url");
 const QString TokenVault::TARGET_PREFIX = QStringLiteral("FullEntegre/");
 
 bool TokenVault::saveAccessToken(const QString &token)
@@ -32,10 +33,21 @@ QString TokenVault::loadRefreshToken()
     return load(REFRESH_KEY);
 }
 
+bool TokenVault::saveServerUrl(const QString &url)
+{
+    return save(SERVER_URL_KEY, url);
+}
+
+QString TokenVault::loadServerUrl()
+{
+    return load(SERVER_URL_KEY);
+}
+
 void TokenVault::clearAll()
 {
     remove(ACCESS_KEY);
     remove(REFRESH_KEY);
+    remove(SERVER_URL_KEY);
 }
 
 bool TokenVault::save(const QString &key, const QString &value)

@@ -526,7 +526,10 @@ func newModuleSet(
 		return moduleSet{}, fmt.Errorf("account modülü kurulamadı: %w", err)
 	}
 
-	partnersMod := partners.New(partners.Deps{Pool: pool})
+	// İş ortağı silinmeden önce pazaryeri bağlantısı soruluyor (ADR-0012):
+	// bağlantısı duran iş ortağı silinirse şifreli kimlik bilgisi sahipsiz
+	// kalır. account bu yüzden partners'tan ÖNCE kuruluyor.
+	partnersMod := partners.New(partners.Deps{Pool: pool, Connections: accountMod})
 
 	orderMod, err := order.New(order.Deps{
 		Pool:       pool,

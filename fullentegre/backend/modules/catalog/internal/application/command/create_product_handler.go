@@ -73,6 +73,10 @@ type ProductImageInput struct {
 	ImageID string `json:"image_id"`
 
 	// PublicURL, yükleme ucunun döndürdüğü herkese açık adres.
+	//
+	// YALNIZ GERİYE UYUM İÇİN DURUYOR VE OKUNMUYOR: adres sunucunun
+	// kendi kaydından geliyor (bkz. buildImages). İstemcinin yazdığı
+	// adrese sunucu hiçbir zaman istek atmıyor.
 	PublicURL string `json:"public_url"`
 
 	ContentType string `json:"content_type"`
@@ -168,8 +172,8 @@ func (h *CreateProductHandler) Handle(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	images, err := buildImages(h.ids, h.images, req.SellerID, productID,
-		req.Images)
+	images, err := buildImages(ctx, h.ids, h.images, h.products,
+		req.SellerID, productID, req.Images, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -296,9 +300,26 @@ func buildVariants(ctx context.Context, items application.ItemRepository,
 // YEREL YOL KİMLİKTEN ÇÖZÜLÜYOR: istemci yalnız yükleme ucunun verdiği
 // kimliği geri gönderiyor. Yol istemciden alınsaydı kullanıcı istediği
 // yolu yazabilirdi.
-func buildImages(ids application.IDGenerator, store application.ImageStore,
-	sellerID, productID string,
-	inputs []ProductImageInput) ([]domain.ProductImage, error) {
+//
+// SAHİPLİK DENETLENİYOR (ADR-0036): kimlik ya bu ürünün ZATEN bağlı bir
+// görseli ya da bu satıcının yüklediği bir görsel olmak zorunda. Başka
+// satıcının görsel kimliğini bilen biri onu kendi ürününe bağlayamıyor.
+//
+// HERKESE AÇIK ADRES İSTEMCİDEN ALINMIYOR: adres ve silme anahtarı
+// sunucunun kendi kaydından geliyor. İstemcinin yazdığı adres kabul
+// edilseydi sunucu gönderim öncesi o adrese istek atardı — istemci
+// sunucuyu istediği adrese istek atmaya yönlendirebilirdi.
+func buildImages(ctx context.Context, ids application.IDGenerator,
+	store application.ImageStore, products application.ProductRepository,
+	sellerID, productID string, inputs []ProductImageInput,
+	existing []domain.ProductImage) ([]domain.ProductImage, error) {
+
+	attached := make(map[string]domain.ProductImage, len(existing))
+	for _, img := range existing {
+		if img.Source == domain.ImageFromFile && img.LocalPath != "" {
+			attached[img.LocalPath] = img
+		}
+	}
 
 	out := make([]domain.ProductImage, 0, len(inputs))
 	for i, in := range inputs {
@@ -309,7 +330,6 @@ func buildImages(ids application.IDGenerator, store application.ImageStore,
 			Position:    i + 1,
 			Source:      domain.ImageSource(strings.TrimSpace(in.Source)),
 			OriginalURL: strings.TrimSpace(in.OriginalURL),
-			PublicURL:   strings.TrimSpace(in.PublicURL),
 			ContentType: strings.TrimSpace(in.ContentType),
 			ByteSize:    in.ByteSize,
 		}
@@ -324,6 +344,20 @@ func buildImages(ids application.IDGenerator, store application.ImageStore,
 				return nil, err
 			}
 			img.LocalPath = localPath
+
+			if prev, ok := attached[localPath]; ok {
+				// Ürünün zaten bağlı görseli: güncel adres ve anahtar
+				// ürün kaydında (gönderimde yenilenmiş olabilir).
+				img.PublicURL = prev.PublicURL
+				img.PublicDeleteToken = prev.PublicDeleteToken
+			} else {
+				up, err := products.FindUploadedImage(ctx, sellerID, name)
+				if err != nil {
+					return nil, err
+				}
+				img.PublicURL = up.PublicURL
+				img.PublicDeleteToken = up.PublicDeleteToken
+			}
 		}
 		out = append(out, img)
 	}

@@ -134,33 +134,40 @@ func (r *UserRepo) Create(ctx context.Context, u *domain.User, cred application.
 	return tx.Commit(ctx)
 }
 
-func (r *UserRepo) Update(ctx context.Context, u *domain.User) error {
-	_, err := r.pool.Exec(ctx, `
-		UPDATE identity.users
-		   SET role = $2, is_active = $3
-		 WHERE id = $1`,
-		string(u.ID()), string(u.Role()), u.IsActive())
-	return err
-}
-
-func (r *UserRepo) UpdatePermissions(ctx context.Context, id domain.UserID, perms []domain.Permission) error {
+// Update, rol ve aktifliği yazar; perms nil değilse izinleri de aynı işlem
+// içinde değiştirir. Herhangi bir adım düşerse hiçbir şey yazılmaz.
+func (r *UserRepo) Update(ctx context.Context, u *domain.User, perms []domain.Permission) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	_, err = tx.Exec(ctx, `DELETE FROM identity.user_permissions WHERE user_id = $1`, string(id))
+	tag, err := tx.Exec(ctx, `
+		UPDATE identity.users
+		   SET role = $2, is_active = $3
+		 WHERE id = $1`,
+		string(u.ID()), string(u.Role()), u.IsActive())
 	if err != nil {
 		return err
 	}
+	if tag.RowsAffected() == 0 {
+		return apperr.NotFound("user.not_found", "kullanıcı bulunamadı")
+	}
 
-	for _, p := range perms {
-		_, err = tx.Exec(ctx, `
-			INSERT INTO identity.user_permissions (user_id, permission_key) VALUES ($1, $2)`,
-			string(id), string(p))
+	if perms != nil {
+		_, err = tx.Exec(ctx, `DELETE FROM identity.user_permissions WHERE user_id = $1`, string(u.ID()))
 		if err != nil {
 			return err
+		}
+
+		for _, p := range perms {
+			_, err = tx.Exec(ctx, `
+				INSERT INTO identity.user_permissions (user_id, permission_key) VALUES ($1, $2)`,
+				string(u.ID()), string(p))
+			if err != nil {
+				return err
+			}
 		}
 	}
 

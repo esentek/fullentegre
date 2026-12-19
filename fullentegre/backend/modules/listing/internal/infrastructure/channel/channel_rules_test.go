@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"fullentegre/modules/listing/internal/application"
@@ -1076,6 +1077,50 @@ func TestAttributeSourcesRejectMissingCredentials(t *testing.T) {
 	}
 }
 
+// RAKAM DIŞI KATEGORİ KİMLİĞİ ADRESE YAZILMIYOR — istek atılmadan
+// reddediliyor. Kimlik sorgu dizesinden geliyor ve adresin yoluna
+// giriyor; "../" ya da "?" ile başka bir uca yönlenmesin.
+func TestAttributeSourcesRejectNonNumericCategory(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		source interface {
+			SetBaseURL(string)
+			application.ChannelAttributeSource
+		}
+		creds map[string]string
+	}{
+		{"trendyol", channel.NewTrendyolAttributeSource(fakeTransport{}),
+			map[string]string{"api_key": "k", "api_secret": "s", "supplier_id": "1"}},
+		{"hepsiburada", channel.NewHepsiburadaAttributeSource(fakeTransport{}),
+			map[string]string{"username": "u", "password": "p"}},
+		{"n11", channel.NewN11AttributeSource(fakeTransport{}),
+			map[string]string{"app_key": "k", "app_secret": "s"}},
+	}
+
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			atomic.AddInt32(&calls, 1)
+			w.WriteHeader(http.StatusTeapot)
+		}))
+	defer server.Close()
+
+	for _, c := range cases {
+		c.source.SetBaseURL(server.URL)
+		for _, bad := range []string{"../../admin", "12?x=1", "12/values", "1a"} {
+			_, _, err := c.source.FetchAttributes(context.Background(), c.creds, bad)
+			if err == nil {
+				t.Fatalf("%s: %q kabul edildi", c.name, bad)
+			}
+		}
+	}
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Fatalf("geçersiz kategori için %d istek atıldı", n)
+	}
+}
+
 // ── Katalog barkod sorgusu ────────────────────────────────────────────
 
 // TRENDYOL: BULUNAN BARKOD İÇİN İÇERİK KİMLİĞİ VE KAPSAM NOTU DÖNÜYOR.
@@ -1228,6 +1273,34 @@ func TestTrendyolCatalogQueryRejectsMissingCredentials(t *testing.T) {
 // ── Marka çözümleme ───────────────────────────────────────────────────
 
 // TRENDYOL: MARKA ADI KİMLİĞE ÇEVRİLİYOR; bulunamazsa UYARI.
+// SONU GELMEYEN CEVAP BELLEĞİ DOLDURMUYOR: gövde sınırda kesiliyor ve
+// çözümleme hata veriyor. Sunucu 4 MiB'tan uzun, kapanmayan bir dizi
+// gönderiyor.
+func TestBrandResolverStopsReadingOversizedBody(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("["))
+			chunk := []byte(strings.Repeat(" ", 64<<10))
+			for i := 0; i < 80; i++ { // 5 MiB boşluk, dizi hiç kapanmıyor
+				if _, err := w.Write(chunk); err != nil {
+					return
+				}
+			}
+		}))
+	defer server.Close()
+
+	resolver := channel.NewTrendyolBrandResolver(fakeTransport{})
+	resolver.SetBaseURL(server.URL)
+	_, err := resolver.Resolve(context.Background(), map[string]string{
+		"api_key": "k", "api_secret": "s", "supplier_id": "7",
+	}, channel.BrandRequest{Name: "Marka"})
+	if err == nil {
+		t.Fatal("sınırı aşan gövde hata vermedi")
+	}
+}
+
 func TestTrendyolBrandResolver(t *testing.T) {
 	t.Parallel()
 

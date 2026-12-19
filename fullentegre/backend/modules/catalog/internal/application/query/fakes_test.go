@@ -843,6 +843,26 @@ func (r *fakeProductCategoryRepo) Delete(_ context.Context, _, _ string) (int, e
 //
 // YALNIZ İSTENEN KİMLİKLER dönüyor: gerçek depo da sorguyu o listeyle
 // sınırlıyor ve taklidin daha cömert olması testi yanıltırdı.
+func (r *fakeProductRepo) RecordUploadedImage(_ context.Context,
+	_ application.UploadedImage) error {
+	return nil
+}
+
+func (r *fakeProductRepo) FindUploadedImage(_ context.Context,
+	_, _ string) (*application.UploadedImage, error) {
+	return nil, domain.ErrProductImageUnknown()
+}
+
+func (r *fakeProductRepo) SetImagePublicURL(_ context.Context,
+	_, _, _, _ string) error {
+	return nil
+}
+
+func (r *fakeProductRepo) PublicURLInUse(_ context.Context,
+	_, _ string) (bool, error) {
+	return false, nil
+}
+
 func (r *fakeProductRepo) CountBySourceCategory(_ context.Context,
 	_, _ string, externalIDs []string) (map[string]int, error) {
 	out := map[string]int{}

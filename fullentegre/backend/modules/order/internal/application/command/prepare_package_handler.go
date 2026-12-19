@@ -8,6 +8,8 @@ package command
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"fullentegre/modules/order/internal/application"
@@ -49,9 +51,11 @@ func (h *PreparePackageHandler) Handle(ctx context.Context, req *PreparePackageR
 	}
 
 	// Önce domain kuralı: yalnız yeni durumdaki paket hazırlanabilir.
+	from, channelBefore := p.LocalStatus(), p.ChannelStatus()
 	if err := p.MarkReadyToShip(); err != nil {
 		return nil, err
 	}
+	to := p.LocalStatus()
 
 	// Pazaryerine bildirim GEREKİYORSA atılıyor. Bildirim başarısız olursa
 	// DURUM DEĞİŞMİYOR: kullanıcıya yalan söylemiyoruz.
@@ -60,19 +64,39 @@ func (h *PreparePackageHandler) Handle(ctx context.Context, req *PreparePackageR
 	// bir şey yok. Masaüstü de aynı kurala bakarak onay kutusunu çıkarmıyor
 	// (PackageResponse.PrepareNotifies); ikisi ayrışırsa kullanıcı onay
 	// verdiği işlemden başkasını almış olur.
-	if caps.PreparePushes && !application.ChannelAlreadyPrepared(caps, p.ChannelStatus()) {
-		preparer, ok := h.preparers[o.Marketplace()]
+	push := caps.PreparePushes && !application.ChannelAlreadyPrepared(caps, p.ChannelStatus())
+
+	// Bildirimin ön koşulları SAHİPLENMEDEN ÖNCE sınanıyor: burada
+	// düşen istek veritabanına hiç dokunmamış olsun.
+	var preparer application.PackagePreparer
+	var creds map[string]string
+	if push {
+		var ok bool
+		preparer, ok = h.preparers[o.Marketplace()]
 		if !ok {
 			return nil, apperr.Invalid("package.preparer_missing",
 				"bu pazaryeri için hazırlık bildirimi tanımlı değil")
 		}
-		creds, err := h.sellers.Credentials(ctx, req.SellerID, o.Marketplace())
+		var err error
+		creds, err = h.sellers.Credentials(ctx, req.SellerID, o.Marketplace())
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	// DURUM PAZARYERİNE GİTMEDEN ÖNCE SAHİPLENİLİYOR. Aynı pakete aynı
+	// anda iki istek gelirse ikisi de "yeni" okuyor; koşullu yazmayı
+	// yalnız biri geçiyor, öteki Conflict alıyor ve pazaryerine hiç
+	// gitmiyor (port.go'daki ClaimStatus notu).
+	if err := h.repo.ClaimStatus(ctx, req.SellerID, p.ID(), from, to); err != nil {
+		return nil, err
+	}
+
+	if push {
 		prepared, err := preparer.Prepare(ctx, creds, o, p)
 		if err != nil {
-			return nil, err // durum yazılmadı; paket Yeni kalıyor
+			// Bildirim gitmedi: sahiplenme geri alınıyor, paket Yeni kalıyor.
+			return nil, releaseClaim(ctx, h.repo, req.SellerID, p.ID(), to, from, err)
 		}
 		p.AssignCargo(prepared.MarketplacePackageID, prepared.CargoCode,
 			prepared.Carrier, prepared.TrackingNo)
@@ -82,10 +106,51 @@ func (h *PreparePackageHandler) Handle(ctx context.Context, req *PreparePackageR
 		// paketlenecek" gibi imkânsız bir çift kalıyor.
 		p.SetChannelStatus(caps.PreparedChannelStatus)
 	}
-	if err := h.repo.Upsert(ctx, o); err != nil {
+	return saveCommandResult(ctx, h.repo, req.SellerID, o, p, caps,
+		application.PackageGuard{LocalStatus: to, ChannelStatus: channelBefore})
+}
+
+// releaseClaim, pazaryeri işlemi BAŞARISIZ olduğunda ClaimStatus'un
+// yazdığı durumu geri alır ve asıl hatayı döndürür.
+//
+// Geri alma da koşullu: arada senkron turu paketi başka bir duruma
+// taşımışsa o durum korunuyor (Conflict yutuluyor). İstemci bağlantıyı
+// kopardıysa bile geri alma yapılsın diye iptal edilmeyen bağlam
+// kullanılıyor.
+func releaseClaim(ctx context.Context, repo application.OrderRepository,
+	sellerID string, id domain.PackageID, claimed, original domain.LocalStatus,
+	cause error,
+) error {
+	err := repo.ClaimStatus(context.WithoutCancel(ctx), sellerID, id, claimed, original)
+	if err == nil || apperr.IsConflict(err) || apperr.IsNotFound(err) {
+		return cause
+	}
+	return errors.Join(cause, fmt.Errorf("paket durumu geri alınamadı: %w", err))
+}
+
+// saveCommandResult, komutun sonucunu koşullu yazar ve yanıtı kurar.
+//
+// Koşul tutmazsa (arada senkron turu daha yeni bir durum yazdı) eski
+// hâliyle ezilmiyor; veritabanındaki güncel hâl okunup döndürülüyor.
+// Pazaryeri işlemi zaten kabul edilmişti; hata dönmek kullanıcıya
+// "olmadı" demek olurdu.
+func saveCommandResult(ctx context.Context, repo application.OrderRepository,
+	sellerID string, o *domain.Order, p *domain.Package,
+	caps application.Capabilities, expect application.PackageGuard,
+) (*application.PackageResponse, error) {
+	saved, err := repo.SavePackageIf(ctx, sellerID, p, expect)
+	if err != nil {
 		return nil, err
 	}
-
+	if !saved {
+		o, err = repo.FindOrderByPackage(ctx, sellerID, p.ID())
+		if err != nil {
+			return nil, err
+		}
+		if p, err = o.FindPackage(p.ID()); err != nil {
+			return nil, err
+		}
+	}
 	resp := application.ToPackageResponse(o, p, caps, time.Now().UTC())
 	return &resp, nil
 }

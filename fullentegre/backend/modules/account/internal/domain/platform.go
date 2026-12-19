@@ -180,13 +180,127 @@ func validateTrendyolCredentials(c map[string]string) error {
 	return nil
 }
 
-// ValidateCredentials, platformun biçim kurallarını uygular. Kuralı olmayan
-// platformda her zaman nil döner.
+// MaxCredentialValueLength, tek bir kimlik bilgisi değerinin en fazla kaç
+// karakter olabileceği. Pazaryerlerinin anahtarları bunun çok altında;
+// sınır, şifrelenip saklanacak veriyi ve pazaryerine gidecek başlığı
+// istemcinin keyfine bırakmamak için.
+const MaxCredentialValueLength = 512
+
+// numericFields, yalnız rakamdan oluşması gereken alanlar.
+//
+// Bu alanlar pazaryeri isteğinin ADRESİNE (URL yoluna) yazılıyor. Rakam
+// dışı bir karakter ("/", "?", "..") isteği başka bir uca yöneltebilir;
+// pazaryerine hiç gitmeden burada reddediliyor.
+var numericFields = map[Platform][]string{
+	// Trendyol satıcı kimliği sayısal bir kimlik.
+	PlatformTrendyol: {"supplier_id"},
+}
+
+// guidFields, GUID biçiminde olması gereken alanlar. Aynı sebep: değer URL
+// yoluna yazılıyor.
+//
+// Hepsiburada Mağaza ID'si rakam değil GUID (sipariş entegrasyonu belgesi:
+// "merchantid (URL) — guid"); rakam şartı koymak gerçek mağaza kimliğini
+// reddederdi.
+var guidFields = map[Platform][]string{
+	PlatformHepsiburada: {"store_id"},
+}
+
+// ValidateCredentials, kimlik bilgisi haritasını platformun sözleşmesine
+// göre denetler:
+//
+//   - platformun tanımadığı anahtar reddedilir (alan listesi Fields()),
+//   - her değer en fazla MaxCredentialValueLength karakter olabilir,
+//   - URL yoluna yazılan alanlar biçim kuralına uymalı,
+//   - platforma özel biçim kuralları (ör. Trendyol entegratör adı).
 func (p Platform) ValidateCredentials(creds map[string]string) error {
+	known := make(map[string]PlatformField, len(platformFields[p]))
+	for _, f := range platformFields[p] {
+		known[f.Key] = f
+	}
+	for k, v := range creds {
+		f, ok := known[k]
+		if !ok {
+			return apperr.Invalid("connection.unknown_field",
+				"bu platform için tanımsız kimlik bilgisi alanı: "+k)
+		}
+		if len([]rune(v)) > MaxCredentialValueLength {
+			return apperr.Invalid("connection.field_too_long",
+				f.Label+" alanı çok uzun")
+		}
+	}
+	for _, k := range numericFields[p] {
+		if v := creds[k]; v != "" && !isDigits(v) {
+			return apperr.Invalid("connection.field_not_numeric",
+				known[k].Label+" yalnızca rakamlardan oluşmalı")
+		}
+	}
+	for _, k := range guidFields[p] {
+		if v := creds[k]; v != "" && !isGUID(v) {
+			return apperr.Invalid("connection.field_not_guid",
+				known[k].Label+" geçerli bir kimlik değil; satıcı panelindeki "+
+					"değeri olduğu gibi kopyalayın (ör. 1a2b3c4d-...)")
+		}
+	}
 	if rule, ok := credentialRules[p]; ok {
 		return rule(creds)
 	}
 	return nil
+}
+
+// IsSecretField, verilen anahtarın gizli alan olup olmadığını söyler.
+//
+// Platformun tanımadığı anahtar GİZLİ sayılır: eski bir kayıtta kalmış ya da
+// alan listesinden çıkarılmış bir değerin ne olduğunu bilmiyoruz; yanlışlıkla
+// açık göstermektense tamamen maskelemek güvenli olan.
+func (p Platform) IsSecretField(key string) bool {
+	for _, f := range platformFields[p] {
+		if f.Key == key {
+			return f.Secret
+		}
+	}
+	return true
+}
+
+// HasField, anahtarın platformun alan listesinde olup olmadığını söyler.
+func (p Platform) HasField(key string) bool {
+	for _, f := range platformFields[p] {
+		if f.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// isGUID, 8-4-4-4-12 biçimindeki onaltılık kimliği tanır. Domain üçüncü parti
+// kütüphane kullanmadığı için elle denetleniyor.
+func isGUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, r := range s {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			isHex := (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')
+			if !isHex {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Valid, platformun tanımlı platformlardan biri olup olmadığını söyler.

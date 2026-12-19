@@ -91,11 +91,14 @@ type httpStatusError struct {
 	// tooSoon, pazaryeri soğuma süresini durum kodu yerine gövdedeki bir
 	// kodla bildirdiğinde doğru olur. Trendyol 409 + RTE003 gönderiyor.
 	tooSoon bool
-	body    string
+	// summary, gövdeden çıkarılan hata kodu ve mesajı (errorSummary). HAM
+	// GÖVDE SAKLANMIYOR: isteği yansıtıp müşteri verisi taşıyabiliyor ve
+	// bu hata log'a düşüyor.
+	summary string
 }
 
 func (e *httpStatusError) Error() string {
-	return fmt.Sprintf("pazaryeri %d döndü: %s", e.status, e.body)
+	return fmt.Sprintf("pazaryeri %d döndü%s", e.status, e.summary)
 }
 
 // requestWithStatus, isteği atar ve hata hâlinde HTTP DURUMUNU KORUYARAK
@@ -130,7 +133,7 @@ func requestWithStatus(
 	return &httpStatusError{
 		status:  resp.StatusCode,
 		tooSoon: tooSoon != nil && tooSoon(text),
-		body:    text,
+		summary: errorSummary(body),
 	}
 }
 
@@ -158,7 +161,7 @@ func requestWithStatusJSON(
 		return &httpStatusError{
 			status:  resp.StatusCode,
 			tooSoon: tooSoon != nil && tooSoon(text),
-			body:    text,
+			summary: errorSummary(body),
 		}
 	}
 

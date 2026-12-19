@@ -14,6 +14,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,6 +135,13 @@ var secretEnv = []struct {
 	{"JWT_SECRET", func(s *Secrets, v string) { s.JWTSecret = v }},
 	{"ENCRYPTION_KEY", func(s *Secrets, v string) { s.EncryptionKey = v }},
 }
+
+// MinJWTSecretBytes, JWT imza anahtarının en kısa uzunluğu (bayt).
+//
+// HS256 anahtarı kısa olursa imza kaba kuvvetle bulunabiliyor ve saldırgan
+// istediği kullanıcı adına jeton üretebiliyor. 32 bayt, HS256'nın kendi
+// çıktı uzunluğu; RFC 7518 §3.2 de en az bu kadarını istiyor.
+const MinJWTSecretBytes = 32
 
 // ErrInvalid, ayarlarda bir sorun olduğunda döndürülen hata.
 // validate() fonksiyonu eksik veya hatalı ayar bulursa bu hatayı kullanıyor.
@@ -289,6 +299,26 @@ func (c Config) validate() error {
 			ErrInvalid, strings.Join(missing, ", "))
 	}
 
+	// Değerin kendisi mesaja yazılmıyor; yalnız adı ve beklenen uzunluk.
+	if len(c.Secrets.JWTSecret) < MinJWTSecretBytes {
+		return fmt.Errorf("%w: JWT_SECRET (ortam değişkeni) en az %d bayt olmalı; "+
+			"üretmek için: openssl rand -base64 48", ErrInvalid, MinJWTSecretBytes)
+	}
+
+	// ŞİFRESİZ BAĞLANTI YALNIZ AYNI MAKİNEDE.
+	//
+	// sslmode=disable iken veritabanı şifresi ve bütün veriler ağda düz metin
+	// gidiyor. Aynı makinede (localhost) ya da Docker'ın iç ağında ("postgres"
+	// servis adı) bu sorun değil; başka bir makineye bağlanırken ağı dinleyen
+	// herkes şifreyi okur. Uyarı log'a yazılıp geçilseydi kimse görmezdi;
+	// program açılmıyor ve ne yapılacağını söylüyor.
+	if insecureSSLMode(c.Database.SSLMode) && !localDatabaseHost(c.Database.Host) {
+		return fmt.Errorf("%w: database.ssl_mode %q iken veritabanı yalnız aynı makinede "+
+			"(localhost, 127.0.0.1, ::1) ya da Docker içinde (postgres) olabilir; "+
+			"başka bir makinedeki veritabanı için database.ssl_mode: require "+
+			"(ya da verify-full) yazın", ErrInvalid, c.Database.SSLMode)
+	}
+
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return fmt.Errorf("%w: server.port 1-65535 aralığında olmalı", ErrInvalid)
 	}
@@ -359,6 +389,31 @@ func (c Config) validate() error {
 	return nil
 }
 
+// insecureSSLMode, bağlantıyı şifrelemeyen sslmode değerlerini tanır.
+// Boş değer pgx'te "prefer" sayılıyor; o da sunucu istemezse şifresiz
+// bağlanıyor, ama varsayılan "disable" olduğu için boş buraya gelmez.
+func insecureSSLMode(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "disable", "allow":
+		return true
+	}
+	return false
+}
+
+// localDatabaseHost, şifresiz bağlantının kabul edildiği adresler: aynı
+// makine ve Docker Compose'daki veritabanı servisinin adı.
+func localDatabaseHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	switch h {
+	case "localhost", "postgres":
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
 // validLogLevel, verilen log seviyesinin kabul edilebilir olup olmadığına bakıyor.
 // Sadece dört seviye var: debug, info, warn, error. Başka bir şey yazarsan hata.
 func validLogLevel(s string) bool {
@@ -372,15 +427,19 @@ func validLogLevel(s string) bool {
 // DatabaseURL, veritabanına bağlanmak için gereken bağlantı dizesini üretiyor.
 // Mesela: postgres://fullentegre:sifre123@localhost:5432/fullentegre?sslmode=disable
 // Şifre bu dizenin içinde olduğu için bu değer asla log'a yazılmaz (ADR-0036).
+//
+// DİZE ELLE BİRLEŞTİRİLMİYOR. Şifrede "@", ":", "/", "?" ya da "#" varsa
+// fmt.Sprintf ile kurulan adres bozuluyordu: "@" şifreyi ikiye bölüp kalanı
+// sunucu adı sanıyordu. url.URL her parçayı kendi kuralına göre kaçırıyor.
 func (c Config) DatabaseURL() string {
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s",
-		c.Database.User,
-		c.Secrets.DatabasePassword,
-		c.Database.Host,
-		c.Database.Port,
-		c.Database.Name,
-		c.Database.SSLMode,
-	)
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(c.Database.User, c.Secrets.DatabasePassword),
+		Host:     net.JoinHostPort(c.Database.Host, strconv.Itoa(c.Database.Port)),
+		Path:     "/" + c.Database.Name,
+		RawQuery: url.Values{"sslmode": []string{c.Database.SSLMode}}.Encode(),
+	}
+	return u.String()
 }
 
 // Sync, senkronizasyon aralıkları (ADR-0023).

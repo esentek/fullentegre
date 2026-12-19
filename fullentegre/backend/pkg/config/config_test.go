@@ -7,6 +7,7 @@ package config
 
 import (
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,12 +25,15 @@ func writeConfig(t *testing.T, content string) string {
 	return dir
 }
 
+// testJWTSecret, en az 32 bayt olan sahte imza anahtarı.
+const testJWTSecret = "test-jwt-anahtari-en-az-otuz-iki-bayt"
+
 // setSecretEnv, zorunlu sır ortam değişkenlerini kurar. t.Setenv test bitince
 // eski değeri geri koyuyor.
 func setSecretEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DB_PASSWORD", "test-sifresi")
-	t.Setenv("JWT_SECRET", "test-jwt")
+	t.Setenv("JWT_SECRET", testJWTSecret)
 	t.Setenv("ENCRYPTION_KEY", "test-anahtar")
 }
 
@@ -272,6 +276,97 @@ func TestDatabaseURL(t *testing.T) {
 		if !strings.Contains(url, part) {
 			t.Errorf("bağlantı dizesi %q içermeli: %s", part, url)
 		}
+	}
+}
+
+// Şifrede adresin ayraç karakterleri olsa da bağlantı dizesi bozulmamalı:
+// ayrıştırılınca aynı kullanıcı, şifre, sunucu ve veritabanı geri gelmeli.
+func TestDatabaseURLEscapesPassword(t *testing.T) {
+	setSecretEnv(t)
+	const pass = "p@ss:w/rd?x#y%z"
+	t.Setenv("DB_PASSWORD", pass)
+	dir := writeConfig(t, validConfig)
+
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("beklenmeyen hata: %v", err)
+	}
+
+	u, err := url.Parse(cfg.DatabaseURL())
+	if err != nil {
+		t.Fatalf("bağlantı dizesi ayrıştırılamadı: %v", err)
+	}
+	if got, _ := u.User.Password(); got != pass {
+		t.Errorf("şifre bozuldu: %q", got)
+	}
+	if u.User.Username() != "fullentegre" {
+		t.Errorf("kullanıcı = %q", u.User.Username())
+	}
+	if u.Hostname() != "localhost" || u.Port() != "5432" {
+		t.Errorf("sunucu = %q", u.Host)
+	}
+	if u.Path != "/fullentegre" {
+		t.Errorf("veritabanı = %q", u.Path)
+	}
+	if u.Query().Get("sslmode") != "disable" {
+		t.Errorf("sslmode = %q", u.Query().Get("sslmode"))
+	}
+}
+
+// Kısa JWT anahtarıyla program açılmamalı; mesaj değişkenin adını söylemeli
+// ama değerini yazmamalı.
+func TestLoadRejectsShortJWTSecret(t *testing.T) {
+	setSecretEnv(t)
+	const short = "kisa-anahtar-31-bayt-xxxxxxxxxx"
+	if len(short) != MinJWTSecretBytes-1 {
+		t.Fatalf("test anahtarı %d bayt olmalı", MinJWTSecretBytes-1)
+	}
+	t.Setenv("JWT_SECRET", short)
+	dir := writeConfig(t, validConfig)
+
+	_, err := Load(dir)
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ErrInvalid bekleniyordu, gelen: %v", err)
+	}
+	if !strings.Contains(err.Error(), "JWT_SECRET") {
+		t.Errorf("mesaj değişkenin adını söylemeli: %v", err)
+	}
+	if strings.Contains(err.Error(), short) {
+		t.Errorf("mesaj anahtarın değerini içeriyor: %v", err)
+	}
+}
+
+// Şifresiz bağlantı yalnız aynı makinede ve Docker içinde kabul edilir.
+func TestLoadSSLModeByHost(t *testing.T) {
+	cases := []struct {
+		host, mode string
+		ok         bool
+	}{
+		{"localhost", "disable", true},
+		{"127.0.0.1", "disable", true},
+		{"::1", "disable", true},
+		{"postgres", "disable", true},
+		{"db.ornek.com", "disable", false},
+		{"192.168.1.20", "disable", false},
+		{"192.168.1.20", "allow", false},
+		{"db.ornek.com", "require", true},
+		{"db.ornek.com", "verify-full", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.host+"_"+tc.mode, func(t *testing.T) {
+			setSecretEnv(t)
+			t.Setenv("DATABASE_HOST", tc.host)
+			t.Setenv("DATABASE_SSL_MODE", tc.mode)
+			dir := writeConfig(t, validConfig)
+
+			_, err := Load(dir)
+			if tc.ok && err != nil {
+				t.Fatalf("kabul edilmeliydi: %v", err)
+			}
+			if !tc.ok && !errors.Is(err, ErrInvalid) {
+				t.Fatalf("reddedilmeliydi, gelen: %v", err)
+			}
+		})
 	}
 }
 

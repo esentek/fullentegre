@@ -69,10 +69,16 @@ func doRequest(t *testing.T, app *fiber.App, method, path string, body any, bear
 // loginAsAdmin, admin ile giriş yapıp jeton çiftini döndürür.
 func loginAsAdmin(t *testing.T, app *fiber.App, password string) (access, refresh string) {
 	t.Helper()
+	return loginAs(t, app, "Admin", "Kullanıcı", password)
+}
+
+// loginAs, verilen kullanıcıyla giriş yapıp jeton çiftini döndürür.
+func loginAs(t *testing.T, app *fiber.App, firstName, lastName, password string) (access, refresh string) {
+	t.Helper()
 
 	status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"first_name": "Admin",
-		"last_name":  "Kullanıcı",
+		"first_name": firstName,
+		"last_name":  lastName,
 		"password":   password,
 	}, "")
 	if status != http.StatusOK {
@@ -94,7 +100,7 @@ const testPassword = "ilk-sifre-123"
 func TestIdentityEndToEnd(t *testing.T) {
 	pool := testdb.Start(t, identity.Migrations())
 
-	tokenMgr, err := token.NewManager("test-secret", 15*time.Minute, 168*time.Hour)
+	tokenMgr, err := token.NewManager("test-secret-en-az-32-bayt-uzunlukta-olmali", 15*time.Minute, 168*time.Hour)
 	if err != nil {
 		t.Fatalf("jeton yöneticisi kurulamadı: %v", err)
 	}
@@ -110,7 +116,7 @@ func TestIdentityEndToEnd(t *testing.T) {
 	if err := mod.SeedAdmin(ctx, "Admin", "Kullanıcı", testPassword); err != nil {
 		t.Fatalf("seed başarısız: %v", err)
 	}
-	if err := mod.SeedAdmin(ctx, "Admin", "Kullanıcı", "baska-sifre"); err != nil {
+	if err := mod.SeedAdmin(ctx, "Admin", "Kullanıcı", "baska-uzun-sifre-456"); err != nil {
 		t.Fatalf("tekrar seed hatası: %v", err)
 	}
 
@@ -204,13 +210,51 @@ func TestIdentityEndToEnd(t *testing.T) {
 		}
 
 		var res struct {
-			AccessToken string `json:"access_token"`
+			AccessToken  string `json:"access_token"`
+			RefreshToken string `json:"refresh_token"`
 		}
 		if err := json.Unmarshal(body, &res); err != nil {
 			t.Fatalf("yenileme yanıtı çözülemedi: %v", err)
 		}
 		if res.AccessToken == "" {
 			t.Error("yenilemede access jetonu dönmedi")
+		}
+		if res.RefreshToken == "" || res.RefreshToken == refresh {
+			t.Error("yenilemede yeni refresh jetonu dönmedi")
+		}
+
+		// Kullanılmış refresh jetonu ikinci kez geçmemeli (tekrar kullanım).
+		status, _ = doRequest(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
+			"refresh_token": refresh,
+		}, "")
+		if status != http.StatusUnauthorized {
+			t.Errorf("tekrar kullanılan refresh jetonu 401 dönmeliydi, %d geldi", status)
+		}
+
+		// Yeni refresh jetonu çalışmalı.
+		status, _ = doRequest(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
+			"refresh_token": res.RefreshToken,
+		}, "")
+		if status != http.StatusOK {
+			t.Errorf("yeni refresh jetonu 200 dönmeliydi, %d geldi", status)
+		}
+	})
+
+	t.Run("refresh jetonuyla çıkış ikisini de iptal eder", func(t *testing.T) {
+		access, refresh := loginAsAdmin(t, app, testPassword)
+
+		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/logout", map[string]string{
+			"refresh_token": refresh,
+		}, access)
+		if status != http.StatusNoContent {
+			t.Fatalf("çıkış 204 dönmeliydi, %d geldi: %s", status, body)
+		}
+
+		status, _ = doRequest(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
+			"refresh_token": refresh,
+		}, "")
+		if status != http.StatusUnauthorized {
+			t.Errorf("çıkıştan sonra refresh 401 dönmeliydi, %d geldi", status)
 		}
 	})
 
@@ -231,10 +275,9 @@ func TestIdentityEndToEnd(t *testing.T) {
 			t.Fatalf("çıkış 204 dönmeliydi, %d geldi: %s", status, body)
 		}
 
-		// Çıkış refresh jetonunu değil access jetonunun jti'sini iptal ediyor;
-		// bu yüzden yenileme hâlâ çalışır. İptalin asıl etkisi AuthMiddleware'de
-		// (middleware_test.go). Burada doğrulanan şey çıkışın hata vermediği ve
-		// aynı jetonla tekrar çağrılabildiği.
+		// Gövdesiz çıkış (eski istemci) yalnız access jetonunu iptal ediyor;
+		// refresh jetonu gönderilmediği için yenileme hâlâ çalışır. İptalin
+		// asıl etkisi AuthMiddleware'de (middleware_test.go).
 		status, _ = doRequest(t, app, http.MethodPost, "/api/v1/auth/refresh", map[string]string{
 			"refresh_token": refresh,
 		}, "")
@@ -247,6 +290,61 @@ func TestIdentityEndToEnd(t *testing.T) {
 		status, body := doRequest(t, app, http.MethodPost, "/api/v1/auth/logout", nil, "")
 		if status != http.StatusUnauthorized {
 			t.Fatalf("jetonsuz çıkış 401 dönmeliydi, %d geldi: %s", status, body)
+		}
+	})
+
+	// Kullanıcı yönetimi: /users jetonla korunuyor (main.go'daki gibi
+	// AuthMiddleware önde), handler isteği yapanı context'ten okuyor.
+	guarded := fiber.New()
+	api := guarded.Group("/api/v1")
+	api.Use("/users", mod.AuthMiddleware())
+	mod.RegisterRoutes(api)
+
+	t.Run("yönetici kendini admin yapamaz", func(t *testing.T) {
+		adminAccess, _ := loginAs(t, guarded, "Admin", "Kullanıcı", testPassword)
+
+		status, body := doRequest(t, guarded, http.MethodPost, "/api/v1/users/", map[string]any{
+			"first_name": "Yonetici",
+			"last_name":  "Kisi",
+			"password":   "yonetici-sifre-123",
+			"role":       "yonetici",
+		}, adminAccess)
+		if status != http.StatusCreated {
+			t.Fatalf("admin yönetici açabilmeli, %d geldi: %s", status, body)
+		}
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &created); err != nil {
+			t.Fatalf("yanıt çözülemedi: %v", err)
+		}
+
+		mgrAccess, _ := loginAs(t, guarded, "Yonetici", "Kisi", "yonetici-sifre-123")
+
+		status, body = doRequest(t, guarded, http.MethodPut, "/api/v1/users/"+created.ID,
+			map[string]any{"role": "admin"}, mgrAccess)
+		if status != http.StatusForbidden {
+			t.Errorf("yönetici kendini admin yapamamalı, %d geldi: %s", status, body)
+		}
+
+		status, body = doRequest(t, guarded, http.MethodPost, "/api/v1/users/", map[string]any{
+			"first_name": "Sahte",
+			"last_name":  "Admin",
+			"password":   "sahte-admin-123",
+			"role":       "admin",
+		}, mgrAccess)
+		if status != http.StatusForbidden {
+			t.Errorf("yönetici admin açamamalı, %d geldi: %s", status, body)
+		}
+
+		status, body = doRequest(t, guarded, http.MethodPost, "/api/v1/users/", map[string]any{
+			"first_name": "Kisa",
+			"last_name":  "Sifre",
+			"password":   "kisa",
+			"role":       "depo",
+		}, adminAccess)
+		if status != http.StatusBadRequest {
+			t.Errorf("kısa şifre 400 dönmeli, %d geldi: %s", status, body)
 		}
 	})
 }

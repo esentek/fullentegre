@@ -12,16 +12,18 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"fullentegre/modules/account/internal/application"
 	"fullentegre/modules/account/internal/domain"
 )
 
-// TestConnectionRequest, doğrulama komutu. ID yol parametresinden gelir.
+// TestConnectionRequest, doğrulama komutu. ID yol parametresinden, sahibi
+// olan iş ortağı ?business_partner_id= sorgu parametresinden gelir
+// (ADR-0036 kural 10).
 type TestConnectionRequest struct {
-	ID string `params:"id"`
+	ID                string `params:"id"`
+	BusinessPartnerID string `query:"business_partner_id"`
 }
 
 type TestConnectionHandler struct {
@@ -49,30 +51,26 @@ func NewTestConnectionHandler(
 // doğrulamanın sonucu. İstemci yanıttaki duruma bakarak kullanıcıya hangi
 // kutuyu göstereceğini seçiyor.
 func (h *TestConnectionHandler) Handle(ctx context.Context, req *TestConnectionRequest) (*application.TestResult, error) {
-	conn, err := h.repo.FindByID(ctx, domain.ConnectionID(req.ID))
+	partnerID, err := application.ParseBusinessPartnerID(req.BusinessPartnerID)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := h.repo.FindByID(ctx, domain.ConnectionID(req.ID), partnerID)
 	if err != nil {
 		return nil, err
 	}
 
-	plain, err := h.enc.Decrypt(conn.Credentials())
+	// Eski (AAD'siz) biçimdeki kayıt burada kayda bağlı biçime geçiriliyor;
+	// aşağıdaki Update onu yazıyor.
+	creds, _, err := application.OpenCredentials(h.enc, conn)
 	if err != nil {
-		// Anahtar değişmiş ya da kayıt bozulmuş. Kullanıcı bilgileri yeniden
-		// girerek düzeltebilir.
+		// Anahtar değişmiş, kayıt bozulmuş ya da başka bir kayda ait şifreli
+		// metin kopyalanmış. Kullanıcı bilgileri yeniden girerek düzeltebilir.
 		conn.MarkFailed()
 		_ = h.repo.Update(ctx, conn)
 		return &application.TestResult{
 			Status:  string(application.VerifyBadCredentials),
 			Message: "Kayıtlı kimlik bilgisi okunamadı. Bilgileri yeniden girip kaydedin.",
-		}, nil
-	}
-
-	var creds map[string]string
-	if err := json.Unmarshal(plain, &creds); err != nil {
-		conn.MarkFailed()
-		_ = h.repo.Update(ctx, conn)
-		return &application.TestResult{
-			Status:  string(application.VerifyBadCredentials),
-			Message: "Kayıtlı kimlik bilgisi çözümlenemedi. Bilgileri yeniden girip kaydedin.",
 		}, nil
 	}
 

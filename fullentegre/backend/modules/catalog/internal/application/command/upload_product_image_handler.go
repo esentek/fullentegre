@@ -42,14 +42,19 @@ type UploadProductImageRequest struct {
 // Kanal bizden dosya kabul etmiyor; yalnız adres istiyor ve o adrese
 // kendisi gidip indiriyor. Adres tek kullanımlık: ölürse yerelden
 // yeniden üretiliyor.
+//
+// YÜKLEYEN SATICI KAYDEDİLİYOR: ürün kaydedilirken görsel kimliği bu
+// kayıtla eşleştiriliyor ve başka satıcının görseli bağlanamıyor.
 type UploadProductImageHandler struct {
-	images application.ImageStore
+	images   application.ImageStore
+	products application.ProductRepository
 }
 
 func NewUploadProductImageHandler(
 	images application.ImageStore,
+	products application.ProductRepository,
 ) *UploadProductImageHandler {
-	return &UploadProductImageHandler{images: images}
+	return &UploadProductImageHandler{images: images, products: products}
 }
 
 // Handle, görseli yükler.
@@ -80,8 +85,23 @@ func (h *UploadProductImageHandler) Handle(ctx context.Context,
 		return nil, err
 	}
 
-	publicURL, err := h.images.PublicURL(ctx, localPath)
+	public, err := h.images.Publish(ctx, localPath)
 	if err != nil {
+		return nil, err
+	}
+
+	imageID := filepath.Base(localPath)
+	if err := h.products.RecordUploadedImage(ctx, application.UploadedImage{
+		ImageID:           imageID,
+		SellerID:          req.SellerID,
+		PublicURL:         public.URL,
+		PublicDeleteToken: public.DeleteToken,
+		ContentType:       contentType,
+		ByteSize:          int64(len(content)),
+	}); err != nil {
+		// Kayıt yazılamadıysa görsel hiçbir ürüne bağlanamaz; dışarıda
+		// sahipsiz kopya bırakılmıyor.
+		_ = h.images.RemovePublic(ctx, public.URL, public.DeleteToken)
 		return nil, err
 	}
 
@@ -95,9 +115,11 @@ func (h *UploadProductImageHandler) Handle(ctx context.Context,
 		// filepath.Base, path.Base DEĞİL: yerel depo yolu işletim
 		// sisteminin ayracıyla kuruyor. Windows'ta path.Base ters
 		// bölüyü ayraç saymıyor ve bütün yolu kimlik diye döndürüyordu.
-		ImageID:     filepath.Base(localPath),
+		//
+		// SİLME ANAHTARI DÖNMÜYOR: sunucuda kalıyor.
+		ImageID:     imageID,
 		Source:      string(domain.ImageFromFile),
-		PublicURL:   publicURL,
+		PublicURL:   public.URL,
 		ContentType: contentType,
 		ByteSize:    int64(len(content)),
 	}, nil

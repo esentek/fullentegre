@@ -207,7 +207,7 @@ func (c *HepsiburadaCategoryClient) fetchPage(ctx context.Context,
 	}
 
 	var decoded hbCategoryPage
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, categoryBodyLimit)).Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("hepsiburada kategori cevabı çözülemedi: %w", err)
 	}
 	return decoded.Data, nil

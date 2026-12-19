@@ -7,6 +7,10 @@
 //          kendisi gidip indiriyor. Uygulama müşterinin kendi makinesinde
 //          çalıştığı için o makine internetten erişilebilir değil; dosyanın
 //          dışarıda bir adresi olmak zorunda.
+//
+//          YALNIZ SİLİNEBİLİR YA DA KENDİLİĞİNDEN SİLİNEN HOST: kalıcı ve
+//          silinemeyen anonim yükleme (catbox) zincirden çıkarıldı. Ürün
+//          görseli dışarıda sahibinin silemeyeceği bir kopya bırakmıyor.
 // KALIP:   Chain of Responsibility (GoF, davranışsal) — host'lar sırayla
 //          deneniyor, ilk doğrulanan adres kazanıyor
 
@@ -17,9 +21,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"math"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +35,7 @@ import (
 // doer, httpclient.Client'ın bu paketin kullandığı yüzü.
 //
 // Arayüz olarak duruyor ki test sahte bir taşıyıcı verebilsin; gerçek
-// catbox/uguu adreslerine test sırasında gidilmiyor.
+// host adreslerine test sırasında gidilmiyor.
 type doer interface {
 	Do(ctx context.Context, key httpclient.Key, req *http.Request) (
 		*http.Response, error)
@@ -48,9 +52,6 @@ const (
 	// userAgent, bazı host'ların boş tarayıcı kimliğini reddetmesi için.
 	// Kişiye ya da kuruluma dair hiçbir bilgi taşımıyor.
 	userAgent = "FullEntegre-ImageUpload/1.0"
-
-	// lifetimeForever, dosyayı süresiz tutan host'un ömrü.
-	lifetimeForever = time.Duration(math.MaxInt64)
 )
 
 // hostOption, zincirdeki tek bir barındırma servisi.
@@ -65,6 +66,19 @@ type hostOption struct {
 	fileField string
 	fields    map[string]string
 
+	// servedFrom, host'un dosyaları sunduğu alan adları. Alt alan adı da
+	// sayılıyor ("uguu.se" → "h.uguu.se").
+	//
+	// DOĞRULAMA YALNIZ BU ADLARA İSTEK ATIYOR: sunucunun istek attığı adres
+	// her zaman bizim yüklediğimiz bir host'un adresi. Başka bir adres
+	// istek atılmadan reddediliyor.
+	servedFrom []string
+
+	// tokenHeader, yükleme cevabında SİLME ANAHTARINI taşıyan başlık.
+	// Boşsa host silmeyi desteklemiyor; dosyanın süresi kendiliğinden
+	// doluyor.
+	tokenHeader string
+
 	// parse, host'un yanıtından adresi çıkarır. Çoğu düz metin döndürüyor,
 	// uguu JSON döndürüyor.
 	parse func(raw []byte) (string, error)
@@ -76,44 +90,49 @@ type hostOption struct {
 // pencerede kanal görseli yeniden isterse adres ayakta olmak zorunda. En
 // uzun ömürlü host önce deneniyor.
 //
-// DAHA ÖNCE KULLANILAN SİSTEMİN SIRASI TAM TERSTİ (uguu → pomf → 0x0 →
-// litterbox → catbox), yani ilk denenen dosyayı en çabuk silen host. Ürün
-// onay beklerken görsel ölüyor ve "görsel hatalı" diye reddediliyordu.
+// HER HOST YA SİLİNEBİLİR YA DA KENDİLİĞİNDEN SİLİNİYOR:
 //
-// CATBOX'IN BİLİNEN KUSURU: sık sık 0 bayt döndürüyor. Eski sistem bu
-// yüzden onu sona atmıştı; burada sona atmak yerine her yüklemeden sonra
-// adres DOĞRULANIYOR — boş dönerse zaten bir sonraki host'a düşüyor.
+//	0x0.st     yüklemede X-Token başlığıyla silme anahtarı veriyor; görsel
+//	           üründen çıkarılınca ya da ürün silinince kopya siliniyor.
+//	           Anahtar olmasa da dosya boyutuna göre 30 gün – 1 yıl içinde
+//	           kendiliğinden siliniyor.
+//	litterbox  geçici host: dosya en fazla 72 saat duruyor, sonra
+//	           kendiliğinden siliniyor. En uzun süre (72h) seçildi.
+//	uguu       geçici host: dosya birkaç saat içinde kendiliğinden
+//	           siliniyor.
+//
+// CATBOX ÇIKARILDI: anonim catbox yüklemesi kalıcı ve silinemiyor. Ürün
+// görseli dışarıda sahibinin silemeyeceği bir kopya bırakmamalı.
+//
+// ADRES ÖLÜRSE SORUN DEĞİL: gönderimden önce adres sınanıyor ve ölmüşse
+// görsel yerel kopyadan yeniden yükleniyor.
 func defaultHosts() []hostOption {
 	return []hostOption{
 		{
-			name:      "catbox",
-			lifetime:  lifetimeForever,
-			endpoint:  "https://catbox.moe/user/api.php",
-			fileField: "fileToUpload",
-			fields:    map[string]string{"reqtype": "fileupload"},
-			parse:     parsePlainURL,
+			name:        "0x0",
+			lifetime:    30 * 24 * time.Hour,
+			endpoint:    "https://0x0.st",
+			fileField:   "file",
+			parse:       parsePlainURL,
+			servedFrom:  []string{"0x0.st"},
+			tokenHeader: "X-Token",
 		},
 		{
-			name:      "0x0",
-			lifetime:  30 * 24 * time.Hour,
-			endpoint:  "https://0x0.st",
-			fileField: "file",
-			parse:     parsePlainURL,
+			name:       "litterbox",
+			lifetime:   72 * time.Hour,
+			endpoint:   "https://litterbox.catbox.moe/resources/internals/api.php",
+			fileField:  "fileToUpload",
+			fields:     map[string]string{"reqtype": "fileupload", "time": "72h"},
+			parse:      parsePlainURL,
+			servedFrom: []string{"litter.catbox.moe"},
 		},
 		{
-			name:      "litterbox",
-			lifetime:  72 * time.Hour,
-			endpoint:  "https://litterbox.catbox.moe/resources/internals/api.php",
-			fileField: "fileToUpload",
-			fields:    map[string]string{"reqtype": "fileupload", "time": "72h"},
-			parse:     parsePlainURL,
-		},
-		{
-			name:      "uguu",
-			lifetime:  3 * time.Hour,
-			endpoint:  "https://uguu.se/upload",
-			fileField: "files[]",
-			parse:     parseUguuURL,
+			name:       "uguu",
+			lifetime:   3 * time.Hour,
+			endpoint:   "https://uguu.se/upload",
+			fileField:  "files[]",
+			parse:      parseUguuURL,
+			servedFrom: []string{"uguu.se"},
 		},
 	}
 }
@@ -137,73 +156,166 @@ func NewPublicHost(c doer) *PublicHost {
 //
 // HİÇBİRİ TUTMAZSA HATA: gönderim hazırlanmıyor ve her host'un neden
 // elendiği mesajda yazıyor.
+//
+// İKİNCİ DÖNÜŞ SİLME ANAHTARI: host silmeyi desteklemiyorsa boş.
+//
+// DOĞRULANAMAYAN YÜKLEME SİLİNİYOR: host dosyayı kabul edip bozuk
+// sunuyorsa o kopya dışarıda bırakılmıyor (anahtar varsa).
 func (h *PublicHost) Upload(ctx context.Context, filename string, content []byte) (
-	string, error) {
+	string, string, error) {
 	reasons := make([]string, 0, len(h.hosts))
 
 	for _, host := range h.hosts {
-		url, err := h.upload(ctx, host, filename, content)
+		url, token, err := h.upload(ctx, host, filename, content)
 		if err != nil {
 			reasons = append(reasons, host.name+": "+err.Error())
 			continue
 		}
 		if err := h.Verify(ctx, url); err != nil {
 			reasons = append(reasons, host.name+": "+apperr.MessageOf(err))
+			_ = h.Delete(ctx, url, token)
 			continue
 		}
-		return url, nil
+		return url, token, nil
 	}
-	return "", errPublicHostUnavailable(reasons)
+	return "", "", errPublicHostUnavailable(reasons)
+}
+
+// Delete, silinebilir host'taki kopyayı anahtarıyla siler.
+//
+// YALNIZ ANAHTAR VEREN HOST'A İSTEK ATILIYOR: adres zincirdeki silinebilir
+// bir host'un adı değilse hiçbir şey yapılmıyor. Süresi kendiliğinden
+// dolan host'larda silinecek bir şey yok.
+//
+// 0x0.st'nin silme biçimi: dosya adresine POST, form alanları
+// "token=<anahtar>" ve "delete".
+func (h *PublicHost) Delete(ctx context.Context, rawURL, token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil
+	}
+	parsed, host, ok := h.hostFor(rawURL)
+	if !ok || host.tokenHeader == "" {
+		return nil
+	}
+
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if err := w.WriteField("token", token); err != nil {
+		return err
+	}
+	if err := w.WriteField("delete", ""); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		parsed.String(), bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.Header.Set("User-Agent", userAgent)
+
+	resp, err := h.client.Do(ctx, httpclient.Key{Source: hostSource}, req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode >= 400 {
+		return errHTTPStatus(resp.StatusCode, raw)
+	}
+	return nil
+}
+
+// hostFor, adresin zincirdeki hangi host'a ait olduğunu bulur.
+//
+// HTTPS ZORUNLU ve ad, host'un servedFrom listesindeki bir adla birebir ya
+// da onun alt alanı olarak eşleşmeli. Kullanıcı adı/şifre taşıyan adres
+// ("https://0x0.st@baska.example") reddediliyor.
+func (h *PublicHost) hostFor(rawURL string) (*url.URL, hostOption, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil {
+		return nil, hostOption{}, false
+	}
+	name := strings.ToLower(parsed.Hostname())
+	if name == "" {
+		return nil, hostOption{}, false
+	}
+	for _, host := range h.hosts {
+		for _, d := range host.servedFrom {
+			d = strings.ToLower(d)
+			if name == d || strings.HasSuffix(name, "."+d) {
+				return parsed, host, true
+			}
+		}
+	}
+	return nil, hostOption{}, false
 }
 
 // upload, tek bir host'a çok parçalı istek atar ve adresi çıkarır.
 func (h *PublicHost) upload(ctx context.Context, host hostOption,
-	filename string, content []byte) (string, error) {
+	filename string, content []byte) (string, string, error) {
 	body, contentType, err := multipartBody(host, filename, content)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		host.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := h.client.Do(ctx, httpclient.Key{Source: hostSource}, req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode >= 400 {
-		return "", errHTTPStatus(resp.StatusCode, raw)
+		return "", "", errHTTPStatus(resp.StatusCode, raw)
 	}
 
 	url, err := host.parse(raw)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return url, nil
+	token := ""
+	if host.tokenHeader != "" {
+		token = strings.TrimSpace(resp.Header.Get(host.tokenHeader))
+	}
+	return url, token, nil
 }
 
 // Verify, adresin gerçekten görsel döndürdüğünü sınar.
 //
 // ÜÇ BAŞARISIZLIK BİÇİMİ VAR ve üçü de "başarılı" görünüyor:
 //
-//	boş gövde      host dosyayı sildi ya da hiç yazmadı (catbox'ın kusuru)
+//	boş gövde      host dosyayı sildi ya da hiç yazmadı
 //	HTML sayfası   adres bir hata/indirme sayfasına yönleniyor
 //	yanlış içerik  gövde görsel imzası taşımıyor
 //
 // Kanal da görseli indirmeye çalışacak; indiremezse ürünü reddediyor ve
 // sebebini söylemiyor. Burada sınamak o sessiz reddi önlüyor.
+//
+// YALNIZ ZİNCİRDEKİ HOST'LARIN ADRESİ: sunucu yalnız kendi yüklediği
+// host'lara istek atıyor. Başka bir adres (yerel ağ, iç servis, rastgele
+// site) istek atılmadan reddediliyor.
 func (h *PublicHost) Verify(ctx context.Context, url string) error {
 	url = strings.TrimSpace(url)
 	if url == "" {
 		return errPublicURLUnverified(url, "adres boş")
+	}
+	if _, _, ok := h.hostFor(url); !ok {
+		return errPublicURLUnverified(url,
+			"adres görsel yüklediğimiz host'lardan birine ait değil")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

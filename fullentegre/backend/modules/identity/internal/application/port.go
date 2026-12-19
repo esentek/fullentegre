@@ -29,23 +29,39 @@ type UserRepository interface {
 	FindByName(ctx context.Context, firstName, lastName string) (*UserRow, error)
 	FindByID(ctx context.Context, id domain.UserID) (*UserRow, error)
 	Create(ctx context.Context, u *domain.User, cred Credential, perms []domain.Permission) error
-	Update(ctx context.Context, u *domain.User) error
-	UpdatePermissions(ctx context.Context, id domain.UserID, perms []domain.Permission) error
+	// Update, kullanıcının rolünü ve aktifliğini yazar; perms nil değilse
+	// izinleri de AYNI işlem (transaction) içinde değiştirir. nil ise izinlere
+	// dokunulmaz, boş dilim ise bütün izinler kaldırılır. Tek işlem şart:
+	// rol yazılıp izin yazımı düşerse kullanıcı yarım güncellenmiş kalırdı.
+	Update(ctx context.Context, u *domain.User, perms []domain.Permission) error
 	List(ctx context.Context) ([]*domain.User, error)
 }
 
 // RevokedTokenStore, iptal edilmiş jetonların deposu sözleşmesi.
 type RevokedTokenStore interface {
 	Revoke(ctx context.Context, jti string, expiresAt time.Time) error
+	// Consume, jti'yi iptal listesine yazar ve İLK KEZ yazıldıysa true döner.
+	// Refresh jetonu döndürmede (rotation) kullanılır: aynı jeton iki kez
+	// sunulursa ikinci çağrı false alır, yani jeton tekrar kullanılmıştır.
+	// Kontrol ile yazma tek sorguda olduğu için eşzamanlı iki istek ikisi
+	// birden geçemez.
+	Consume(ctx context.Context, jti string, expiresAt time.Time) (bool, error)
 	IsRevoked(ctx context.Context, jti string) (bool, error)
 	DeleteExpired(ctx context.Context) (int64, error)
 }
 
 // LoginAttemptStore, giriş denemeleri deposu sözleşmesi.
-// Hesap kilidi ve hız sınırı bu depodan hesaplanır (ADR-0036 kural 4).
+// Hesap kilidi bu depodan hesaplanır (ADR-0036 kural 4).
+//
+// Kilit (ad-soyad, istemci IP) çifti başınadır: yalnız ad-soyad başına olsaydı
+// adı bilen herkes başka bir yerden 5 yanlış deneme yapıp gerçek kullanıcıyı
+// (admin dahil) kilitleyebilirdi.
+//
+// RecentFailures, since'ten sonraki VE aynı çiftin son başarılı girişinden
+// sonraki başarısız denemeleri sayar; başarılı giriş sayacı sıfırlar.
 type LoginAttemptStore interface {
-	Record(ctx context.Context, firstName, lastName string, succeeded bool) error
-	RecentFailures(ctx context.Context, firstName, lastName string, since time.Time) (int, error)
+	Record(ctx context.Context, firstName, lastName, clientIP string, succeeded bool) error
+	RecentFailures(ctx context.Context, firstName, lastName, clientIP string, since time.Time) (int, error)
 }
 
 // ActivityLogger, admin etkinlik kaydı sözleşmesi (ADR-0036 kural 27).

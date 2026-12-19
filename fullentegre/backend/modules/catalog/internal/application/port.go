@@ -613,6 +613,27 @@ type ProductRepository interface {
 	// silinemiyor ve hangi ürüne bağlı olduğu kullanıcıya yazılıyor.
 	BoundProductNames(ctx context.Context, sellerID, itemID string) ([]string, error)
 
+	// RecordUploadedImage, yükleme ucunun ürettiği görseli satıcıyla
+	// birlikte kaydeder.
+	RecordUploadedImage(ctx context.Context, img UploadedImage) error
+
+	// FindUploadedImage, satıcının yüklediği görseli kimliğiyle arar.
+	// Başka satıcının görseli "bulunamadı" dönüyor.
+	FindUploadedImage(ctx context.Context, sellerID, imageID string) (
+		*UploadedImage, error)
+
+	// SetImagePublicURL, ürün görselinin herkese açık adresini ve silme
+	// anahtarını yeniler. Gönderim öncesi ölü adres yeniden
+	// yüklendiğinde çağrılıyor.
+	SetImagePublicURL(ctx context.Context, sellerID, productImageID,
+		url, deleteToken string) error
+
+	// PublicURLInUse, adresin satıcının herhangi bir ürün görselinde
+	// hâlâ kullanılıp kullanılmadığını söyler. Kopyalanmış üründe iki
+	// ürün aynı adresi paylaşabiliyor; biri silinince diğerinin görseli
+	// host'tan silinmemeli.
+	PublicURLInUse(ctx context.Context, sellerID, url string) (bool, error)
+
 	// CountBySourceCategory, verilen uç kategorilere bağlı ürün
 	// sayılarını verir.
 	//
@@ -1009,17 +1030,35 @@ type MarketplaceDirectory interface {
 // PORT AYRI DURUYOR: bugün ücretsiz host zinciri kullanılıyor; ölçek
 // büyüyünce nesne depolama adaptörü yazılır ve geri kalan kod değişmez.
 type ImageStore interface {
+	PublicImageRemover
+
 	// Save, yüklenen dosyayı YERELE yazar ve yolunu verir.
 	//
 	// ASIL KAYNAK YEREL: kanala verilen adres tek kullanımlık.
 	Save(ctx context.Context, name string, content []byte) (
 		path string, contentType string, err error)
 
-	// PublicURL, yerel dosyayı herkese açık bir adrese çevirir.
-	PublicURL(ctx context.Context, localPath string) (string, error)
+	// Publish, yerel dosyayı herkese açık bir adrese yükler.
+	//
+	// Yüklemeden önce dosyadaki gömülü bilgiler (EXIF, konum, yazılım
+	// adı) atılıyor; görselin kendisine dokunulmuyor.
+	Publish(ctx context.Context, localPath string) (PublicImage, error)
 
 	// Verify, adresin gerçekten görsel döndürüp döndürmediğini sınar.
+	//
+	// YALNIZ BİZİM YÜKLEDİĞİMİZ HOST'LARIN ADRESİ SINANIYOR: başka bir
+	// adres istek atılmadan reddediliyor.
 	Verify(ctx context.Context, url string) error
+
+	// EnsurePublic, gönderim öncesi görselin ayakta bir adresi olduğunu
+	// garanti eder.
+	//
+	// VAR OLAN ADRES AYAKTAYSA YENİDEN YÜKLENMİYOR; her gönderimde yeni
+	// bir kopya üretmek dışarıda sınırsız kopya bırakırdı. Ölü ya da
+	// boşsa yerelden yeniden yükleniyor ve changed true dönüyor; çağıran
+	// yeni adresi kaydediyor.
+	EnsurePublic(ctx context.Context, img domain.ProductImage) (
+		fresh domain.ProductImage, changed bool, err error)
 
 	// PathFor, görselin KİMLİĞİNDEN yerel yolunu çözer.
 	//
@@ -1030,6 +1069,42 @@ type ImageStore interface {
 	// Yol İSTEMCİDEN ALINSAYDI kullanıcı istediği yolu yazabilirdi;
 	// kimlik ise bizim ürettiğimiz dosya adı.
 	PathFor(name string) (string, error)
+}
+
+// PublicImage, herkese açık bir adrese yüklenmiş görsel.
+type PublicImage struct {
+	URL string
+
+	// DeleteToken, kopyayı host'tan silmeye yarayan anahtar. Süresi
+	// kendiliğinden dolan host'larda boş. API cevabına KONMAZ.
+	DeleteToken string
+}
+
+// PublicImageRemover, herkese açık kopyayı barındırma servisinden siler.
+//
+// EN İYİ ÇABA: görsel üründen çıkarıldığında ya da ürün silindiğinde
+// çağrılıyor. Silme başarısız olursa kullanıcının işlemi bozulmuyor;
+// silinemeyen kopyanın süresi host'ta kendiliğinden doluyor.
+type PublicImageRemover interface {
+	// RemovePublic, adresi host'tan siler. Anahtar boşsa ya da host
+	// silmeyi desteklemiyorsa hiçbir şey yapmıyor.
+	RemovePublic(ctx context.Context, url, deleteToken string) error
+}
+
+// UploadedImage, yükleme ucunun kaydettiği görsel.
+//
+// NEDEN AYRI KAYIT: görsel ürüne bağlanmadan ÖNCE yükleniyor. Kimin
+// yüklediği (satıcı) ve sunucunun ürettiği herkese açık adres burada
+// duruyor. Ürün kaydedilirken istemcinin gönderdiği kimlik bu kayıtla
+// eşleştiriliyor: başka satıcının görseli bağlanamıyor ve istemcinin
+// yazdığı adres kullanılmıyor (ADR-0036).
+type UploadedImage struct {
+	ImageID           string
+	SellerID          string
+	PublicURL         string
+	PublicDeleteToken string
+	ContentType       string
+	ByteSize          int64
 }
 
 // ── Ürün gönderimi (change 20) ────────────────────────────────────────────

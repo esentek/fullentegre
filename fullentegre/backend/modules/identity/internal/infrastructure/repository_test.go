@@ -110,7 +110,7 @@ func TestUpdateUser(t *testing.T) {
 	_ = repo.Create(ctx, u, cred, nil)
 
 	_ = u.ChangeRole(domain.RoleManager)
-	if err := repo.Update(ctx, u); err != nil {
+	if err := repo.Update(ctx, u, nil); err != nil {
 		t.Fatalf("güncellenemedi: %v", err)
 	}
 
@@ -129,14 +129,45 @@ func TestUpdatePermissions(t *testing.T) {
 	cred := application.Credential{Salt: []byte("t"), Hash: []byte("h"), Iterations: 1}
 	_ = repo.Create(ctx, u, cred, []domain.Permission{domain.PanelCatalog})
 
+	// Rol ve izinler aynı çağrıda, tek işlemde yazılır.
+	_ = u.ChangeRole(domain.RoleManager)
 	newPerms := []domain.Permission{domain.PanelOrders, domain.PanelPartners}
-	if err := repo.UpdatePermissions(ctx, domain.UserID(testUID1), newPerms); err != nil {
+	if err := repo.Update(ctx, u, newPerms); err != nil {
 		t.Fatalf("izinler güncellenemedi: %v", err)
 	}
 
 	row, _ := repo.FindByID(ctx, domain.UserID(testUID1))
 	if len(row.Permissions) != 2 {
 		t.Errorf("izin sayısı yanlış: %d", len(row.Permissions))
+	}
+	if row.User.Role() != domain.RoleManager {
+		t.Errorf("rol güncellenmedi: %s", row.User.Role())
+	}
+}
+
+// İzin yazımı düşerse (tekrar eden anahtar, birincil anahtar ihlali) rol
+// değişikliği de geri alınmalı: ikisi tek işlem.
+func TestUpdateIsAtomic(t *testing.T) {
+	p := testPool(t)
+	repo := infrastructure.NewUserRepo(p)
+	ctx := context.Background()
+
+	u, _ := domain.NewUser(domain.UserID(testUID1), "Ali", "Yılmaz", domain.RoleWarehouse)
+	cred := application.Credential{Salt: []byte("t"), Hash: []byte("h"), Iterations: 1}
+	_ = repo.Create(ctx, u, cred, []domain.Permission{domain.PanelCatalog})
+
+	_ = u.ChangeRole(domain.RoleManager)
+	dup := []domain.Permission{domain.PanelOrders, domain.PanelOrders}
+	if err := repo.Update(ctx, u, dup); err == nil {
+		t.Fatal("tekrar eden izin hata vermeliydi")
+	}
+
+	row, _ := repo.FindByID(ctx, domain.UserID(testUID1))
+	if row.User.Role() != domain.RoleWarehouse {
+		t.Errorf("izin yazımı düştüğü hâlde rol değişti: %s", row.User.Role())
+	}
+	if len(row.Permissions) != 1 || row.Permissions[0] != domain.PanelCatalog {
+		t.Errorf("izinler değişmemeliydi: %v", row.Permissions)
 	}
 }
 
@@ -188,6 +219,24 @@ func TestRevokeAndCheckToken(t *testing.T) {
 	}
 }
 
+// Consume yalnız ilk çağrıda true döner: refresh jetonunun tekrar kullanımı
+// buradan yakalanır.
+func TestConsumeTokenOnlyOnce(t *testing.T) {
+	p := testPool(t)
+	repo := infrastructure.NewRevokedTokenRepo(p)
+	ctx := context.Background()
+	exp := time.Now().Add(time.Hour)
+
+	first, err := repo.Consume(ctx, "refresh-jti", exp)
+	if err != nil || !first {
+		t.Fatalf("ilk tüketim true dönmeliydi: %v %v", first, err)
+	}
+	again, err := repo.Consume(ctx, "refresh-jti", exp)
+	if err != nil || again {
+		t.Errorf("ikinci tüketim false dönmeliydi: %v %v", again, err)
+	}
+}
+
 func TestDeleteExpiredRevocations(t *testing.T) {
 	p := testPool(t)
 	repo := infrastructure.NewRevokedTokenRepo(p)
@@ -220,19 +269,38 @@ func TestRecordAndCountLoginAttempts(t *testing.T) {
 	repo := infrastructure.NewLoginAttemptRepo(p)
 	ctx := context.Background()
 
-	// 3 başarısız, 1 başarılı deneme yaz.
-	_ = repo.Record(ctx, "Ali", "Yılmaz", false)
-	_ = repo.Record(ctx, "Ali", "Yılmaz", false)
-	_ = repo.Record(ctx, "Ali", "Yılmaz", false)
-	_ = repo.Record(ctx, "Ali", "Yılmaz", true)
-
+	const ip = "10.0.0.1"
 	since := time.Now().Add(-time.Minute)
-	fails, err := repo.RecentFailures(ctx, "Ali", "Yılmaz", since)
+
+	// 3 başarısız deneme yaz.
+	_ = repo.Record(ctx, "Ali", "Yılmaz", ip, false)
+	_ = repo.Record(ctx, "Ali", "Yılmaz", ip, false)
+	_ = repo.Record(ctx, "Ali", "Yılmaz", ip, false)
+
+	fails, err := repo.RecentFailures(ctx, "Ali", "Yılmaz", ip, since)
 	if err != nil {
 		t.Fatalf("sayılamadı: %v", err)
 	}
 	if fails != 3 {
 		t.Errorf("3 başarısız beklendi, %d bulundu", fails)
+	}
+
+	// Başka bir IP'den yapılan denemeler bu çiftin sayacına girmez.
+	other, _ := repo.RecentFailures(ctx, "Ali", "Yılmaz", "10.0.0.2", since)
+	if other != 0 {
+		t.Errorf("başka IP için 0 beklendi, %d bulundu", other)
+	}
+
+	// Başarılı giriş sayacı sıfırlar; sonrasındaki başarısızlar yeniden sayılır.
+	_ = repo.Record(ctx, "Ali", "Yılmaz", ip, true)
+	afterSuccess, _ := repo.RecentFailures(ctx, "Ali", "Yılmaz", ip, since)
+	if afterSuccess != 0 {
+		t.Errorf("başarılı girişten sonra 0 beklendi, %d bulundu", afterSuccess)
+	}
+	_ = repo.Record(ctx, "Ali", "Yılmaz", ip, false)
+	afterNewFail, _ := repo.RecentFailures(ctx, "Ali", "Yılmaz", ip, since)
+	if afterNewFail != 1 {
+		t.Errorf("yeni başarısızlıktan sonra 1 beklendi, %d bulundu", afterNewFail)
 	}
 }
 

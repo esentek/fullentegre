@@ -10,14 +10,76 @@
 #include <QUrlQuery>
 #include <QUrl>
 
+#include <memory>
+#include <QHostAddress>
+
 ApiClient::ApiClient(QObject *parent)
     : QObject(parent)
 {
 }
 
-void ApiClient::setBaseUrl(const QString &url)
+bool ApiClient::setBaseUrl(const QString &url)
 {
-    m_baseUrl = url;
+    const QString temiz = url.trimmed();
+    if (!isAllowedServerUrl(temiz)) {
+        // Eski adres de bırakılmıyor: reddedilen adresten sonra giden bir
+        // istek, kullanıcının artık kullanmadığı bir sunucuya gitmesin.
+        m_baseUrl.clear();
+        return false;
+    }
+    // Sondaki eğik çizgi atılıyor; yollar zaten "/api/..." ile başlıyor.
+    m_baseUrl = temiz;
+    while (m_baseUrl.endsWith('/'))
+        m_baseUrl.chop(1);
+    return true;
+}
+
+bool ApiClient::isAllowedServerUrl(const QString &url, QString *reason)
+{
+    auto red = [reason](const char *mesaj) {
+        if (reason) *reason = QString::fromUtf8(mesaj);
+        return false;
+    };
+
+    const QUrl u(url.trimmed(), QUrl::StrictMode);
+    if (url.trimmed().isEmpty() || !u.isValid() || u.host().isEmpty())
+        return red("Sunucu adresi geçersiz. Örnek: https://sunucu.firma.com");
+    if (!u.userInfo().isEmpty())
+        return red("Sunucu adresinde kullanıcı adı ya da şifre olamaz.");
+
+    const QString sema = u.scheme().toLower();
+    if (sema == QLatin1String("https"))
+        return true;
+    if (sema != QLatin1String("http"))
+        return red("Sunucu adresi http:// ya da https:// ile başlamalı.");
+
+    // http yalnız bu makineye.
+    const QString host = u.host().toLower();
+    if (host == QLatin1String("localhost"))
+        return true;
+    const QHostAddress adres(host);
+    if (!adres.isNull() && adres.isLoopback())
+        return true;
+
+    return red("Başka bir makinedeki sunucuya yalnız https:// ile "
+               "bağlanılabilir. http:// ile şifreniz ve anahtarlarınız "
+               "ağda açık metin olarak gider.");
+}
+
+QString ApiClient::rotatedRefreshToken(const QJsonObject &refreshResponse,
+                                       const QString &current)
+{
+    const QString yeni = refreshResponse.value("refresh_token").toString();
+    return yeni.isEmpty() ? current : yeni;
+}
+
+QByteArray ApiClient::logoutBody(const QString &refreshToken)
+{
+    if (refreshToken.isEmpty())
+        return {};
+    QJsonObject body;
+    body["refresh_token"] = refreshToken;
+    return QJsonDocument(body).toJson(QJsonDocument::Compact);
 }
 
 void ApiClient::setAccessToken(const QString &token)
@@ -66,6 +128,9 @@ void ApiClient::login(const QString &firstName, const QString &lastName,
 
             TokenVault::saveAccessToken(m_accessToken);
             TokenVault::saveRefreshToken(m_refreshToken);
+            // Jeton hangi sunucudan alındıysa yalnız oraya gönderilir;
+            // otomatik giriş bu adresi kullanıyor.
+            TokenVault::saveServerUrl(m_baseUrl);
         }
 
         callback(ok, doc.object());
@@ -106,6 +171,14 @@ void ApiClient::refresh(std::function<void(bool, QString)> callback)
             newAccess = doc.object()["access_token"].toString();
             m_accessToken = newAccess;
             TokenVault::saveAccessToken(newAccess);
+
+            // Sunucu yeni refresh jetonu verdiyse eskisinin yerine geçiyor.
+            const QString yeniRefresh =
+                rotatedRefreshToken(doc.object(), m_refreshToken);
+            if (yeniRefresh != m_refreshToken) {
+                m_refreshToken = yeniRefresh;
+                TokenVault::saveRefreshToken(yeniRefresh);
+            }
             emit tokenRefreshed(newAccess);
         } else {
             // Refresh jetonu da geçersiz: oturum gerçekten bitti.
@@ -200,7 +273,12 @@ QString ApiClient::errorMessage(const QByteArray &data)
 void ApiClient::logout(std::function<void(bool)> callback)
 {
     auto *reply = m_net.post(
-        buildRequest("/api/v1/auth/logout"), QByteArray());
+        buildRequest("/api/v1/auth/logout"), logoutBody(m_refreshToken));
+
+    // Jetonlar yanıt beklenmeden bellekten siliniyor: çıkış sunucuya
+    // ulaşmasa da bu istemci onları bir daha kullanmasın.
+    m_accessToken.clear();
+    m_refreshToken.clear();
 
     connect(reply, &QNetworkReply::finished, this, [reply, callback]() {
         reply->deleteLater();
@@ -310,10 +388,18 @@ void ApiClient::listConnections(const QString &businessPartnerId,
     });
 }
 
+// sahipSorgusu, tek kayıtlık bağlantı çağrılarının sorgu dizesi.
+static QString sahipSorgusu(const QString &businessPartnerId)
+{
+    return "?business_partner_id=" +
+           QString::fromUtf8(QUrl::toPercentEncoding(businessPartnerId));
+}
+
 void ApiClient::getConnection(const QString &id,
+                              const QString &businessPartnerId,
                               std::function<void(bool, QJsonObject)> callback)
 {
-    send("GET", "/api/v1/connections/" + id, {},
+    send("GET", "/api/v1/connections/" + id + sahipSorgusu(businessPartnerId), {},
          [callback](int status, QByteArray data) {
         callback(status == 200, QJsonDocument::fromJson(data).object());
     });
@@ -336,11 +422,15 @@ void ApiClient::createConnection(
 }
 
 void ApiClient::updateConnection(
-    const QString &id, const QJsonObject &body,
+    const QString &id, const QString &businessPartnerId,
+    const QJsonObject &body,
     std::function<void(bool, QJsonObject, QString)> callback)
 {
+    // SAHİP GÖVDEDE: sunucu güncellemede kimliği gövdeden okuyor.
+    QJsonObject govde = body;
+    govde["business_partner_id"] = businessPartnerId;
     send("PUT", "/api/v1/connections/" + id,
-         QJsonDocument(body).toJson(QJsonDocument::Compact),
+         QJsonDocument(govde).toJson(QJsonDocument::Compact),
          [callback](int status, QByteArray data) {
         const auto o = QJsonDocument::fromJson(data).object();
         if (status == 200) {
@@ -352,9 +442,10 @@ void ApiClient::updateConnection(
 }
 
 void ApiClient::deleteConnection(const QString &id,
+                                 const QString &businessPartnerId,
                                  std::function<void(bool, QString)> callback)
 {
-    send("DELETE", "/api/v1/connections/" + id, {},
+    send("DELETE", "/api/v1/connections/" + id + sahipSorgusu(businessPartnerId), {},
          [callback](int status, QByteArray data) {
         callback(status == 204, status == 204 ? QString() : errorMessage(data));
     });
@@ -368,10 +459,11 @@ void ApiClient::deleteConnection(const QString &id,
 // boştur ve message ağ hatasını anlatır — bu bizim backend'imize
 // ulaşamadığımız durum, pazaryerine değil.
 void ApiClient::testConnection(
-    const QString &id,
+    const QString &id, const QString &businessPartnerId,
     std::function<void(bool, QString, QString)> callback)
 {
-    send("POST", "/api/v1/connections/" + id + "/test", {},
+    send("POST", "/api/v1/connections/" + id + "/test" +
+                 sahipSorgusu(businessPartnerId), {},
          [callback](int status, QByteArray data) {
         const auto o = QJsonDocument::fromJson(data).object();
 
@@ -390,9 +482,11 @@ void ApiClient::testConnection(
 }
 
 void ApiClient::disconnectConnection(
-    const QString &id, std::function<void(bool, QString)> callback)
+    const QString &id, const QString &businessPartnerId,
+    std::function<void(bool, QString)> callback)
 {
-    send("POST", "/api/v1/connections/" + id + "/disconnect", {},
+    send("POST", "/api/v1/connections/" + id + "/disconnect" +
+                 sahipSorgusu(businessPartnerId), {},
          [callback](int status, QByteArray data) {
         callback(status == 200, status == 200 ? QString() : errorMessage(data));
     });
@@ -506,20 +600,8 @@ void ApiClient::preparePackages(
     for (const auto &id : ids) {
         arr.append(id);
     }
-    QJsonObject body;
-    body["seller_id"] = sellerId;
-    body["package_ids"] = arr;
-
-    send("POST", "/api/v1/orders/packages/prepare",
-         QJsonDocument(body).toJson(QJsonDocument::Compact),
-         [callback](int status, QByteArray data) {
-        const auto o = QJsonDocument::fromJson(data).object();
-        if (status == 200) {
-            callback(true, o["results"].toArray(), {});
-        } else {
-            callback(false, {}, o["message"].toString());
-        }
-    });
+    topluGonder("/api/v1/orders/packages/prepare", sellerId, "package_ids",
+                arr, std::move(callback));
 }
 
 // unpackPackages, toplu hazırlamanın aynadaki eşi. Gövde ve yanıt biçimi
@@ -532,19 +614,71 @@ void ApiClient::unpackPackages(
     for (const auto &id : ids) {
         arr.append(id);
     }
-    QJsonObject body;
-    body["seller_id"] = sellerId;
-    body["package_ids"] = arr;
+    topluGonder("/api/v1/orders/packages/unpack", sellerId, "package_ids",
+                arr, std::move(callback));
+}
 
-    send("POST", "/api/v1/orders/packages/unpack",
+// topluGonder, toplu sipariş isteğini sunucunun sınırına göre parçalar.
+//
+// SUNUCU TEK İSTEKTE EN ÇOK 200 PAKET KABUL EDİYOR (package.batch_too_large).
+// Sınır, tek bir isteğin on binlerce paketle sunucuyu ve satıcının
+// pazaryeri kotasını tüketmesini engelliyor. Ekran bunu bilmek zorunda
+// değil: seçim burada 200'lük parçalara bölünüp SIRAYLA gönderiliyor ve
+// paket başına sonuçlar tek listede birleşiyor.
+//
+// SIRAYLA, PARALEL DEĞİL: paralel gönderilseydi sınırın korumaya
+// çalıştığı yük aynen geri gelirdi.
+//
+// BİR PARÇA BAŞARISIZ OLURSA DURULUYOR: o ana kadarki sonuçlar ve hata
+// birlikte dönüyor; kullanıcı hangi paketlerin işlendiğini görüyor.
+void ApiClient::topluGonder(
+    const QString &path, const QString &sellerId, const QString &alan,
+    const QJsonArray &hepsi,
+    std::function<void(bool, QJsonArray, QString)> callback)
+{
+    if (hepsi.isEmpty()) {
+        callback(true, {}, {});
+        return;
+    }
+    // DURUM ORTAK BİR YAPIDA: bekleyen ağ isteği onu canlı tutuyor, son
+    // parça bitince kendiliğinden serbest kalıyor. Kendine referans
+    // tutan bir fonksiyon nesnesi yok; döngü ve sızıntı da yok.
+    auto d = std::make_shared<TopluIstek>();
+    d->path = path;
+    d->sellerId = sellerId;
+    d->alan = alan;
+    d->hepsi = hepsi;
+    d->callback = std::move(callback);
+    topluParca(d, 0);
+}
+
+void ApiClient::topluParca(std::shared_ptr<TopluIstek> d, int bas)
+{
+    QJsonArray parca;
+    for (int i = bas; i < d->hepsi.size() && i < bas + kTopluSinir; ++i) {
+        parca.append(d->hepsi.at(i));
+    }
+    QJsonObject body;
+    body["seller_id"] = d->sellerId;
+    body[d->alan] = parca;
+
+    send("POST", d->path,
          QJsonDocument(body).toJson(QJsonDocument::Compact),
-         [callback](int status, QByteArray data) {
+         [this, d, bas](int status, QByteArray data) {
         const auto o = QJsonDocument::fromJson(data).object();
-        if (status == 200) {
-            callback(true, o["results"].toArray(), {});
-        } else {
-            callback(false, {}, o["message"].toString());
+        if (status != 200) {
+            d->callback(false, d->sonuclar, o["message"].toString());
+            return;
         }
+        for (const auto &r : o["results"].toArray()) {
+            d->sonuclar.append(r);
+        }
+        const int sonraki = bas + kTopluSinir;
+        if (sonraki < d->hepsi.size()) {
+            topluParca(d, sonraki);
+            return;
+        }
+        d->callback(true, d->sonuclar, {});
     });
 }
 
@@ -598,20 +732,8 @@ void ApiClient::changeCarriers(
     const QString &sellerId, const QJsonArray &selections,
     std::function<void(bool, QJsonArray, QString)> callback)
 {
-    QJsonObject body;
-    body["seller_id"]  = sellerId;
-    body["selections"] = selections;
-
-    send("POST", "/api/v1/orders/packages/carrier",
-         QJsonDocument(body).toJson(QJsonDocument::Compact),
-         [callback](int status, QByteArray data) {
-        const auto o = QJsonDocument::fromJson(data).object();
-        if (status == 200) {
-            callback(true, o["results"].toArray(), {});
-        } else {
-            callback(false, {}, o["message"].toString());
-        }
-    });
+    topluGonder("/api/v1/orders/packages/carrier", sellerId, "selections",
+                selections, std::move(callback));
 }
 
 // ───────── Katalog: Kalem ve Ürün Yönetimi ─────────

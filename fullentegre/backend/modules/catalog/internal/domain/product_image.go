@@ -56,6 +56,14 @@ type ProductImage struct {
 	// PublicURL, kanalın erişeceği herkese açık adres.
 	PublicURL string
 
+	// PublicDeleteToken, herkese açık kopyayı barındırma servisinden
+	// SİLMEYE yarayan anahtar. Yalnız silinebilir host'larda dolu (0x0.st
+	// yüklemede verir); süresi kendiliğinden dolan host'larda boş.
+	//
+	// SUNUCUDAN ÇIKMIYOR: hiçbir API cevabında yer almıyor. Sızarsa
+	// başkası görseli barındırma servisinden silebilir.
+	PublicDeleteToken string
+
 	ContentType string
 	ByteSize    int64
 }

@@ -44,8 +44,18 @@ func (s localOnlyImageStore) PathFor(name string) (string, error) {
 	return s.local.PathFor(name)
 }
 
-func (s localOnlyImageStore) PublicURL(context.Context, string) (string, error) {
-	return "", domain.ErrImageStoreUnavailable()
+func (s localOnlyImageStore) Publish(context.Context, string) (
+	application.PublicImage, error) {
+	return application.PublicImage{}, domain.ErrImageStoreUnavailable()
+}
+
+func (s localOnlyImageStore) EnsurePublic(_ context.Context,
+	img domain.ProductImage) (domain.ProductImage, bool, error) {
+	return img, false, domain.ErrImageStoreUnavailable()
+}
+
+func (s localOnlyImageStore) RemovePublic(context.Context, string, string) error {
+	return nil
 }
 
 func (s localOnlyImageStore) Verify(context.Context, string) error {
@@ -95,6 +105,29 @@ func setupGorselZemini(t *testing.T) gorselZemini {
 	z.category = z.insertCategory(t)
 	z.brand = z.insertBrand(t)
 	return z
+}
+
+// saveUploaded, görseli yerele yazar ve yükleme ucunun yapacağı gibi
+// satıcıyla birlikte kaydeder. Herkese açık adres ve anahtar SUNUCUNUN
+// ürettiği değerler gibi davranıyor.
+func (z gorselZemini) saveUploaded(t *testing.T, seller, name, publicURL,
+	token string) (localPath, imageID, contentType string, size int64) {
+	t.Helper()
+	ctx := context.Background()
+	content := append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, make([]byte, 400)...)
+	localPath, contentType, err := z.images.Save(ctx, name, content)
+	if err != nil {
+		t.Fatalf("görsel yerele yazılamadı: %v", err)
+	}
+	imageID = filepath.Base(localPath)
+	if err := z.products.RecordUploadedImage(ctx, application.UploadedImage{
+		ImageID: imageID, SellerID: seller, PublicURL: publicURL,
+		PublicDeleteToken: token, ContentType: contentType,
+		ByteSize: int64(len(content)),
+	}); err != nil {
+		t.Fatalf("yükleme kaydı yazılamadı: %v", err)
+	}
+	return localPath, imageID, contentType, int64(len(content))
 }
 
 func (z gorselZemini) insertUnit(t *testing.T) string {
@@ -147,12 +180,8 @@ func TestEndToEndUploadedImageKeepsLocalSourceAndPublicURL(t *testing.T) {
 	z := setupGorselZemini(t)
 	ctx := context.Background()
 
-	content := append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, make([]byte, 400)...)
-	localPath, contentType, err := z.images.Save(ctx, "panduf.jpg", content)
-	if err != nil {
-		t.Fatalf("görsel yerele yazılamadı: %v", err)
-	}
-	imageID := filepath.Base(localPath)
+	localPath, imageID, contentType, size := z.saveUploaded(t, sellerID,
+		"panduf.jpg", "https://0x0.st/panduf.jpg", "anahtar-1")
 
 	item, err := z.createItem.Handle(ctx, &command.CreateItemRequest{
 		SellerID: sellerID, Name: "Panduf kalemi", StockCode: "PNDF-9",
@@ -173,8 +202,10 @@ func TestEndToEndUploadedImageKeepsLocalSourceAndPublicURL(t *testing.T) {
 		}},
 		Images: []command.ProductImageInput{{
 			Source: "file", ImageID: imageID,
+			// İSTEMCİNİN YAZDIĞI ADRES KULLANILMIYOR: sunucu kendi
+			// kaydındaki adresi yazıyor.
 			PublicURL: "https://ornek/panduf.jpg", ContentType: contentType,
-			ByteSize: int64(len(content)),
+			ByteSize: size,
 		}},
 	})
 	if err != nil {
@@ -195,8 +226,11 @@ func TestEndToEndUploadedImageKeepsLocalSourceAndPublicURL(t *testing.T) {
 	if img.LocalPath != localPath {
 		t.Errorf("yerel yol saklanmadı: %q", img.LocalPath)
 	}
-	if img.PublicURL != "https://ornek/panduf.jpg" {
-		t.Errorf("herkese açık adres saklanmadı: %q", img.PublicURL)
+	if img.PublicURL != "https://0x0.st/panduf.jpg" {
+		t.Errorf("sunucunun ürettiği adres saklanmadı: %q", img.PublicURL)
+	}
+	if img.PublicDeleteToken != "anahtar-1" {
+		t.Errorf("silme anahtarı saklanmadı: %q", img.PublicDeleteToken)
 	}
 	if img.ContentType != contentType {
 		t.Errorf("içerik tipi saklanmadı: %q", img.ContentType)
@@ -215,12 +249,8 @@ func TestEndToEndProductListCarriesCoverImageAndVariantCount(t *testing.T) {
 	z := setupGorselZemini(t)
 	ctx := context.Background()
 
-	content := append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, make([]byte, 400)...)
-	localPath, contentType, err := z.images.Save(ctx, "vitrin.jpg", content)
-	if err != nil {
-		t.Fatalf("görsel yerele yazılamadı: %v", err)
-	}
-	imageID := filepath.Base(localPath)
+	_, imageID, contentType, size := z.saveUploaded(t, sellerID,
+		"vitrin.jpg", "https://0x0.st/vitrin.jpg", "")
 
 	item, err := z.createItem.Handle(ctx, &command.CreateItemRequest{
 		SellerID: sellerID, Name: "Panduf kalemi", StockCode: "PNDF-7",
@@ -250,7 +280,7 @@ func TestEndToEndProductListCarriesCoverImageAndVariantCount(t *testing.T) {
 		Images: []command.ProductImageInput{
 			{Source: "file", ImageID: imageID,
 				PublicURL:   "https://ornek/vitrin.jpg",
-				ContentType: contentType, ByteSize: int64(len(content))},
+				ContentType: contentType, ByteSize: size},
 			{Source: "url", OriginalURL: "https://ornek/ikinci.jpg"},
 		},
 	})
@@ -277,8 +307,108 @@ func TestEndToEndProductListCarriesCoverImageAndVariantCount(t *testing.T) {
 	if row.VariantCount != 2 {
 		t.Errorf("varyant sayısı %d, 2 bekleniyordu", row.VariantCount)
 	}
-	if row.ImageURL != "https://ornek/vitrin.jpg" {
+	if row.ImageURL != "https://0x0.st/vitrin.jpg" {
 		t.Errorf("vitrin görseli %q, ilk görselin adresi bekleniyordu",
 			row.ImageURL)
+	}
+}
+
+// BAŞKA SATICININ YÜKLEDİĞİ GÖRSEL BAĞLANAMIYOR (ADR-0036).
+//
+// Görsel kimliği dosya adı; bilen biri onu kendi ürününe bağlamaya
+// kalkarsa "bulunamadı" alıyor. Aynı satıcının görseli bağlanıyor.
+func TestEndToEndForeignUploadedImageCannotBeAttached(t *testing.T) {
+	z := setupGorselZemini(t)
+	ctx := context.Background()
+
+	_, foreignID, _, _ := z.saveUploaded(t, otherSeller, "yabanci.jpg",
+		"https://0x0.st/yabanci.jpg", "yabanci-anahtar")
+
+	item, err := z.createItem.Handle(ctx, &command.CreateItemRequest{
+		SellerID: sellerID, Name: "Panduf kalemi", StockCode: "PNDF-YBN",
+		UnitID: z.quantity, ItemType: string(domain.TypeResaleGood),
+	})
+	if err != nil {
+		t.Fatalf("kalem açılamadı: %v", err)
+	}
+	request := func(imageID string) *command.CreateProductRequest {
+		return &command.CreateProductRequest{
+			SellerID: sellerID, OwnerPartnerID: sellerID,
+			Title: "Panduf", Description: "Deneme açıklaması",
+			CategoryID: z.category, BrandID: z.brand,
+			Variants: []command.ProductVariantInput{{
+				Barcode: "8690000000099", SalePrice: "100",
+				Items: []command.ProductItemInput{
+					{ItemID: item.ID, Quantity: "1"}},
+			}},
+			Images: []command.ProductImageInput{{Source: "file", ImageID: imageID}},
+		}
+	}
+
+	_, err = z.createProduct.Handle(ctx, request(foreignID))
+	expectCode(t, err, "catalog.product_image_unknown",
+		"başka satıcının görselini bağlama")
+
+	// Hiç kaydı olmayan (yüklenmemiş) dosya da bağlanamıyor.
+	_, err = z.createProduct.Handle(ctx, request("00000000-0000-0000-0000-000000000000.jpg"))
+	expectCode(t, err, "catalog.product_image_unknown", "kaydı olmayan görsel")
+}
+
+// ADRES YENİLEME VE "HÂLÂ KULLANILIYOR MU" SORUSU SATICIYA BAĞLI.
+func TestEndToEndPublicURLRefreshAndInUse(t *testing.T) {
+	z := setupGorselZemini(t)
+	ctx := context.Background()
+
+	_, imageID, _, _ := z.saveUploaded(t, sellerID, "yenile.jpg",
+		"https://0x0.st/eski.jpg", "eski-anahtar")
+	item, err := z.createItem.Handle(ctx, &command.CreateItemRequest{
+		SellerID: sellerID, Name: "Panduf kalemi", StockCode: "PNDF-YNL",
+		UnitID: z.quantity, ItemType: string(domain.TypeResaleGood),
+	})
+	if err != nil {
+		t.Fatalf("kalem açılamadı: %v", err)
+	}
+	resp, err := z.createProduct.Handle(ctx, &command.CreateProductRequest{
+		SellerID: sellerID, OwnerPartnerID: sellerID,
+		Title: "Panduf", Description: "Deneme açıklaması",
+		CategoryID: z.category, BrandID: z.brand,
+		Variants: []command.ProductVariantInput{{
+			Barcode: "8690000000098", SalePrice: "100",
+			Items: []command.ProductItemInput{{ItemID: item.ID, Quantity: "1"}},
+		}},
+		Images: []command.ProductImageInput{{Source: "file", ImageID: imageID}},
+	})
+	if err != nil {
+		t.Fatalf("ürün açılamadı: %v", err)
+	}
+
+	inUse, err := z.products.PublicURLInUse(ctx, sellerID, "https://0x0.st/eski.jpg")
+	if err != nil || !inUse {
+		t.Fatalf("kullanılan adres kullanılmıyor göründü: %v %v", inUse, err)
+	}
+	if inUse, _ := z.products.PublicURLInUse(ctx, otherSeller,
+		"https://0x0.st/eski.jpg"); inUse {
+		t.Error("başka satıcı adresi kullanıyor göründü")
+	}
+
+	p, err := z.products.FindByID(ctx, sellerID, resp.ID)
+	if err != nil {
+		t.Fatalf("ürün okunamadı: %v", err)
+	}
+	// Başka satıcı adresi değiştiremiyor.
+	_ = z.products.SetImagePublicURL(ctx, otherSeller, p.Images[0].ID,
+		"https://0x0.st/kotu.jpg", "kotu")
+	if err := z.products.SetImagePublicURL(ctx, sellerID, p.Images[0].ID,
+		"https://0x0.st/yeni.jpg", "yeni-anahtar"); err != nil {
+		t.Fatalf("adres yenilenemedi: %v", err)
+	}
+	p, _ = z.products.FindByID(ctx, sellerID, resp.ID)
+	if p.Images[0].PublicURL != "https://0x0.st/yeni.jpg" ||
+		p.Images[0].PublicDeleteToken != "yeni-anahtar" {
+		t.Errorf("adres yenilenmedi: %+v", p.Images[0])
+	}
+	if inUse, _ := z.products.PublicURLInUse(ctx, sellerID,
+		"https://0x0.st/eski.jpg"); inUse {
+		t.Error("eski adres hâlâ kullanılıyor göründü")
 	}
 }

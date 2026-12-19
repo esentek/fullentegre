@@ -110,7 +110,8 @@ func (h *UpdateProductHandler) Handle(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	images, err := buildImages(h.ids, h.images, p.SellerID, p.ID, req.Images)
+	images, err := buildImages(ctx, h.ids, h.images, h.products,
+		p.SellerID, p.ID, req.Images, p.Images)
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +144,7 @@ func (h *UpdateProductHandler) Handle(ctx context.Context,
 	if err := p.SetVariants(variants); err != nil {
 		return nil, err
 	}
+	previous := p.Images
 	if err := p.SetImages(images); err != nil {
 		return nil, err
 	}
@@ -150,6 +152,12 @@ func (h *UpdateProductHandler) Handle(ctx context.Context,
 	if err := h.products.Update(ctx, p); err != nil {
 		return nil, err
 	}
+
+	// ÇIKARILAN GÖRSELİN HERKESE AÇIK KOPYASI SİLİNİYOR — kayıt
+	// yazıldıktan SONRA ve arka planda. Silme başarısız olsa da
+	// kullanıcının kaydı yerinde.
+	releasePublicImages(ctx, h.products, h.images, p.SellerID,
+		removedImages(previous, p.Images))
 	return &application.ProductRowView{
 		ID: p.ID, Title: p.Title, Description: p.Description,
 		BrandID: p.BrandID, CategoryID: p.CategoryID,

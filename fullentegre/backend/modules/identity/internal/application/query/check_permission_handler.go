@@ -14,11 +14,14 @@ import (
 	"fullentegre/pkg/apperr"
 )
 
-// CheckPermissionRequest, izin kontrolü sorgusu. Kullanıcı kimliği ve rol
-// doğrulanmış jetondan geliyor, istek gövdesinden değil.
+// CheckPermissionRequest, izin kontrolü sorgusu. Kullanıcı kimliği doğrulanmış
+// jetondan geliyor, istek gövdesinden değil.
+//
+// Jetondaki rol burada KULLANILMAZ: rol düşürülmüş ya da hesap pasife alınmış
+// olabilir ve access jetonu 15 dakika geçerli kalır. Karar her istekte
+// veritabanındaki güncel kayda göre verilir.
 type CheckPermissionRequest struct {
 	UserID domain.UserID
-	Role   domain.Role
 	Want   domain.Permission
 }
 
@@ -30,19 +33,22 @@ func NewCheckPermissionHandler(users application.UserRepository) *CheckPermissio
 	return &CheckPermissionHandler{users: users}
 }
 
-// Handle, izin varsa nil hata döner. Admin hiç veritabanına gitmez (ADR-0038
-// admin muafiyeti); diğer roller için kullanıcının etkin izinlerine bakılır.
+// Handle, izin varsa nil hata döner. Kullanıcı her istekte depodan okunur
+// (admin dahil): bulunamazsa ya da pasifse erişim reddedilir. Admin muafiyeti
+// (ADR-0038) depodaki GÜNCEL role göre uygulanır.
 func (h *CheckPermissionHandler) Handle(ctx context.Context, req *CheckPermissionRequest) (*application.Empty, error) {
-	if req.Role.IsAdmin() {
-		return nil, nil
-	}
-
 	row, err := h.users.FindByID(ctx, req.UserID)
 	if err != nil {
-		return nil, apperr.Forbidden("perm.user_gone", "kullanıcı bulunamadı")
+		if apperr.IsNotFound(err) {
+			return nil, apperr.Forbidden("perm.user_gone", "kullanıcı bulunamadı")
+		}
+		return nil, err
+	}
+	if !row.User.IsActive() {
+		return nil, apperr.Forbidden("perm.inactive", "hesabınız pasif")
 	}
 
-	if !domain.HasPermission(req.Role, row.Permissions, req.Want) {
+	if !domain.HasPermission(row.User.Role(), row.Permissions, req.Want) {
 		return nil, apperr.Forbidden("perm.denied", "bu panele erişim yetkiniz yok")
 	}
 	return nil, nil

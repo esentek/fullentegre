@@ -106,7 +106,9 @@ void LoginWindow::setupUi()
 
     cl->addSpacing(20);
 
-    m_serverUrl = new QLineEdit("http://localhost:18080");
+    // Son başarılı girişin adresi hatırlanıyor; ilk açılışta yerel sunucu.
+    m_serverUrl = new QLineEdit(
+        QSettings().value("server/url", "http://localhost:18080").toString());
     m_serverUrl->setObjectName("serverInput");
     m_serverUrl->setPlaceholderText("Sunucu adresi");
     cl->addWidget(m_serverUrl);
@@ -125,8 +127,19 @@ void LoginWindow::tryAutoLogin()
     QString access = TokenVault::loadAccessToken();
     QString refresh = TokenVault::loadRefreshToken();
 
-    if (!access.isEmpty() && !refresh.isEmpty()) {
-        m_api->setBaseUrl(m_serverUrl->text());
+    // JETON YALNIZ ALINDIĞI SUNUCUYA GİDİYOR.
+    //
+    // Eskiden otomatik giriş kutudaki varsayılan adresi kullanıyordu;
+    // girişte yazılan adres hiç saklanmadığı için refresh jetonu başka bir
+    // sunucuya gönderilebiliyordu. Artık jetonla birlikte saklanan adres
+    // kullanılıyor; adres yoksa ya da artık kabul edilmiyorsa otomatik
+    // giriş yapılmıyor ve kullanıcı yeniden giriş yapıyor.
+    const QString server = TokenVault::loadServerUrl();
+
+    if (!access.isEmpty() && !refresh.isEmpty() && !server.isEmpty()) {
+        if (!m_api->setBaseUrl(server))
+            return;
+        m_serverUrl->setText(server);
         m_api->setAccessToken(access);
         m_api->setRefreshToken(refresh);
 
@@ -159,7 +172,14 @@ void LoginWindow::onLoginClicked()
         return;
     }
 
-    m_api->setBaseUrl(m_serverUrl->text().trimmed());
+    const QString server = m_serverUrl->text().trimmed();
+    QString neden;
+    if (!ApiClient::isAllowedServerUrl(server, &neden)) {
+        m_errorLabel->setText(neden);
+        m_loginBtn->setEnabled(true);
+        return;
+    }
+    m_api->setBaseUrl(server);
 
     m_api->login(firstName, lastName, password,
         [this, firstName, lastName](bool ok, QJsonObject data) {
@@ -169,6 +189,7 @@ void LoginWindow::onLoginClicked()
                 QSettings s;
                 s.setValue("user/firstName", firstName);
                 s.setValue("user/lastName", lastName);
+                s.setValue("server/url", m_api->baseUrl());
 
                 auto *main = new MainWindow(m_api, firstName, lastName);
                 main->showMaximized();
