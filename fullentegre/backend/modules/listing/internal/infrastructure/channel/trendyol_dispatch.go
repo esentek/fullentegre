@@ -1467,6 +1467,49 @@ func (a *TrendyolListingActions) FilterCodes(
 
 	out := statusFilterCodes(a.Classify(in))
 
+	mevcut := map[string]bool{}
+	for _, c := range out[application.ListingFilterKeyStatus] {
+		mevcut[c] = true
+	}
+	ekle := func(kod string) {
+		if kod == "" || mevcut[kod] {
+			return
+		}
+		mevcut[kod] = true
+		out[application.ListingFilterKeyStatus] = append(
+			out[application.ListingFilterKeyStatus], kod)
+	}
+
+	// TÜKENEN × FİYATI GİRİLMESİ GEREKEN KESİŞİMİ: İKİ KOVADA BİRDEN.
+	//
+	// `approved` havuzunda bir ilan hem stoksuz hem fiyatsız olabilir.
+	// Classify SATIRDA tek alt durum gösteriyor (tukendi; stoksuz ürüne
+	// fiyat yazmak onu satışa döndürmüyor, önce stok) — ama KOVA
+	// SAYILARI tek alt duruma göre sayılınca panelle tutmuyordu:
+	//
+	//   Yazan Teknoloji · Trendyol, approved havuzu:
+	//     stoksuz           365   → Tükenenler
+	//     fiyatsız          117   → Fiyatı Girilmesi Gerekenler
+	//     ikisi birden      117   (fiyatsızların HEPSİ aynı zamanda stoksuz)
+	//
+	// Baskın alt durum tukendi olduğu için o 117 ilan "Fiyatı Girilmesi
+	// Gerekenler" kovasından düşüyordu: panel 117, bizde 0. Trendyol'un
+	// kendi paneli aynı ilanı İKİ KOVADA BİRDEN sayıyor; stok ve fiyat
+	// bağımsız eksikler.
+	//
+	// YALNIZ `approved` HAVUZUNDA: arşiv/kilit/kara liste ilanları stok
+	// ya da fiyat sıfır olsa bile Tükenenler/Fiyat kovasına girmiyor
+	// (panel de öyle). Onların alt durumu kendi bayrağından geliyor.
+	if strings.EqualFold(strings.TrimSpace(in.ExternalStatus),
+		tyStatusApproved) {
+		if zeroStock(in.Stock) {
+			ekle(application.ListingDetailOutOfStock)
+		}
+		if zeroPrice(in.SalePrice) {
+			ekle(application.ListingDetailPriceRequired)
+		}
+	}
+
 	// ÖTEKİ BAYRAKLAR DA KENDİ KOVASINI SAYIYOR.
 	//
 	// Trendyol tek bir statü alanı döndürmüyor: `archived`,
@@ -1489,21 +1532,12 @@ func (a *TrendyolListingActions) FilterCodes(
 	//
 	// ÜST KOVA YİNE BİR KEZ SAYILIYOR: `statusFilterCodes` grup
 	// kodunu zaten koydu, buraya yalnız alt kovalar ekleniyor.
-	if len(in.ExtraStatuses) == 0 {
-		return out
-	}
-	mevcut := map[string]bool{}
-	for _, c := range out[application.ListingFilterKeyStatus] {
-		mevcut[c] = true
-	}
 	for _, ham := range in.ExtraStatuses {
 		row, known := tyStatusTable.lookup(ham)
-		if !known || row.detail == "" || mevcut[row.detail] {
+		if !known {
 			continue
 		}
-		mevcut[row.detail] = true
-		out[application.ListingFilterKeyStatus] = append(
-			out[application.ListingFilterKeyStatus], row.detail)
+		ekle(row.detail)
 	}
 	return out
 }

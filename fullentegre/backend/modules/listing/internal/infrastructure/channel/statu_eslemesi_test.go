@@ -346,6 +346,55 @@ func TestTrendyolOutOfStockAndPriceIntersection(t *testing.T) {
 	}
 }
 
+// KESİŞİMDE HER İKİ KOVA DA SAYIYOR (panelle birebir).
+//
+// Classify satırda tek alt durum (tukendi) gösteriyor; ama KOVA
+// SAYILARI için stoksuz-ve-fiyatsız bir ilan hem "Tükenenler" hem
+// "Fiyatı Girilmesi Gerekenler" kovasında görünmeli. Yaşanmış hata:
+// baskın alt durum tukendi olduğu için fiyatsız 117 ilan "Fiyatı
+// Girilmesi Gerekenler" kovasından düşüyordu — panel 117, bizde 0.
+func TestTrendyolKesisimIkiKovayaDaSayiliyor(t *testing.T) {
+	t.Parallel()
+
+	codes := channel.NewTrendyolListingActions().FilterCodes(
+		application.ListingStatusInput{
+			ExternalStatus: "approved", StatusRead: true,
+			Stock: adet(0), SalePrice: para(0),
+		})
+	kovalar := codes[application.ListingFilterKeyStatus]
+
+	for _, beklenen := range []string{
+		application.ListingGroupPassive,        // üst kova, bir kez
+		application.ListingDetailOutOfStock,    // Tükenenler
+		application.ListingDetailPriceRequired, // Fiyatı Girilmesi Gerekenler
+	} {
+		if !slices.Contains(kovalar, beklenen) {
+			t.Errorf("%q kovası eksik: %v", beklenen, kovalar)
+		}
+	}
+
+	// YALNIZ STOKSUZ (fiyatı var): yalnız Tükenenler, fiyat kovası YOK.
+	yalnizStok := channel.NewTrendyolListingActions().FilterCodes(
+		application.ListingStatusInput{
+			ExternalStatus: "approved", StatusRead: true,
+			Stock: adet(0), SalePrice: para(10),
+		})[application.ListingFilterKeyStatus]
+	if slices.Contains(yalnizStok, application.ListingDetailPriceRequired) {
+		t.Errorf("fiyatı olan ilan Fiyat kovasına düştü: %v", yalnizStok)
+	}
+
+	// ARŞİVDEKİ STOKSUZ İLAN TÜKENENLER'E GİRMİYOR: alt durumu arşiv.
+	arsiv := channel.NewTrendyolListingActions().FilterCodes(
+		application.ListingStatusInput{
+			ExternalStatus: "archived", StatusRead: true,
+			Stock: adet(0), SalePrice: para(0),
+		})[application.ListingFilterKeyStatus]
+	if slices.Contains(arsiv, application.ListingDetailOutOfStock) ||
+		slices.Contains(arsiv, application.ListingDetailPriceRequired) {
+		t.Errorf("arşivdeki ilan tükendi/fiyat kovasına düştü: %v", arsiv)
+	}
+}
+
 // PAZARYERİNİN KENDİ METNİ EZİLMİYOR.
 //
 // Sebep alanı dolu geldiğinde bizim ürettiğimiz cümle yazılmıyor
