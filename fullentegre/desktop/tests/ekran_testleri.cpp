@@ -7642,27 +7642,21 @@ void EkranTestleri::baglanmamisIlanlarKolonlariVeBosDurumu()
     sayfayiCiz(sayfa, yanit);
 
     QTableWidget *t = sayfa->tablo();
-    QCOMPARE(t->columnCount(), 12);
+    // ON KOLON: SKU ve PAZARYERİ DURUMU sütunları kaldırıldı.
+    QCOMPARE(t->columnCount(), 10);
     QCOMPARE(t->rowCount(), 1);
     QCOMPARE(t->horizontalHeaderItem(1)->text(),
              QString::fromUtf8("ÜRÜN İSMİ (İLAN BAŞLIĞI)"));
-    QCOMPARE(t->horizontalHeaderItem(7)->text(),
-             QString::fromUtf8("PAZARYERİ DURUMU"));
-    QCOMPARE(t->horizontalHeaderItem(11)->text(),
+    QCOMPARE(t->horizontalHeaderItem(2)->text(),
+             QString::fromUtf8("BARKOD"));
+    QCOMPARE(t->horizontalHeaderItem(9)->text(),
              QString::fromUtf8("PAZARYERİ İŞLEMLERİ"));
-    QCOMPARE(t->item(0, 3)->text(), QString("8690000001"));
+    QCOMPARE(t->item(0, 2)->text(), QString("8690000001"));
 
     // FİYAT PARA BİRİMİYLE: sayı tek başına stok sütunundan ayırt
     // edilemiyordu.
-    QVERIFY2(t->item(0, 6)->text().contains(QString::fromUtf8("₺")),
-             qPrintable("fiyat: " + t->item(0, 6)->text()));
-
-    // HAM STATÜ OLDUĞU GİBİ (ADR-0054 §1).
-    QWidget *hamKap = t->cellWidget(0, 7);
-    QVERIFY2(hamKap, "pazaryeri durumu hücresi çizilmedi");
-    QLabel *ham = hamKap->findChild<QLabel *>("hamDurum");
-    QVERIFY2(ham, "ham statü rozeti yok");
-    QCOMPARE(ham->text(), QString::fromUtf8("Satışta"));
+    QVERIFY2(t->item(0, 5)->text().contains(QString::fromUtf8("₺")),
+             qPrintable("fiyat: " + t->item(0, 5)->text()));
 
     QVERIFY2(sayfa->bagYazisi()->text().contains(
                  QString::fromUtf8("10 bağlı")),
@@ -8527,35 +8521,35 @@ void EkranTestleri::pazaryeriUrunleriBagliVeBagsizSatiriAyriCiziyor()
     QCOMPARE(t->rowCount(), 2);
 
     // ── Bağsız satır ──
-    QWidget *anaKap = t->cellWidget(0, 8);
+    QWidget *anaKap = t->cellWidget(0, 6);
     QVERIFY2(anaKap, "ana ürün hücresi çizilmedi");
     QLabel *soluk = anaKap->findChild<QLabel *>("solukYazi");
     QVERIFY2(soluk, "bağsız satırda ana ürün sütunu boş çizgi değil");
     QCOMPARE(soluk->text(), QString::fromUtf8("—"));
 
-    QWidget *durKap = t->cellWidget(0, 9);
+    QWidget *durKap = t->cellWidget(0, 7);
     QLabel *bagsiz = durKap->findChild<QLabel *>("bagsizRozet");
     QVERIFY2(bagsiz, "bağlanmamış rozeti yok");
     QCOMPARE(bagsiz->text(), QString::fromUtf8("Ana Ürüne Bağlanmadı"));
 
-    QWidget *islemKap = t->cellWidget(0, 10);
+    QWidget *islemKap = t->cellWidget(0, 8);
     const QList<QPushButton *> dugmeler =
         islemKap->findChildren<QPushButton *>();
     QCOMPARE(dugmeler.size(), 1);
     QCOMPARE(dugmeler[0]->text(), QString::fromUtf8("Bağla"));
 
     // ── Bağlı satır ──
-    QLabel *ad = t->cellWidget(1, 8)->findChild<QLabel *>("anaUrunAdi");
+    QLabel *ad = t->cellWidget(1, 6)->findChild<QLabel *>("anaUrunAdi");
     QVERIFY2(ad, "bağlı satırda ürün adı yok");
     QVERIFY2(ad->toolTip().contains(QString::fromUtf8("Ana ürün 2")),
              qPrintable("ipucu: " + ad->toolTip()));
 
-    QLabel *bagli = t->cellWidget(1, 9)->findChild<QLabel *>("bagliRozet");
+    QLabel *bagli = t->cellWidget(1, 7)->findChild<QLabel *>("bagliRozet");
     QVERIFY2(bagli, "bağlandı rozeti yok");
     QCOMPARE(bagli->text(), QString::fromUtf8("Ana Ürüne Bağlandı"));
 
     const QList<QPushButton *> bagliDugmeler =
-        t->cellWidget(1, 10)->findChildren<QPushButton *>();
+        t->cellWidget(1, 8)->findChildren<QPushButton *>();
     QCOMPARE(bagliDugmeler.size(), 1);
     QCOMPARE(bagliDugmeler[0]->text(),
              QString::fromUtf8("Bağlantıyı Kaldır"));
@@ -8590,7 +8584,7 @@ void EkranTestleri::pazaryeriUrunleriKapaliIslemPasifVeSebebiIpucunda()
     yanit["page"] = ilanSayfaBilgisi(1);
     sayfayiCiz(sayfa, yanit);
 
-    QWidget *pzKap = sayfa->tablo()->cellWidget(0, 11);
+    QWidget *pzKap = sayfa->tablo()->cellWidget(0, 9);
     QVERIFY2(pzKap, "pazaryeri işlemleri hücresi çizilmedi");
     QPushButton *btn = pzKap->findChildren<QPushButton *>().value(0);
     QVERIFY2(btn, "işlemler düğmesi yok");
@@ -8619,7 +8613,7 @@ void EkranTestleri::pazaryeriUrunleriKapaliIslemPasifVeSebebiIpucunda()
     issiz["page"] = ilanSayfaBilgisi(1);
     sayfayiCiz(sayfa, issiz);
     QCOMPARE(sayfa->tablo()->rowCount(), 1);
-    QPushButton *bos = sayfa->tablo()->cellWidget(0, 11)
+    QPushButton *bos = sayfa->tablo()->cellWidget(0, 9)
                            ->findChildren<QPushButton *>().value(0);
     QVERIFY2(bos && !bos->isEnabled(), "işsiz satırda düğme etkin");
 
@@ -8775,11 +8769,10 @@ void EkranTestleri::pazaryeriUrunleriSatirKutulariHucreyeSigiyor()
     const QVector<QPair<int, QString>> kolonlar{
         {0, QString::fromUtf8("GÖRSEL")},
         {1, QString::fromUtf8("İLAN BAŞLIĞI")},
-        {7, QString::fromUtf8("PAZARYERİ DURUMU")},
-        {8, QString::fromUtf8("ANA ÜRÜN")},
-        {9, QString::fromUtf8("DURUM")},
-        {10, QString::fromUtf8("İŞLEMLER")},
-        {11, QString::fromUtf8("PAZARYERİ İŞLEMLERİ")},
+        {6, QString::fromUtf8("ANA ÜRÜN")},
+        {7, QString::fromUtf8("DURUM")},
+        {8, QString::fromUtf8("İŞLEMLER")},
+        {9, QString::fromUtf8("PAZARYERİ İŞLEMLERİ")},
     };
 
     for (const auto &k : kolonlar) {
@@ -8997,7 +8990,7 @@ void EkranTestleri::pazaryeriUrunleriDugmeleriCakismiyor()
 
     // SATIR DÜĞMELERİ DE YAZILARINDAN GENİŞ.
     QTableWidget *t = sayfa->tablo();
-    for (int k : {10, 11}) {
+    for (int k : {8, 9}) {
         QWidget *kap = t->cellWidget(0, k);
         QVERIFY2(kap, "hücre penceresi yok");
         const QList<QPushButton *> dugmeler =

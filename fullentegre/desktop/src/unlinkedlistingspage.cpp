@@ -59,12 +59,10 @@ namespace {
 enum Kolon {
     KolonGorsel = 0,
     KolonBaslik,
-    KolonSku,
     KolonBarkod,
     KolonStokKodu,
     KolonStok,
     KolonFiyat,
-    KolonPazaryeriDurumu,
     KolonAnaUrun,
     KolonDurum,
     KolonIslem,
@@ -456,7 +454,13 @@ void UnlinkedListingsPage::araYuzuKur()
     //
     // MSVC'DE TEK DİZE SABİTİ 16380 BAYTI AŞAMIYOR; biçim üç parçada.
     setStyleSheet(QString::fromUtf8(R"(
-        UnlinkedListingsPage { background:#F5F7FA; }
+        /* SAYFA ZEMİNİ: düz gri yerine çok hafif dikey gradyan. Üstte
+           neredeyse beyaz, altta sistemin mavisine çalan soğuk bir ton;
+           beyaz kartlar bu zeminin üstünde hafifçe kabarık duruyor. */
+        UnlinkedListingsPage {
+            background:qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                       stop:0 #FBFCFE, stop:1 #EEF2F9);
+        }
         #hucreKap { background:transparent; }
 
         /* SOL KENAR: listenin kendisinden ayrı bir yüzey. */
@@ -719,6 +723,7 @@ void UnlinkedListingsPage::araYuzuKur()
         gLay->addLayout(bSerit);
     }
 
+    gLay->addLayout(menseSeritKur());
     gLay->addWidget(suzgecKartiKur());
 
     tabloKur();
@@ -847,6 +852,38 @@ QWidget *UnlinkedListingsPage::kenarKur()
     return m_kenar;
 }
 
+// menseSeritKur, beyaz kutunun ÜSTÜNDEKİ menşe segmentlerini kurar:
+// Toplam İlanlar / Firma Ürünleri / Dropshipping. Kovalar (Aktif/Onay/
+// Pasif) kutunun içinde kalıyor; menşe seçimi onları daraltıyor.
+QLayout *UnlinkedListingsPage::menseSeritKur()
+{
+    auto *serit = new QHBoxLayout;
+    serit->setContentsMargins(2, 0, 2, 0);
+    serit->setSpacing(8);
+
+    m_menseGrubu = new QButtonGroup(this);
+    m_menseGrubu->setExclusive(true);
+    m_segTumu = menseSegKur(QString::fromUtf8("Toplam İlanlar"), "");
+    m_segFirma = menseSegKur(QString::fromUtf8("Firma Ürünleri"), "firma");
+    m_segDrop = menseSegKur(QString::fromUtf8("Dropshipping"),
+                            "dropshipping");
+    m_segTumu->setChecked(true);
+    serit->addWidget(m_segTumu);
+    serit->addWidget(m_segFirma);
+    serit->addWidget(m_segDrop);
+    serit->addStretch(1);
+
+    // VARYANT SAYACI BOŞSA HİÇ YAZILMIYOR: her pazaryeri bu sayıyı
+    // vermiyor ve "0 varyantlı" yazmak yanlış bilgi olurdu.
+    m_varyantYazi = new QLabel;
+    m_varyantYazi->setObjectName("varyantYazi");
+    m_varyantYazi->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    m_varyantYazi->hide();
+    serit->addWidget(m_varyantYazi, 0, Qt::AlignVCenter);
+
+    return serit;
+}
+
 QWidget *UnlinkedListingsPage::suzgecKartiKur()
 {
     auto *kart = new QWidget;
@@ -854,9 +891,11 @@ QWidget *UnlinkedListingsPage::suzgecKartiKur()
     kart->setAttribute(Qt::WA_StyledBackground, true);
     kart->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
 
+    // DAHA İNCE KUTU: iç boşluk azaltıldı, kutu artık ince bir süzgeç
+    // şeridi gibi duruyor, kalın bir panel gibi değil.
     auto *lay = new QVBoxLayout(kart);
-    lay->setContentsMargins(16, 12, 16, 12);
-    lay->setSpacing(10);
+    lay->setContentsMargins(14, 9, 14, 9);
+    lay->setSpacing(8);
 
     // GÖRÜNMEYEN TOPLAM: toplam sayı "Toplam İlanlar" segmentinde
     // yazıyor; bu etiket yalnız sayfa toplamını (ekran testi için)
@@ -865,48 +904,28 @@ QWidget *UnlinkedListingsPage::suzgecKartiKur()
     m_toplamYazi->setObjectName("toplamYazi");
     m_toplamYazi->hide();
 
-    // ── 1. SIRA: MENŞE SEGMENTLERİ + ARAMA ──
+    // ── KOVA ROZETLERİ + ARAMA (bu kutunun içinde) ──
     //
-    // Toplam İlanlar / Firma Ürünleri / Dropshipping. Her biri kendi
-    // sayısını gösteriyor; biri seçilince alttaki kovalar ve liste o
-    // menşeye göre daralıyor. "Firma" = barkodda yt/ty/tt geçmeyen
-    // kendi ürünlerimiz, "Dropshipping" = geçenler (sunucu ayırıyor).
+    // Aktif / Onay Sürecindeki / Pasif ve alt kırılımları solda, arama
+    // sağda. Menşe segmentleri (Toplam/Firma/Dropshipping) bu kutunun
+    // ÜSTÜNDE duruyor — menseSeritKur.
     {
         auto *ust = new QHBoxLayout;
         ust->setSpacing(8);
 
-        m_menseGrubu = new QButtonGroup(this);
-        m_menseGrubu->setExclusive(true);
-        m_segTumu = menseSegKur(QString::fromUtf8("Toplam İlanlar"), "");
-        m_segFirma = menseSegKur(QString::fromUtf8("Firma Ürünleri"),
-                                 "firma");
-        m_segDrop = menseSegKur(QString::fromUtf8("Dropshipping"),
-                                "dropshipping");
-        m_segTumu->setChecked(true);
-        ust->addWidget(m_segTumu);
-        ust->addWidget(m_segFirma);
-        ust->addWidget(m_segDrop);
-        ust->addStretch(1);
-
-        // VARYANT SAYACI BOŞSA HİÇ YAZILMIYOR: her pazaryeri bu sayıyı
-        // vermiyor ve "0 varyantlı" yazmak yanlış bilgi olurdu.
-        m_varyantYazi = new QLabel;
-        m_varyantYazi->setObjectName("varyantYazi");
-        m_varyantYazi->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-        m_varyantYazi->hide();
-        ust->addWidget(m_varyantYazi, 0, Qt::AlignVCenter);
+        m_ustSerit = new QHBoxLayout;
+        m_ustSerit->setSpacing(8);
+        ust->addLayout(m_ustSerit, 1);
 
         m_arama = new QLineEdit;
         m_arama->setObjectName("filtreKutu");
         m_arama->setPlaceholderText(QString::fromUtf8(
-        "İlan adı / SKU / barkod ara..."));
-        // UZUN YER TUTUCU KUTUYA SIĞMIYOR ve üç noktayla kesiliyordu;
-        // neyin aranabileceği ipucunda duruyor.
+            "İlan adı / barkod / stok kodu ara..."));
         m_arama->setToolTip(QString::fromUtf8(
             "İlan başlığı, barkod ya da stok kodu ile ara."));
         m_arama->setClearButtonEnabled(true);
         m_arama->setMinimumWidth(190);
-        m_arama->setMaximumWidth(330);
+        m_arama->setMaximumWidth(300);
         ust->addWidget(m_arama, 0, Qt::AlignVCenter);
 
         // Her harfte istek atılmıyor: yazma durduktan 350 ms sonra tek
@@ -923,14 +942,6 @@ QWidget *UnlinkedListingsPage::suzgecKartiKur()
 
         lay->addLayout(ust);
     }
-
-    // ── 2. SIRA: KOVA ROZETLERİ (etiketsiz gruplar) ──
-    //
-    // Aktif / Onay Sürecindeki / Pasif ve alt kırılımları. Seçili
-    // menşeye göre sayıları değişiyor.
-    m_ustSerit = new QHBoxLayout;
-    m_ustSerit->setSpacing(8);
-    lay->addLayout(m_ustSerit);
 
     // ── Etiketli grupların kutuları ──
     m_kutuSerit = new QHBoxLayout;
@@ -981,12 +992,10 @@ void UnlinkedListingsPage::tabloKur()
     m_tablo->setHorizontalHeaderLabels({
         QString::fromUtf8("GÖRSEL"),
         QString::fromUtf8("ÜRÜN İSMİ (İLAN BAŞLIĞI)"),
-        QString::fromUtf8("SKU"),
         QString::fromUtf8("BARKOD"),
         QString::fromUtf8("SATICI STOK KODU"),
         QString::fromUtf8("STOK"),
         QString::fromUtf8("FİYAT"),
-        QString::fromUtf8("PAZARYERİ DURUMU"),
         QString::fromUtf8("ANA ÜRÜN"),
         QString::fromUtf8("DURUM"),
         QString::fromUtf8("İŞLEMLER"),
@@ -2039,8 +2048,6 @@ void UnlinkedListingsPage::ilanlariCiz(const QJsonObject &yanit)
 
         m_tablo->setCellWidget(satir, KolonBaslik, baslikHucresi(i));
 
-        m_tablo->setItem(satir, KolonSku,
-                         metinHucresi(i["merchant_sku"].toString()));
         m_tablo->setItem(satir, KolonBarkod,
                          metinHucresi(i["barcode"].toString()));
         m_tablo->setItem(satir, KolonStokKodu,
@@ -2063,35 +2070,6 @@ void UnlinkedListingsPage::ilanlariCiz(const QJsonObject &yanit)
                              ? QString()
                              : fiyat + QString::fromUtf8(" ₺"),
                          Qt::AlignRight | Qt::AlignVCenter));
-
-        // PAZARYERİ DURUMU: STATÜ OLDUĞU GİBİ (ADR-0054 §1). Çevrilirse
-        // kullanıcı pazaryeri panelinde aynı kelimeyi bulamıyor.
-        //
-        // KİMİ KOVADA PAZARYERİ METİN DÖNDÜRMÜYOR ve metni sunucu
-        // yazıyor; o zaman ham karşılığı ayrı bir alanda geliyor ve
-        // ipucunda duruyor. Ekran hangisinin hangisi olduğunu
-        // bilmiyor — yazılanı yazıyor, hamı ipucuna koyuyor.
-        {
-            const QString ham = i["external_status_raw"].toString();
-            QString ipucu = ham.trimmed().isEmpty()
-                ? QString::fromUtf8("Pazaryerinin kendi statüsü, olduğu gibi.")
-                : QString::fromUtf8("Pazaryerinin ham karşılığı: %1").arg(ham);
-            const QString grup = i["status_group"].toString();
-            const QString detay = i["status_detail"].toString();
-            if (!grup.trimmed().isEmpty()) {
-                ipucu += QString::fromUtf8("\nSunucunun kovası: %1").arg(grup);
-            }
-            if (!detay.trimmed().isEmpty()) {
-                ipucu += QString::fromUtf8(" · %1").arg(detay);
-            }
-            auto *lay = new QHBoxLayout;
-            lay->setContentsMargins(8, 4, 8, 4);
-            lay->addWidget(rozetEtiketi(i["external_status"].toString(),
-                                        "hamDurum", ipucu),
-                           0, Qt::AlignCenter);
-            m_tablo->setCellWidget(satir, KolonPazaryeriDurumu,
-                                   hucreKabi(lay));
-        }
 
         m_tablo->setCellWidget(satir, KolonAnaUrun, anaUrunHucresi(i));
         m_tablo->setCellWidget(satir, KolonDurum, durumHucresi(i));
@@ -2141,7 +2119,7 @@ void UnlinkedListingsPage::kolonlariOlc()
     // Yalnız hücre penceresi taşıyan kolonlar; yazı taşıyanları Qt'nin
     // kendi ölçümü doğru yapıyor.
     const int pencereKolonlari[] = {
-        KolonGorsel, KolonPazaryeriDurumu, KolonAnaUrun, KolonDurum,
+        KolonGorsel, KolonAnaUrun, KolonDurum,
         KolonIslem, KolonPazaryeriIslem};
 
     for (int k : pencereKolonlari) {
@@ -2268,7 +2246,6 @@ void UnlinkedListingsPage::tabloyuSigdir()
     const Daralan daralanlar[] = {
         {KolonStokKodu, 150},
         {KolonBarkod, 132},
-        {KolonSku, 150},
     };
 
     // TABAN AYNI ZAMANDA ALT SINIR.

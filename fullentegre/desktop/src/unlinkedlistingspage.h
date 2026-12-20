@@ -219,6 +219,7 @@ private:
     void araYuzuKur();
     QWidget *kenarKur();
     QWidget *suzgecKartiKur();
+    QLayout *menseSeritKur();
     QPushButton *menseSegKur(const QString &etiket, const QString &kod);
     void menseSec(const QString &kod);
     void menseSayilariniYaz(int tumu, int firma, int dropshipping);

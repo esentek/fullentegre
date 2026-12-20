@@ -24,27 +24,32 @@ const (
 // ListingOrigin, bir ilanın FİRMA ürünü mü yoksa DROPSHIPPING ürünü mü
 // olduğunu söyler.
 //
-// KURAL (ürün sahibi onayladı, canlı veriyle doğrulandı): satıcı kodu
-// (SKU) VEYA barkod, büyük-küçük harf gözetmeksizin "yt", "ty" ya da
-// "tt" parçalarından HERHANGİ BİRİNİ içeriyorsa ilan DROPSHIPPING'tir;
-// aksi halde FİRMA (kendi) ürünüdür.
+// KURAL (ürün sahibi onayladı, canlı veriyle doğrulandı): satıcı stok
+// kodu VEYA barkod, büyük-küçük harf gözetmeksizin bir dropshipping
+// ÖNEKİYLE BAŞLIYORSA ya da bir dropshipping SONEKİYLE BİTİYORSA ilan
+// DROPSHIPPING'tir; aksi halde FİRMA (kendi) ürünüdür.
 //
-// NEDEN PARÇA (substring) ARANIYOR, ÖNEK/SONEK AYRI AYRI DEĞİL:
-// dropshipping kodu birkaç biçimde geliyor — önek ("yt_..."), sonek
-// ("..._ty") ve "ttt_" / "tt_". Hepsi "yt"/"ty"/"tt" parçasını içinde
-// taşıyor; parça araması biçime bakmadan hepsini tek koşulda yakalıyor.
-// "ttt_" içinde "tt" zaten geçtiği için ayrıca ele alınmıyor.
+//	önek:  yt_   tt_   ttt_
+//	sonek: _ty   _yt   _tt   _ttt
 //
-// BÜYÜK-KÜÇÜK HARF GÖZETİLMİYOR: kod "YT_" de olabiliyor "yt_" de; iki
-// değer de küçük harfe indirilip öyle aranıyor.
+// NEDEN "İÇİNDE GEÇEN" DEĞİL, ÖNEK/SONEK: önceki kural "yt/ty/tt
+// parçasını içeren" idi ve YANLIŞTI — "Twist and Click" gibi ürün
+// ADLARINDAN gelen kodlarda "yt" geçtiği için firmanın kendi ürünü
+// (ör. F&Y'nin çöp kovası) dropshipping sanılıyordu. Dropshipping
+// işareti her zaman alt tireyle sınırlı bir ETİKET: kodun başında
+// (yt_...) ya da sonunda (..._ty). Sınır konunca ürün adındaki tesadüfi
+// harfler yakalanmıyor.
 //
-// SKU VE BARKOD BOŞSA FİRMA: içinde işaret taşıyan bir kod yok, kural
-// gereği kendi ürünü sayılıyor.
+// SONEKTE "_ty" DE VAR: aynı etiket sonda ters yazılıyor (yt_ önekinin
+// sonda _ty hâli); canlı veride sonek biçimi "_ty". İki yazım da
+// (_ty, _yt) kabul ediliyor.
 //
-// TEK YERDE VE DEĞİŞTİRMESİ KOLAY: kural ileride değişebilir (başka bir
-// işaret eklenebilir, bir biçim çıkarılabilir) ve değişince yalnız bu
-// fonksiyon düzeltiliyor. Hem sayım hem süzme bunu çağırıyor; iki kopya
-// zamanla ayrışırdı.
+// BÜYÜK-KÜÇÜK HARF GÖZETİLMİYOR: kod "YT_" de olabiliyor "yt_" de.
+//
+// SKU VE BARKOD BOŞSA FİRMA: işaret taşıyan bir kod yok.
+//
+// TEK YERDE VE DEĞİŞTİRMESİ KOLAY: kural ileride değişebilir ve değişince
+// yalnız bu fonksiyon düzeltiliyor. Hem sayım hem süzme bunu çağırıyor.
 func ListingOrigin(sku, barcode string) string {
 	if hasDropshippingMark(sku) || hasDropshippingMark(barcode) {
 		return ListingOriginDropshipping
@@ -52,11 +57,29 @@ func ListingOrigin(sku, barcode string) string {
 	return ListingOriginFirma
 }
 
-// hasDropshippingMark, bir kodun dropshipping işareti taşıyıp
-// taşımadığını söyler (küçük harf, parça araması).
+// dropshippingOnekleri ve dropshippingSonekleri, bir kodu dropshipping
+// yapan alt tireli etiketler.
+var (
+	dropshippingOnekleri  = []string{"yt_", "tt_", "ttt_"}
+	dropshippingSonekleri = []string{"_ty", "_yt", "_tt", "_ttt"}
+)
+
+// hasDropshippingMark, kodun başında bir önek ya da sonunda bir sonek
+// taşıyıp taşımadığını söyler (küçük harfe indirilerek).
 func hasDropshippingMark(code string) bool {
-	lower := strings.ToLower(code)
-	return strings.Contains(lower, "yt") ||
-		strings.Contains(lower, "ty") ||
-		strings.Contains(lower, "tt")
+	lower := strings.ToLower(strings.TrimSpace(code))
+	if lower == "" {
+		return false
+	}
+	for _, on := range dropshippingOnekleri {
+		if strings.HasPrefix(lower, on) {
+			return true
+		}
+	}
+	for _, son := range dropshippingSonekleri {
+		if strings.HasSuffix(lower, son) {
+			return true
+		}
+	}
+	return false
 }
