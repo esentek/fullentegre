@@ -101,9 +101,16 @@ sync:
   # karşılığı olmayan ilanlar bu turla bulunuyor; mutabakat yalnız
   # bizde zaten satırı olanları tazeliyor.
   #
+  # HİBRİT TAZELEME: "Satıcı / Pazaryeri Ürünleri" ekranı açıldığında o
+  # mağaza için ANLIK canlı çekim tetikleniyor (seller-listings/refresh),
+  # sayılar pazaryerinin güncel değerine orada yaklaşıyor. Bu zamanlayıcı
+  # turu artık yalnız bir GÜVENLİK AĞI — ekranın hiç açılmadığı mağazalar
+  # da günde birkaç kez tazelensin diye.
+  #
   # SEYREK: mağazanın tamamı okunuyor — Hepsiburada'da yedi statü,
-  # Trendyol ve Pazarama'da iki havuz, her biri sayfa sayfa.
-  listing_pull_interval: 1h
+  # Trendyol ve Pazarama'da iki havuz, her biri sayfa sayfa. 8 saat ≈
+  # günde üç tur.
+  listing_pull_interval: 8h
 
 # Pazaryeri kategori kaynağı (ADR-0045).
 #

@@ -223,6 +223,9 @@ private:
     void menseSec(const QString &kod);
     void menseSayilariniYaz(int tumu, int firma, int dropshipping);
     void yuklemeDurumunuGoster();
+    void canliTazele();
+    void pollTazele();
+    void guncellemeyiDurdur();
     void tabloKur();
 
     // kolonlariOlc, yalnız pencere taşıyan kolonların genişliğini ölçer.
@@ -324,6 +327,18 @@ private:
     QHBoxLayout *m_kutuSerit = nullptr;
 
     QLabel    *m_baslik = nullptr;
+
+    // CANLI TAZELEME: sayfa DB'deki son veriyle anında açılıyor, aynı
+    // anda arka planda o mağazanın ilanları pazaryerinden canlı
+    // çekiliyor. m_guncelleniyorYazi gösterge, m_pollZaman çekme
+    // bitti mi diye durum sorguluyor.
+    QLabel *m_guncelleniyorYazi = nullptr;
+    QTimer *m_pollZaman = nullptr;
+    int     m_pollSayac = 0;         // zaman aşımı koruması
+    QString m_refreshOncekiZaman;    // çekmeden önceki last_run_at
+    QString m_sonCekimZaman;         // listede gelen last_run_at
+    QString m_refreshMagaza;         // tazelenen bağlam: mağaza
+    QString m_refreshKanal;          // tazelenen bağlam: pazaryeri
 
     // MENŞE SEGMENTLERİ: Toplam İlanlar / Firma Ürünleri / Dropshipping.
     // Her biri kendi sayısını gösteriyor; biri seçilince kovalar o

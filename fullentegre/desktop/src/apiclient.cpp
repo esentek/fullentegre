@@ -1455,6 +1455,43 @@ void ApiClient::listSellerListings(
     });
 }
 
+void ApiClient::refreshSellerListings(
+    const QString &sellerId, const QString &targetPartnerId,
+    const QString &channel,
+    std::function<void(bool, QString, QString)> callback)
+{
+    QString yol = "/api/v1/listing/seller-listings/refresh?seller_id="
+                  + enc(sellerId);
+    if (!targetPartnerId.isEmpty())
+        yol += "&target_partner_id=" + enc(targetPartnerId);
+    if (!channel.isEmpty()) yol += "&channel=" + enc(channel);
+
+    send("POST", yol, {}, [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        // 202 Accepted: çekme arka planda başladı. 200 de kabul.
+        const bool ok = (status == 202 || status == 200);
+        callback(ok, o["status"].toString(), o["last_run_at"].toString());
+    });
+}
+
+void ApiClient::sellerListingsRefreshStatus(
+    const QString &sellerId, const QString &targetPartnerId,
+    const QString &channel,
+    std::function<void(bool, bool, QString)> callback)
+{
+    QString yol = "/api/v1/listing/seller-listings/refresh-status?seller_id="
+                  + enc(sellerId);
+    if (!targetPartnerId.isEmpty())
+        yol += "&target_partner_id=" + enc(targetPartnerId);
+    if (!channel.isEmpty()) yol += "&channel=" + enc(channel);
+
+    send("GET", yol, {}, [callback](int status, QByteArray data) {
+        const auto o = QJsonDocument::fromJson(data).object();
+        callback(status == 200, o["refreshing"].toBool(),
+                 o["last_run_at"].toString());
+    });
+}
+
 void ApiClient::listChannelStores(
     std::function<void(bool, QJsonObject)> callback)
 {

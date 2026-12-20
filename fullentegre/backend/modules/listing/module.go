@@ -308,6 +308,36 @@ func New(d Deps) (*Module, error) {
 			publications, unlinked, pullRuns, variantCodes, ids)
 	}
 
+	// ── CANLI YENİLEME (hibrit tazeleme) ──
+	//
+	// Ekran açıldığında önbellekteki liste hemen görünüyor; bu komut o
+	// mağazanın TEK seferlik canlı çekimini arka planda başlatıyor ve
+	// durum sorgusu "güncelleniyor…" göstergesini besliyor. Zamanlayıcı
+	// turu artık seyrek koşan bir güvenlik ağı (config.yaml: 8h).
+	//
+	// KÜME BELLEKTE VE TEK: yenileme komutu işaretliyor, durum sorgusu
+	// okuyor — ikisi aynı RefreshRegistry'yi paylaşıyor.
+	//
+	// ÇEKİM PullOne ÜZERİNDEN: zamanlayıcı turuyla aynı tek-mağaza çekme
+	// + tur kaydı mantığı. Çekme kurulamadıysa (pullListings nil) kanal
+	// kümesi boş kalıyor ve her yenileme "adaptör yok" diye 404 dönüyor.
+	refreshRegistry := command.NewRefreshRegistry()
+	var (
+		storePull       command.StorePull
+		refreshChannels []string
+	)
+	if pullListings != nil {
+		storePull = pullListings.PullOne
+		for _, c := range listingCatalogs {
+			refreshChannels = append(refreshChannels, c.Channel())
+		}
+	}
+	refreshStoreListings := command.NewRefreshStoreListingsHandler(
+		connections, pullRuns, refreshRegistry, refreshChannels,
+		storePull, systemClock{})
+	storeRefreshStatus := query.NewStoreRefreshStatusHandler(
+		connections, pullRuns, refreshRegistry)
+
 	return &Module{
 		dispatchProducts: dispatchProducts,
 		readResults:      readResults,
@@ -321,6 +351,7 @@ func New(d Deps) (*Module, error) {
 					anyCredentials, ids),
 				LinkListing: command.NewLinkListingHandler(
 					products, unlinked, publications, ids),
+				RefreshStoreListings: refreshStoreListings,
 				UpsertTransferTemplate: command.NewUpsertTransferTemplateHandler(
 					templates, channelRules, ids),
 				DeleteTransferTemplate: command.NewDeleteTransferTemplateHandler(
@@ -343,6 +374,7 @@ func New(d Deps) (*Module, error) {
 				ListSellerListings: query.NewListSellerListingsHandler(
 					publications, unlinked, pullRuns, productSummaries,
 					sellers, listingActions),
+				StoreRefreshStatus: storeRefreshStatus,
 				ListChannelStores: query.NewListChannelStoresHandler(
 					connections, sellers, listingCatalogs),
 				ListChannelAttributes: query.NewListChannelAttributesHandler(

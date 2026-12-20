@@ -379,6 +379,26 @@ public:
         int limit, int offset,
         std::function<void(bool ok, QJsonObject data)> callback);
 
+    // refreshSellerListings, bir mağazanın ilanlarını CANLI çekmeyi
+    // başlatır (asenkron). İstek anında dönüyor; çekme arka planda
+    // koşuyor. status: "started" · "skipped" (son çekim tazeyse) ·
+    // "running" (zaten çekiliyor). sellerListingsRefreshStatus ile
+    // izlenir.
+    virtual void refreshSellerListings(
+        const QString &sellerId, const QString &targetPartnerId,
+        const QString &channel,
+        std::function<void(bool ok, QString status,
+                           QString lastRunAt)> callback);
+
+    // sellerListingsRefreshStatus, canlı çekmenin durumunu sorgular.
+    // refreshing false'a dönünce ve lastRunAt ilerleyince ekran listeyi
+    // yeniden okuyor.
+    virtual void sellerListingsRefreshStatus(
+        const QString &sellerId, const QString &targetPartnerId,
+        const QString &channel,
+        std::function<void(bool ok, bool refreshing,
+                           QString lastRunAt)> callback);
+
     // listChannelStores, ilan Ã§ekilebilen pazaryerlerini ve her
     // birinde DOÄRULANMIÅ hesabÄ± olan satÄ±cÄ±larÄ± getirir.
     //

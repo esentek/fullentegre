@@ -678,6 +678,7 @@ private slots:
     void pazaryeriUrunleriFirmasizIstekAtmiyor();
     void pazaryeriUrunleriGecKalmisYanitiYutuyor();
     void pazaryeriUrunleriMenseSegmentleri();
+    void pazaryeriUrunleriCanliTazeleTetikleniyor();
     void pazaryeriUrunleriSecimIkinciTiklamadaKalkmiyor();
     void pazaryeriUrunleriSebepSuzgeciSebepliKovadaCikiyor();
     void pazaryeriUrunleriSebepSuzgeciDuzListedeYerinde();
@@ -3711,6 +3712,24 @@ public:
             return;
         }
         cb(true, ilanYaniti);
+    }
+
+    // CANLI TAZELEME SAHTE: gerçek ağ çağrısı yapmıyor. "skipped"
+    // dönüyor ki ekran göstergeyi hemen kapatsın, poll başlamasın.
+    int refreshSayisi = 0;
+    QString refreshYanit = QStringLiteral("skipped");  // started/running/skipped
+    void refreshSellerListings(const QString &, const QString &,
+        const QString &,
+        std::function<void(bool, QString, QString)> cb) override
+    {
+        ++refreshSayisi;
+        cb(true, refreshYanit, QString());
+    }
+    void sellerListingsRefreshStatus(const QString &, const QString &,
+        const QString &,
+        std::function<void(bool, bool, QString)> cb) override
+    {
+        cb(true, false, QString());
     }
 
     // gecikmeli / bekleyenYanitlar, yanıtların elle salınması için.
@@ -8030,6 +8049,39 @@ void EkranTestleri::pazaryeriUrunleriSebepSuzgeciDuzListedeYerinde()
     QVERIFY2(konum.y() > 40,
              qPrintable(QString("sebep düğmesi sayfanın tepesinde: %1, %2")
                             .arg(konum.x()).arg(konum.y())));
+
+    delete sayfa;
+    delete api;
+}
+
+// CANLI TAZELEME: MAĞAZA AÇILINCA ARKA PLANDA ÇEKME TETİKLENİYOR.
+//
+// Hibrit akış: sayfa DB'deki son veriyle anında açılıyor, aynı anda
+// o mağazanın ilanları pazaryerinden canlı çekilmeye başlıyor ve
+// "güncelleniyor…" göstergesi beliriyor. Son çekim tazeyse (skipped)
+// gösterge hiç çıkmıyor.
+void EkranTestleri::pazaryeriUrunleriCanliTazeleTetikleniyor()
+{
+    auto *api = pazaryeriApisi();
+    api->refreshYanit = QStringLiteral("started");
+    auto *sayfa = pazaryeriSayfasi(api);
+
+    // Sayfa kurulurken (ilk mağaza açılınca) canlı çekme tetiklendi.
+    QVERIFY2(api->refreshSayisi > 0, "canlı tazeleme hiç çağrılmadı");
+
+    QJsonObject yanit;
+    yanit["filters"] = QJsonArray{kovaGrubu("durum", "", "", dortKova())};
+    yanit["listings"] = QJsonArray{};
+    yanit["page"] = ilanSayfaBilgisi(0);
+    sayfayiCiz(sayfa, yanit);
+
+    // BAŞKA PAZARYERİ YOK (Hamile'de yalnız Trendyol); satıcı
+    // değiştirince canlı çekme yeniden tetikleniyor.
+    const int onceki = api->refreshSayisi;
+    sayfa->saticiSec("f1");
+    QCoreApplication::processEvents();
+    QVERIFY2(api->refreshSayisi > onceki,
+             "satıcı değişince canlı tazeleme tetiklenmedi");
 
     delete sayfa;
     delete api;

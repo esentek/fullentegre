@@ -505,6 +505,11 @@ void UnlinkedListingsPage::araYuzuKur()
             border-radius:14px;
         }
         #toplamYazi  { color:#0F172A; font-size:14px; font-weight:800; }
+        /* GÜNCELLENİYOR GÖSTERGESİ: başlık yanında soluk, eğik yazı. */
+        #guncelleniyorYazi {
+            color:#2F7CF6; font-size:12px; font-weight:600;
+            font-style:italic;
+        }
         /* MENŞE SEGMENTLERİ: Toplam / Firma / Dropshipping. Seçili
            olan dolgulu, ötekiler çerçeveli. */
         #menseSeg {
@@ -698,7 +703,21 @@ void UnlinkedListingsPage::araYuzuKur()
     // gizlendiğinde artan yeri paylaşıp başlığı ekranın ortasına
     // itiyordu.
     m_baslik->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    gLay->addWidget(m_baslik);
+    {
+        auto *bSerit = new QHBoxLayout;
+        bSerit->setSpacing(10);
+        bSerit->addWidget(m_baslik, 0, Qt::AlignVCenter);
+        // GÜNCELLENİYOR GÖSTERGESİ: sayfa açılınca DB'deki son veri
+        // anında görünüyor, arka planda canlı çekme koşarken bu yazı
+        // beliriyor; çekme bitince kayboluyor. Her satıcı × pazaryeri
+        // için.
+        m_guncelleniyorYazi = new QLabel;
+        m_guncelleniyorYazi->setObjectName("guncelleniyorYazi");
+        m_guncelleniyorYazi->hide();
+        bSerit->addWidget(m_guncelleniyorYazi, 0, Qt::AlignVCenter);
+        bSerit->addStretch(1);
+        gLay->addLayout(bSerit);
+    }
 
     gLay->addWidget(suzgecKartiKur());
 
@@ -1247,6 +1266,7 @@ void UnlinkedListingsPage::kanallariCiz()
     yuklemeDurumunuGoster();
     m_offset = 0;
     ilanlariYukle();
+    canliTazele();
 }
 
 // saticiSec, kenardan bir satıcı seçer.
@@ -1295,6 +1315,7 @@ void UnlinkedListingsPage::pazaryeriSec(const QString &kanal)
     yuklemeDurumunuGoster();
     m_offset = 0;
     ilanlariYukle();
+    canliTazele();
 }
 
 void UnlinkedListingsPage::baslikTazele()
@@ -1705,6 +1726,94 @@ void UnlinkedListingsPage::bilgiyiAc(QWidget *capa, const QString &baslik,
 // Liste
 // ─────────────────────────────────────────────────────────────────────
 
+// canliTazele, açık mağazanın ilanlarını pazaryerinden CANLI çekmeyi
+// başlatır ve çekme bitene kadar durumu izler.
+//
+// HİBRİT: liste DB'deki son veriyle zaten çizildi (anında); bu
+// fonksiyon aynı mağazayı arka planda canlı çekiyor, bitince ekranı
+// tazeliyor. Böylece sayılar pazaryeri paneliyle aynı oluyor ama
+// açılış kasmıyor.
+void UnlinkedListingsPage::canliTazele()
+{
+    if (!m_api || m_firmaId.isEmpty() || m_magazaId.isEmpty()
+        || m_kanal.isEmpty()) {
+        return;
+    }
+
+    // ÖNCEKİ İZLEME DURUYOR: başka mağazaya geçildiyse eski poll iptal.
+    if (m_pollZaman) m_pollZaman->stop();
+
+    m_refreshMagaza = m_magazaId;
+    m_refreshKanal = m_kanal;
+    m_refreshOncekiZaman = m_sonCekimZaman;
+    if (m_guncelleniyorYazi) {
+        m_guncelleniyorYazi->setText(QString::fromUtf8("güncelleniyor…"));
+        m_guncelleniyorYazi->show();
+    }
+
+    m_api->refreshSellerListings(m_firmaId, m_magazaId, m_kanal,
+        [this, kendim = QPointer<UnlinkedListingsPage>(this),
+         mag = m_magazaId, kan = m_kanal]
+        (bool ok, QString status, QString lastRunAt) {
+        if (!kendim) return;
+        // BAĞLAM DEĞİŞTİYSE YOK SAY: kullanıcı başka mağazaya geçti.
+        if (mag != m_magazaId || kan != m_kanal) return;
+        if (!ok) { guncellemeyiDurdur(); return; }
+
+        if (status == QLatin1String("skipped")) {
+            // SON ÇEKİM TAZE: yeni veri yok, gösterge kapanıyor.
+            Q_UNUSED(lastRunAt);
+            guncellemeyiDurdur();
+            return;
+        }
+        // started / running → durum sorgusuyla izlemeye başla.
+        m_pollSayac = 0;
+        if (!m_pollZaman) {
+            m_pollZaman = new QTimer(this);
+            m_pollZaman->setInterval(3000);
+            connect(m_pollZaman, &QTimer::timeout,
+                    this, &UnlinkedListingsPage::pollTazele);
+        }
+        m_pollZaman->start();
+    });
+}
+
+// pollTazele, canlı çekmenin bitip bitmediğini sorgular.
+void UnlinkedListingsPage::pollTazele()
+{
+    // ZAMAN AŞIMI: ~60 sn (20 tur × 3 sn) sonra vazgeç, göstergeyi kapat.
+    if (++m_pollSayac > 20) { guncellemeyiDurdur(); return; }
+
+    // BAĞLAM DEĞİŞTİYSE DUR.
+    if (m_refreshMagaza != m_magazaId || m_refreshKanal != m_kanal) {
+        guncellemeyiDurdur();
+        return;
+    }
+
+    m_api->sellerListingsRefreshStatus(m_firmaId, m_magazaId, m_kanal,
+        [this, kendim = QPointer<UnlinkedListingsPage>(this),
+         mag = m_magazaId, kan = m_kanal]
+        (bool ok, bool refreshing, QString lastRunAt) {
+        if (!kendim) return;
+        if (mag != m_magazaId || kan != m_kanal) return;
+        if (!ok) return;   // geçici hata; sonraki turda yine denenir
+        if (refreshing) return;   // hâlâ çekiliyor, bekle
+
+        // ÇEKME BİTTİ: yeni veriyi oku, göstergeyi kapat.
+        guncellemeyiDurdur();
+        if (lastRunAt != m_refreshOncekiZaman) {
+            ilanlariYukle();   // DB artık taze
+        }
+    });
+}
+
+// guncellemeyiDurdur, göstergeyi kapatır ve izlemeyi durdurur.
+void UnlinkedListingsPage::guncellemeyiDurdur()
+{
+    if (m_pollZaman) m_pollZaman->stop();
+    if (m_guncelleniyorYazi) m_guncelleniyorYazi->hide();
+}
+
 // menseSegmentleri, üç segment düğmesini verir (ekran testi için).
 QVector<QAbstractButton *> UnlinkedListingsPage::menseSegmentleri() const
 {
@@ -1869,6 +1978,8 @@ void UnlinkedListingsPage::ilanlariCiz(const QJsonObject &yanit)
     // Segment seçimi bu üç sayıyı DEĞİŞTİRMİYOR (sunucu süzgeçten önce
     // sayıyor), kullanıcı segmentler arası serbest geçebiliyor. Yanıtta
     // yoksa (hata) Toplam segmentine sayfa toplamı yazılıyor.
+    m_sonCekimZaman = yanit["last_run_at"].toString();
+
     const QJsonObject oc = yanit["origin_counts"].toObject();
     if (!oc.isEmpty()) {
         menseSayilariniYaz(oc["all"].toInt(), oc["firma"].toInt(),

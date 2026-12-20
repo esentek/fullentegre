@@ -246,7 +246,12 @@ func (h *ListSellerListingsHandler) Handle(ctx context.Context,
 		out.Listings = append(out.Listings, r.toView(names))
 	}
 
-	out.Error = h.pullError(ctx, req.SellerID, channel, partnerID)
+	if run := h.latestRun(ctx, req.SellerID, channel, partnerID); run != nil {
+		out.Error = run.LastError
+		if !run.LastRunAt.IsZero() {
+			out.LastRunAt = run.LastRunAt.UTC().Format(time.RFC3339)
+		}
+	}
 	return out, nil
 }
 
@@ -644,27 +649,29 @@ func page(rows []sellerListingRow, p application.Page) []sellerListingRow {
 	return rows[p.Offset:son]
 }
 
-// pullError, son çekme turunun hata metnini verir.
+// latestRun, son çekme turunun kaydını verir: ekranın hem ham hata
+// metnini (ADR-0054 §1, §4) hem "en son güncelleme" anını buradan
+// okuduğu tek kayıt.
 //
-// HAM METİN (ADR-0054 §1, §4): pazaryerinin kendi cevabı olduğu gibi
-// dönüyor. Kullanıcı sebebi görmeden bağlantıyı düzeltemiyor.
+// TEK OKUMA: hata ve zaman damgası aynı satırda; ikisi için ayrı sorgu
+// açmanın karşılığı yok.
 //
-// KANAL YA DA HEDEF SEÇİLMEMİŞSE BOŞ: tur kaydı mağaza başına tutuluyor
-// ve hangi mağazanın hatası gösterileceği belli değil.
+// KANAL YA DA HEDEF SEÇİLMEMİŞSE nil: tur kaydı mağaza başına tutuluyor
+// ve hangi mağazanınki döneceği belli değil.
 //
 // HATA YUTULUYOR: tur kaydı okunamazsa liste yine gösteriliyor. İkisi
 // ayrı bilgi; biri yoksa öteki hâlâ işe yarıyor.
-func (h *ListSellerListingsHandler) pullError(ctx context.Context,
-	sellerID, channel, partnerID string) string {
+func (h *ListSellerListingsHandler) latestRun(ctx context.Context,
+	sellerID, channel, partnerID string) *domain.ChannelPullRun {
 
 	if h.pullRuns == nil || channel == "" || partnerID == "" {
-		return ""
+		return nil
 	}
 	run, err := h.pullRuns.ForTarget(ctx, sellerID, channel, partnerID)
-	if err != nil || run == nil {
-		return ""
+	if err != nil {
+		return nil
 	}
-	return run.LastError
+	return run
 }
 
 // sellerNames, satıcı kimliğinden adına eşleme verir.

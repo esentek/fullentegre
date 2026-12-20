@@ -128,6 +128,28 @@ func ErrQuantityUnreadable(given string) error {
 		"\""+given+"\" bir miktar olarak okunamadı")
 }
 
+// ErrStoreRefreshUnavailable, canlı yenileme istenen pazaryerinin ilan
+// çekme adaptörü olmadığında döner (hibrit tazeleme).
+//
+// ÇEKME ADAPTÖRÜ OLMAYAN KANAL: bağlantı kurulmuş olabilir ama o
+// pazaryerinin ilan okuma kodu henüz yazılmamış. Kullanıcıya "bu mağaza
+// canlı yenilenemiyor" demek, hiç dolmayacak bir bekleyişten iyi.
+func ErrStoreRefreshUnavailable(channel string) error {
+	return apperr.NotFound("listing.store_refresh_unavailable",
+		"bu pazaryerinin ilan çekme adaptörü yok: "+channel)
+}
+
+// ErrStoreConnectionMissing, canlı yenileme istenen mağazaya ait
+// doğrulanmış bir pazaryeri bağlantısı bulunamadığında döner.
+//
+// DOĞRULANMAMIŞ BAĞLANTIDAN ÇEKİLMEZ: anahtarı yanlış bir hesaptan ilan
+// okumak her istekte yetki hatası üretirdi.
+func ErrStoreConnectionMissing(channel string) error {
+	return apperr.NotFound("listing.store_connection_missing",
+		"bu mağaza için doğrulanmış pazaryeri bağlantısı bulunamadı: "+
+			channel)
+}
+
 // ErrTransferTemplateMissing, seçilen satıcının o kanalda şablonu
 // olmadığında döner.
 func ErrTransferTemplateMissing(channel string) error {

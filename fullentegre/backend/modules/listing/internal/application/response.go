@@ -125,6 +125,16 @@ type SellerListingsPageResponse struct {
 	// kalıyor. Silinseydi geçici bir jeton hatası kullanıcının bütün
 	// listesini süpürürdü.
 	Error string `json:"error,omitempty"`
+
+	// LastRunAt, SON ÇEKME TURUNUN anı (RFC3339). Boş = hiç çekilmedi.
+	//
+	// EKRAN "EN SON GÜNCELLEME" DİYE GÖSTERİYOR ve canlı yenilemeden
+	// önce/sonra karşılaştırıyor: değer ilerlediyse liste tazelendi
+	// demek, masaüstü o zaman listeyi bir kez yeniden yüklüyor.
+	//
+	// KANAL VE HEDEF SEÇİLİYKEN DOLUYOR: tur kaydı mağaza başına
+	// tutuluyor; ikisi boşken hangi mağazanınki döneceği belli değil.
+	LastRunAt string `json:"last_run_at,omitempty"`
 }
 
 // SellerListingsOriginCounts, mağazadaki ilanların menşe dağılımı.
@@ -277,4 +287,42 @@ type ChannelStoresView struct {
 	//
 	// BOŞ DÖNMÜYOR: hesabı olmayan pazaryeri listede hiç yok.
 	Stores []NamedRecord `json:"stores"`
+}
+
+// ── Tek mağaza canlı yenileme (hibrit tazeleme) ───────────────────────
+
+// StoreRefreshResponse, tek bir mağazanın canlı yenileme isteğinin
+// karşılığı.
+//
+// EKRAN AÇILIŞTA BUNU ÇAĞIRIYOR: önbellekteki liste hemen görünüyor, bu
+// istek o mağazanın canlı çekimini ARKA PLANDA başlatıyor ve sayılar
+// pazaryerinin güncel değerine yaklaşıyor. Zamanlayıcı turu artık seyrek
+// koşan bir güvenlik ağı.
+type StoreRefreshResponse struct {
+	// Status, çekimin ne olduğu:
+	//   - started: arka planda yeni çekim başladı.
+	//   - skipped: son tur yeterince taze (TTL içinde), yeni çekim yok.
+	//   - running: bu mağaza için bir çekim zaten sürüyor.
+	Status string `json:"status"`
+
+	// LastRunAt, son çekme turunun anı (RFC3339). Boş = hiç çekilmedi.
+	LastRunAt string `json:"last_run_at"`
+}
+
+// StoreRefreshStatusResponse, canlı yenileme göstergesinin ucuz yoklama
+// yanıtı.
+//
+// MASAÜSTÜ ~3 SANİYEDE BİR SORUYOR: refreshing=true iken
+// "güncelleniyor…" yazıyor; false'a dönüp last_run_at ilerleyince
+// listeyi bir kez yeniden yüklüyor.
+type StoreRefreshStatusResponse struct {
+	// Refreshing, o mağaza için şu an bir çekim sürüyor mu.
+	Refreshing bool `json:"refreshing"`
+
+	// LastRunAt, son çekme turunun anı (RFC3339). Boş = hiç çekilmedi.
+	LastRunAt string `json:"last_run_at"`
+
+	// LastError, son turun HAM hata metni (ADR-0054 §1, §4). Boş = sorun
+	// yok.
+	LastError string `json:"last_error"`
 }

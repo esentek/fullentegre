@@ -575,6 +575,30 @@ func TestCekmeHatasiYanittaDonuyor(t *testing.T) {
 	}
 }
 
+// SON ÇEKME TURUNUN ANI YANITTA DÖNÜYOR.
+//
+// Masaüstü "en son güncelleme" diye gösteriyor ve canlı yenilemeden
+// önce/sonra karşılaştırıyor: değer ilerlediyse liste tazelendi demek.
+func TestListeSonTurAniniDonuyor(t *testing.T) {
+	an := time.Now().Add(-3 * time.Minute)
+	h := magazaKurulumu(nil, nil, nil, &domain.ChannelPullRun{
+		SellerID: magazaSatici, Channel: "trendyol",
+		TargetPartnerID: magazaHedef, LastRunAt: an,
+	})
+
+	out, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+	if out.LastRunAt == "" {
+		t.Error("son tur anı yanıtta yok")
+	}
+}
+
 // ── Kayıt sahipliği ───────────────────────────────────────────────────
 
 // SATICI KİMLİĞİ OLMADAN SORGU ÇALIŞMIYOR (ADR-0036).

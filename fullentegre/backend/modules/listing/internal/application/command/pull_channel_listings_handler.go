@@ -125,33 +125,42 @@ func (h *PullChannelListingsHandler) Handle(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-
-		catalog, known := h.catalogs[conn.Channel]
-		if !known {
-			// ADAPTÖRÜ OLMAYAN KANAL ATLANIYOR: bağlantı var ama o
-			// pazaryerinin ilan okuma kodu henüz yazılmamış olabilir.
-			// Hata yazmak, kullanıcıya düzeltemeyeceği bir şey
-			// söylemek olurdu.
-			continue
-		}
-
-		okunan, err := h.pullStore(ctx, sellerID, conn, catalog)
-
-		// TURUN SONUCU HER DURUMDA YAZILIYOR, başarıda da hatada da:
-		// ekran "en son ne zaman okuduk" ve "neden okuyamadık"
-		// sorularını buradan cevaplıyor.
-		//
-		// HATA METNİ HAM (ADR-0054 §1, §4): pazaryerinin kendi
-		// cevabı olduğu gibi saklanıyor — kullanıcı sebebi görmeden
-		// bağlantıyı düzeltemiyor.
-		h.saveRun(ctx, sellerID, conn, okunan, err)
-
-		if err != nil {
+		if err := h.PullOne(ctx, sellerID, conn); err != nil {
 			sonHata = err
-			continue
 		}
 	}
 	return sonHata
+}
+
+// PullOne, TEK bir mağazanın ilanlarını çeker ve tur sonucunu yazar.
+//
+// HEM ZAMANLAYICI HEM CANLI YENİLEME BUNU ÇAĞIRIYOR: tur döngüsü mağaza
+// mağaza bunu işletiyor, ekranın "güncelle" isteği ise tek bir mağaza
+// için arka planda (RefreshStoreListingsHandler). Çekme + kayıt mantığı
+// iki yolda da aynı olsun diye tek yerde.
+//
+// ADAPTÖRÜ OLMAYAN KANAL ATLANIYOR: bağlantı var ama o pazaryerinin ilan
+// okuma kodu henüz yazılmamış olabilir. Hata yazmak, kullanıcıya
+// düzeltemeyeceği bir şey söylemek olurdu; tur kaydı da yazılmıyor.
+func (h *PullChannelListingsHandler) PullOne(ctx context.Context,
+	sellerID string, conn application.MarketplaceConnection) error {
+
+	catalog, known := h.catalogs[conn.Channel]
+	if !known {
+		return nil
+	}
+
+	okunan, err := h.pullStore(ctx, sellerID, conn, catalog)
+
+	// TURUN SONUCU HER DURUMDA YAZILIYOR, başarıda da hatada da: ekran
+	// "en son ne zaman okuduk" ve "neden okuyamadık" sorularını buradan
+	// cevaplıyor.
+	//
+	// HATA METNİ HAM (ADR-0054 §1, §4): pazaryerinin kendi cevabı olduğu
+	// gibi saklanıyor — kullanıcı sebebi görmeden bağlantıyı
+	// düzeltemiyor.
+	h.saveRun(ctx, sellerID, conn, okunan, err)
+	return err
 }
 
 // saveRun, turun sonucunu kaydeder.

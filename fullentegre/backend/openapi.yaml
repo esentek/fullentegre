@@ -4130,6 +4130,96 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/v1/listing/seller-listings/refresh:
+    post:
+      operationId: refreshStoreListings
+      summary: Tek mağazanın ilanlarını canlı çek (arka planda)
+      description: |
+        HIBRIT TAZELEME: ekran acilista onbellekteki listeyi HEMEN
+        gosteriyor, bu uc o magazanin TEK seferlik canli cekimini ARKA
+        PLANDA baslatiyor ve sayilar pazaryerinin guncel degerine
+        yaklasiyor.
+
+        ASENKRON VE BU ZORUNLU: buyuk bir magazanin canli okunmasi
+        yirmi-kirk saniye surebiliyor — HTTP yazma zaman asimindan uzun.
+        Uc cekimi bir goroutine'de baslatip HEMEN donuyor; ekran
+        "guncelleniyor…" gostergesini `refresh-status` ucundan yokluyor.
+
+        IKI BEKCI:
+          - TTL: son tur ~60 saniye icindeyse yeni cekim BASLAMIYOR
+            ("skipped"). Ekran her acilista istiyor; saniyede bir magazayi
+            yeniden okumanin karsiligi yok.
+          - ESZAMANLILIK: bir cekim surerken ikinci istek yenisini
+            BASLATMIYOR ("running").
+
+        SAHIPLIK FIRMADAN (ADR-0036): istekteki seller_id tasiniyor ama
+        kayit sahibi OwnerPartnerID'den cozuluyor.
+      tags: [catalog]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CatalogSellerId"
+        - name: target_partner_id
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+          description: Hangi magaza (satici hesabi).
+        - name: channel
+          in: query
+          required: true
+          schema: { type: string }
+          description: Hangi pazaryeri.
+      responses:
+        "202":
+          description: >-
+            Cekim istegi alindi. status alani ne oldugunu soyluyor:
+            started · skipped · running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreRefreshResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/listing/seller-listings/refresh-status:
+    get:
+      operationId: storeRefreshStatus
+      summary: Mağazanın canlı yenileme durumu (yoklama)
+      description: |
+        Canli yenileme gostergesinin UCUZ yoklamasi. Masaustu ~3
+        saniyede bir soruyor: refreshing=true iken "guncelleniyor…"
+        yaziyor; false'a donup last_run_at ilerleyince listeyi bir kez
+        yeniden yukluyor.
+
+        IKI KAYNAK: "su an cekiliyor mu" bellekteki kumeden, "en son ne
+        zaman / hangi hatayla" tur kaydindan. last_error HAM metin
+        (ADR-0054).
+      tags: [catalog]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CatalogSellerId"
+        - name: target_partner_id
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+          description: Hangi magaza (satici hesabi).
+        - name: channel
+          in: query
+          required: true
+          schema: { type: string }
+          description: Hangi pazaryeri.
+      responses:
+        "200":
+          description: Magazanin yenileme durumu
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreRefreshStatusResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/v1/listing/channel-stores:
     get:
       operationId: listChannelStores
@@ -5175,6 +5265,15 @@ components:
 
             BASARISIZ TUR ILANLARI SILMIYOR: cekilmis kayitlar
             yerinde kaliyor.
+        last_run_at:
+          type: string
+          format: date-time
+          description: >-
+            SON CEKME TURUNUN ani (RFC3339). Bos = hic cekilmedi. Ekran
+            "en son guncelleme" diye gosteriyor ve canli yenilemeden
+            once/sonra karsilastiriyor: deger ilerlediyse liste tazelendi
+            demek. Kanal ve hedef secili iken doluyor (tur kaydi magaza
+            basina tutuluyor).
 
     SellerListingsOriginCounts:
       type: object
@@ -5194,6 +5293,45 @@ components:
         dropshipping:
           type: integer
           description: Dropshipping ilanlari.
+
+    StoreRefreshResponse:
+      type: object
+      description: >-
+        Tek bir magazanin canli yenileme isteginin karsiligi (hibrit
+        tazeleme). Ekran acilista cagiriyor; cekim arka planda basliyor.
+      required: [status, last_run_at]
+      properties:
+        status:
+          type: string
+          enum: [started, skipped, running]
+          description: >-
+            Cekimin ne oldugu. started: arka planda yeni cekim basladi.
+            skipped: son tur yeterince taze (TTL icinde), yeni cekim yok.
+            running: bu magaza icin bir cekim zaten suruyor.
+        last_run_at:
+          type: string
+          format: date-time
+          description: Son cekme turunun ani (RFC3339). Bos = hic cekilmedi.
+
+    StoreRefreshStatusResponse:
+      type: object
+      description: >-
+        Canli yenileme gostergesinin ucuz yoklama yaniti. Masaustu ~3
+        saniyede bir soruyor.
+      required: [refreshing, last_run_at, last_error]
+      properties:
+        refreshing:
+          type: boolean
+          description: O magaza icin su an bir cekim suruyor mu.
+        last_run_at:
+          type: string
+          format: date-time
+          description: Son cekme turunun ani (RFC3339). Bos = hic cekilmedi.
+        last_error:
+          type: string
+          description: >-
+            Son turun HAM hata metni (ADR-0054). Bos = sorun yok —
+            pazaryerinin kendi cevabi, cevrilmiyor.
 
     ListingFilterGroupView:
       type: object

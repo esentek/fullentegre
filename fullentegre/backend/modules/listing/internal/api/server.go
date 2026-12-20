@@ -31,6 +31,10 @@ type Commands struct {
 	// LinkListing, bağlanmamış bir ilanı varyanta bağlar.
 	LinkListing *command.LinkListingHandler
 
+	// RefreshStoreListings, bir mağazanın ilanlarını ARKA PLANDA canlı
+	// çeker (hibrit tazeleme). Ekran açılışta çağırıyor.
+	RefreshStoreListings *command.RefreshStoreListingsHandler
+
 	UpsertTransferTemplate *command.UpsertTransferTemplateHandler
 	DeleteTransferTemplate *command.DeleteTransferTemplateHandler
 }
@@ -49,6 +53,9 @@ type Queries struct {
 	// ListChannelStores, ekranın sol kenarı ve üst şeridi: ilan
 	// çekilebilen pazaryerleri ve oradaki satıcı hesapları.
 	ListChannelStores *query.ListChannelStoresHandler
+
+	// StoreRefreshStatus, canlı yenileme göstergesinin ucuz yoklama ucu.
+	StoreRefreshStatus *query.StoreRefreshStatusHandler
 
 	ListChannelAttributes *query.ListChannelAttributesHandler
 	ListChannelRules      *query.ListChannelRulesHandler
@@ -128,6 +135,26 @@ func RegisterRoutes(router fiber.Router, h Handlers) {
 		httpserver.Serve[query.ListSellerListingsRequest,
 			application.SellerListingsPageResponse](
 			h.Queries.ListSellerListings, fiber.StatusOK))
+
+	// Ekran açıldığında TEK mağazanın ilanlarını ARKA PLANDA canlı çeker
+	// (hibrit tazeleme): önbellekteki liste hemen görünüyor, sayılar
+	// pazaryerinin güncel değerine bu çekimle yaklaşıyor.
+	//
+	// POST AMA ASENKRON: çekim bir goroutine'de başlıyor ve uç HEMEN
+	// dönüyor — büyük bir mağazanın canlı okunması HTTP yazma zaman
+	// aşımından uzun sürebiliyor. Yanıt yalnız "başladı / atlandı /
+	// sürüyor" diyor; 202 Accepted.
+	g.Post("/seller-listings/refresh",
+		httpserver.Serve[command.RefreshStoreListingsRequest,
+			application.StoreRefreshResponse](
+			h.Commands.RefreshStoreListings, fiber.StatusAccepted))
+
+	// Canlı yenileme göstergesinin ucuz yoklaması: masaüstü ~3 saniyede
+	// bir soruyor, "güncelleniyor…" bu uçtan okunuyor.
+	g.Get("/seller-listings/refresh-status",
+		httpserver.Serve[query.StoreRefreshStatusRequest,
+			application.StoreRefreshStatusResponse](
+			h.Queries.StoreRefreshStatus, fiber.StatusOK))
 
 	// Ekranın sol kenarı: API bağlantısı DOĞRULANMIŞ pazaryerleri ve
 	// her birinde hesabı olan satıcılar.
