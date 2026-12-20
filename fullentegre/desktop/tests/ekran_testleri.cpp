@@ -677,6 +677,7 @@ private slots:
     void pazaryeriUrunleriIstegiFirmaVeMagazayiAyiriyor();
     void pazaryeriUrunleriFirmasizIstekAtmiyor();
     void pazaryeriUrunleriGecKalmisYanitiYutuyor();
+    void pazaryeriUrunleriMenseSegmentleri();
     void pazaryeriUrunleriSecimIkinciTiklamadaKalkmiyor();
     void pazaryeriUrunleriSebepSuzgeciSebepliKovadaCikiyor();
     void pazaryeriUrunleriSebepSuzgeciDuzListedeYerinde();
@@ -3679,6 +3680,7 @@ public:
     QList<QPair<QString, QString>> istekSuzgecleri;
     QStringList istekSebepleri;
     QString     istekKanali;
+    QString     istekMense;      // `origin` — firma/dropshipping
     QString     istekSatici;        // `seller_id` — FİRMA
     QString     istekHedefMagaza;   // `target_partner_id` — MAĞAZA
     int         istekSayisi = 0;
@@ -3688,6 +3690,7 @@ public:
         const QString &channel,
         const QList<QPair<QString, QString>> &filters,
         const QStringList &reasons, const QString &,
+        const QString &origin,
         int, int, std::function<void(bool, QJsonObject)> cb) override
     {
         istekSatici = sellerId;
@@ -3695,6 +3698,7 @@ public:
         istekKanali = channel;
         istekSuzgecleri = filters;
         istekSebepleri = reasons;
+        istekMense = origin;
         ++istekSayisi;
 
         // GECİKMELİ KİP: yanıt hemen dönmüyor, kuyruğa giriyor. Test
@@ -8026,6 +8030,53 @@ void EkranTestleri::pazaryeriUrunleriSebepSuzgeciDuzListedeYerinde()
     QVERIFY2(konum.y() > 40,
              qPrintable(QString("sebep düğmesi sayfanın tepesinde: %1, %2")
                             .arg(konum.x()).arg(konum.y())));
+
+    delete sayfa;
+    delete api;
+}
+
+// MENŞE SEGMENTLERİ: SAYILAR SUNUCUDAN, SEÇİM origin GÖNDERİYOR.
+//
+// Toplam İlanlar / Firma Ürünleri / Dropshipping. Üç sayı sunucunun
+// `origin_counts` alanından geliyor; bir segment seçilince istek o
+// menşeyle (origin=firma/dropshipping) gidiyor ve liste daralıyor.
+void EkranTestleri::pazaryeriUrunleriMenseSegmentleri()
+{
+    auto *api = pazaryeriApisi();
+    auto *sayfa = pazaryeriSayfasi(api);
+
+    QJsonObject yanit;
+    yanit["filters"] = QJsonArray{kovaGrubu("durum", "", "", dortKova())};
+    yanit["listings"] = QJsonArray{
+        ilanKaydi("1", QString::fromUtf8("Mama tabağı"), false)};
+    yanit["page"] = ilanSayfaBilgisi(7709);
+    QJsonObject oc; oc["all"]=7709; oc["firma"]=196; oc["dropshipping"]=7513;
+    yanit["origin_counts"] = oc;
+    api->ilanYaniti = yanit;
+    sayfayiCiz(sayfa, yanit);
+
+    const QVector<QAbstractButton *> seg = sayfa->menseSegmentleri();
+    QCOMPARE(seg.size(), 3);
+    QVERIFY2(seg[0]->text().contains("7709"),
+             qPrintable("toplam: " + seg[0]->text()));
+    QVERIFY2(seg[1]->text().contains("196"),
+             qPrintable("firma: " + seg[1]->text()));
+    QVERIFY2(seg[2]->text().contains("7513"),
+             qPrintable("dropshipping: " + seg[2]->text()));
+
+    // VARSAYILAN TÜMÜ: istek menşesiz gidiyor.
+    QCOMPARE(api->istekMense, QString());
+
+    // FİRMA SEÇİLİNCE origin=firma GİDİYOR.
+    seg[1]->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(api->istekMense, QString("firma"));
+
+    // SATICI DEĞİŞİNCE MENŞE SIFIRLANIYOR (Toplam'a dönüyor).
+    sayfa->saticiSec("f1");
+    QCoreApplication::processEvents();
+    QCOMPARE(api->istekMense, QString());
+    QVERIFY2(seg[0]->isChecked(), "satıcı değişince Toplam seçili değil");
 
     delete sayfa;
     delete api;

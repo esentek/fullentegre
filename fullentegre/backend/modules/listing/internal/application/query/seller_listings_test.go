@@ -20,6 +20,7 @@ import (
 	"fullentegre/modules/listing/internal/application/query"
 	"fullentegre/modules/listing/internal/domain"
 	"fullentegre/modules/listing/internal/infrastructure/channel"
+	"fullentegre/pkg/apperr"
 )
 
 const (
@@ -607,6 +608,111 @@ func TestKanalsizSorguSuzgecGrubuVermiyor(t *testing.T) {
 	// İLANLAR YİNE DÖNÜYOR: liste kanalsız da çalışıyor.
 	if len(out.Listings) != 1 {
 		t.Errorf("ilan sayısı %d, 1 bekleniyordu", len(out.Listings))
+	}
+}
+
+// ── Menşe (firma / dropshipping) ──────────────────────────────────────
+
+// MENŞE SÜZGECİ KOVA SAYILARINI VE LİSTEYİ DARALTIYOR, MENŞE SAYILARINI
+// DEĞİL.
+//
+// Kullanıcı "Firma"yı seçtiğinde kovalar yalnız firma ürünlerini
+// saymalı; ama üç menşe düğmesinin sayısı tam dağılımı göstermeye devam
+// etmeli, yoksa kullanıcı "Dropshipping"e geri dönemezdi.
+func TestMenseSuzgeciKovalariDaraltiyor(t *testing.T) {
+	h := magazaKurulumu([]domain.ChannelPublication{
+		yayin("trendyol", "onSale", "yt_1", 5),  // dropshipping
+		yayin("trendyol", "onSale", "ttt_2", 5), // dropshipping
+		yayin("trendyol", "onSale", "KKP-3", 5), // firma
+	}, nil, nil, nil)
+
+	// MENŞE = FİRMA.
+	firma, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+			Origin:          application.ListingOriginFirma,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+	if firma.Page.Total != 1 {
+		t.Errorf("firma listesi %d, 1 bekleniyordu", firma.Page.Total)
+	}
+	aktif := kovaBul(t, firma.Filters[0].Items,
+		application.ListingGroupActive)
+	if aktif.Count != 1 {
+		t.Errorf("firma menşesinde aktif kovası %d, 1 bekleniyordu",
+			aktif.Count)
+	}
+	// MENŞE SAYILARI SÜZGEÇTEN ETKİLENMİYOR: tam dağılım.
+	if firma.OriginCounts.All != 3 || firma.OriginCounts.Firma != 1 ||
+		firma.OriginCounts.Dropshipping != 2 {
+		t.Errorf("menşe sayıları %+v, {all:3 firma:1 dropshipping:2} "+
+			"bekleniyordu", firma.OriginCounts)
+	}
+
+	// MENŞE = DROPSHIPPING.
+	drop, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+			Origin:          application.ListingOriginDropshipping,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+	if drop.Page.Total != 2 {
+		t.Errorf("dropshipping listesi %d, 2 bekleniyordu", drop.Page.Total)
+	}
+	if daktif := kovaBul(t, drop.Filters[0].Items,
+		application.ListingGroupActive); daktif.Count != 2 {
+		t.Errorf("dropshipping menşesinde aktif kovası %d, 2 bekleniyordu",
+			daktif.Count)
+	}
+}
+
+// VARSAYILAN MENŞE TÜMÜ: boş origin bütün ilanları getiriyor ve üç sayı
+// tam dağılımı veriyor.
+func TestMensesizSorguTumIlanlariGetiriyor(t *testing.T) {
+	h := magazaKurulumu([]domain.ChannelPublication{
+		yayin("trendyol", "onSale", "yt_1", 5),  // dropshipping
+		yayin("trendyol", "onSale", "KKP-2", 5), // firma
+	}, nil, nil, nil)
+
+	out, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+	if out.Page.Total != 2 {
+		t.Errorf("ilan sayısı %d, 2 bekleniyordu", out.Page.Total)
+	}
+	if out.OriginCounts.All != 2 || out.OriginCounts.Firma != 1 ||
+		out.OriginCounts.Dropshipping != 1 {
+		t.Errorf("menşe sayıları %+v, {all:2 firma:1 dropshipping:1} "+
+			"bekleniyordu", out.OriginCounts)
+	}
+}
+
+// GEÇERSİZ MENŞE DEĞERİ 400 (apperr.Invalid).
+func TestGecersizMenseDegeri(t *testing.T) {
+	h := magazaKurulumu(nil, nil, nil, nil)
+
+	_, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef, Origin: "baska",
+		})
+	if err == nil {
+		t.Fatal("geçersiz menşe değeriyle sorgu çalıştı")
+	}
+	if apperr.CodeOf(err) != "listing.origin_invalid" {
+		t.Errorf("hata kodu %q, listing.origin_invalid bekleniyordu",
+			apperr.CodeOf(err))
 	}
 }
 

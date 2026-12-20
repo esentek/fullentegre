@@ -107,6 +107,11 @@ public:
     QLabel *baslikYazisi() const { return m_baslik; }
     QLabel *bagYazisi() const { return m_bagYazi; }
     QLabel *toplamYazisi() const { return m_toplamYazi; }
+
+    // menseSegmentleri, [Toplam, Firma, Dropshipping] segment düğmeleri.
+    // Gövde .cpp'de: QPushButton burada yalnız ileri bildirimli, üst
+    // sınıfa dönüşüm tam tanım istiyor.
+    QVector<QAbstractButton *> menseSegmentleri() const;
     QLabel *varyantYazisi() const { return m_varyantYazi; }
     QLineEdit *aramaKutusu() const { return m_arama; }
 
@@ -214,6 +219,10 @@ private:
     void araYuzuKur();
     QWidget *kenarKur();
     QWidget *suzgecKartiKur();
+    QPushButton *menseSegKur(const QString &etiket, const QString &kod);
+    void menseSec(const QString &kod);
+    void menseSayilariniYaz(int tumu, int firma, int dropshipping);
+    void yuklemeDurumunuGoster();
     void tabloKur();
 
     // kolonlariOlc, yalnız pencere taşıyan kolonların genişliğini ölçer.
@@ -227,6 +236,7 @@ private:
 
     // tabloyuSigdir, kolonların toplamını görünen alana oturtur.
     void tabloyuSigdir();
+    void tabloYuksekligiOturt();
 
     void kaynaklariYukle();
     void kanallariCiz();
@@ -292,6 +302,10 @@ private:
     QString m_magazaId;   // seçili satıcı — isteğe `target_partner_id`
     QString m_magazaAdi;
 
+    // m_origin, menşe segmenti: "" (tümü) · "firma" · "dropshipping".
+    // İsteğe `origin` olarak gidiyor; satıcı/pazaryeri değişince "" olur.
+    QString m_origin;
+
     // m_firmaId, kurulumun sahibi firma — isteğe `seller_id`.
     //
     // MAĞAZA KİMLİĞİYLE KARIŞTIRILMIYOR: kayıt sahipliği her zaman
@@ -310,6 +324,18 @@ private:
     QHBoxLayout *m_kutuSerit = nullptr;
 
     QLabel    *m_baslik = nullptr;
+
+    // MENŞE SEGMENTLERİ: Toplam İlanlar / Firma Ürünleri / Dropshipping.
+    // Her biri kendi sayısını gösteriyor; biri seçilince kovalar o
+    // menşeye göre daralıyor.
+    QButtonGroup *m_menseGrubu = nullptr;
+    QPushButton  *m_segTumu = nullptr;
+    QPushButton  *m_segFirma = nullptr;
+    QPushButton  *m_segDrop = nullptr;
+
+    // m_toplamYazi ARTIK GÖRÜNMÜYOR: toplam sayı "Toplam İlanlar"
+    // segmentinde. Sayfa toplamını (seçili menşeye göre) hâlâ tutuyor,
+    // ekran testi oradan okuyor.
     QLabel    *m_toplamYazi = nullptr;
     QLabel    *m_varyantYazi = nullptr;
     QLabel    *m_bagYazi = nullptr;

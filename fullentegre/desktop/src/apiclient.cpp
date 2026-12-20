@@ -1416,7 +1416,8 @@ void ApiClient::listSellerListings(
     const QString &channel,
     const QList<QPair<QString, QString>> &filters,
     const QStringList &reasons,
-    const QString &search, int limit, int offset,
+    const QString &search, const QString &origin,
+    int limit, int offset,
     std::function<void(bool, QJsonObject)> callback)
 {
     // SELLER_ID HER ZAMAN GİDİYOR: kayıt sahipliği onunla doğrulanıyor
@@ -1443,6 +1444,8 @@ void ApiClient::listSellerListings(
         yol += "&reason=" + enc(sebep);
     }
     if (!search.isEmpty())       yol += "&search=" + enc(search);
+    // MENŞE SÜZGECİ: firma / dropshipping. Boşsa gönderilmiyor (tümü).
+    if (!origin.isEmpty())       yol += "&origin=" + enc(origin);
 
     yol += "&limit=" + QString::number(limit)
          + "&offset=" + QString::number(offset);

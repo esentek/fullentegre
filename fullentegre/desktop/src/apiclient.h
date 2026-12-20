@@ -375,7 +375,8 @@ public:
         const QString &channel,
         const QList<QPair<QString, QString>> &filters,
         const QStringList &reasons,
-        const QString &search, int limit, int offset,
+        const QString &search, const QString &origin,
+        int limit, int offset,
         std::function<void(bool ok, QJsonObject data)> callback);
 
     // listChannelStores, ilan Ã§ekilebilen pazaryerlerini ve her

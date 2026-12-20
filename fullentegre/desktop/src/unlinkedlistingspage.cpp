@@ -22,6 +22,8 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -503,6 +505,18 @@ void UnlinkedListingsPage::araYuzuKur()
             border-radius:14px;
         }
         #toplamYazi  { color:#0F172A; font-size:14px; font-weight:800; }
+        /* MENŞE SEGMENTLERİ: Toplam / Firma / Dropshipping. Seçili
+           olan dolgulu, ötekiler çerçeveli. */
+        #menseSeg {
+            background:#F4F6F9; color:#475569;
+            border:1px solid #E4EAF2; border-radius:10px;
+            padding:7px 16px; font-size:13px; font-weight:700;
+        }
+        #menseSeg:hover { background:#EDF1F7; color:#334155; }
+        #menseSeg:checked {
+            background:#17365C; color:#FFFFFF;
+            border:1px solid #17365C;
+        }
         #varyantYazi { color:#64748B; font-size:12px; font-weight:600; }
         #bagYazi     { color:#64748B; font-size:12px; font-weight:600; }
 
@@ -689,7 +703,7 @@ void UnlinkedListingsPage::araYuzuKur()
     gLay->addWidget(suzgecKartiKur());
 
     tabloKur();
-    gLay->addWidget(m_tablo, 1);
+    gLay->addWidget(m_tablo);
 
     m_bos = new QLabel;
     m_bos->setObjectName("listeBos");
@@ -698,7 +712,8 @@ void UnlinkedListingsPage::araYuzuKur()
     m_bos->hide();
     // BOŞ DURUM ARTAN YERİ ALIYOR: tablo gizlenince artan yer üstteki
     // etiketlere dağılıyor ve başlık ekranın ortasına kayıyordu.
-    gLay->addWidget(m_bos, 1);
+    m_bos->setMinimumHeight(220);
+    gLay->addWidget(m_bos);
 
     // HATA LİSTE ALANINDA DURUYOR, kovaların yerine geçmiyor: süzgeçler
     // ve satıcı seçimi hata varken de çalışmaya devam ediyor.
@@ -707,7 +722,8 @@ void UnlinkedListingsPage::araYuzuKur()
     m_hata->setAlignment(Qt::AlignCenter);
     m_hata->setWordWrap(true);
     m_hata->hide();
-    gLay->addWidget(m_hata, 1);
+    m_hata->setMinimumHeight(220);
+    gLay->addWidget(m_hata);
 
     // ── Sayfanın altındaki not ──
     //
@@ -752,7 +768,20 @@ void UnlinkedListingsPage::araYuzuKur()
         gLay->addLayout(serit);
     }
 
-    sagLay->addWidget(govde, 1);
+    // KISA İÇERİK ÜSTTE KALIYOR: liste azsa gövde görünen alandan
+    // kısa, alttaki esnek boşluk onu yukarı yaslıyor.
+    gLay->addStretch(1);
+
+    // SAYFANIN KENDİSİ KAYIYOR: gövde bir QScrollArea'nın içinde.
+    // Sekme şeridi (üstte) ve kenar (solda) sabit kalıyor; yalnız
+    // içerik kayıyor.
+    auto *kaydir = new QScrollArea;
+    kaydir->setObjectName("sayfaKaydir");
+    kaydir->setWidget(govde);
+    kaydir->setWidgetResizable(true);
+    kaydir->setFrameShape(QFrame::NoFrame);
+    kaydir->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    sagLay->addWidget(kaydir, 1);
     kok->addWidget(sag, 1);
 
     // YENİDEN YÜKLEME GECİKMEYLE: rozet ve onay kutusu kendi sinyalinin
@@ -810,15 +839,35 @@ QWidget *UnlinkedListingsPage::suzgecKartiKur()
     lay->setContentsMargins(16, 12, 16, 12);
     lay->setSpacing(10);
 
-    // ── Üst sıra: sayaçlar, etiketsiz grupların rozetleri, arama ──
+    // GÖRÜNMEYEN TOPLAM: toplam sayı "Toplam İlanlar" segmentinde
+    // yazıyor; bu etiket yalnız sayfa toplamını (ekran testi için)
+    // tutuyor, yerleşime eklenmiyor.
+    m_toplamYazi = new QLabel(QString::fromUtf8("0 ilan"), kart);
+    m_toplamYazi->setObjectName("toplamYazi");
+    m_toplamYazi->hide();
+
+    // ── 1. SIRA: MENŞE SEGMENTLERİ + ARAMA ──
+    //
+    // Toplam İlanlar / Firma Ürünleri / Dropshipping. Her biri kendi
+    // sayısını gösteriyor; biri seçilince alttaki kovalar ve liste o
+    // menşeye göre daralıyor. "Firma" = barkodda yt/ty/tt geçmeyen
+    // kendi ürünlerimiz, "Dropshipping" = geçenler (sunucu ayırıyor).
     {
         auto *ust = new QHBoxLayout;
-        ust->setSpacing(10);
+        ust->setSpacing(8);
 
-        m_toplamYazi = new QLabel(QString::fromUtf8("0 ilan"));
-        m_toplamYazi->setObjectName("toplamYazi");
-        m_toplamYazi->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-        ust->addWidget(m_toplamYazi, 0, Qt::AlignTop);
+        m_menseGrubu = new QButtonGroup(this);
+        m_menseGrubu->setExclusive(true);
+        m_segTumu = menseSegKur(QString::fromUtf8("Toplam İlanlar"), "");
+        m_segFirma = menseSegKur(QString::fromUtf8("Firma Ürünleri"),
+                                 "firma");
+        m_segDrop = menseSegKur(QString::fromUtf8("Dropshipping"),
+                                "dropshipping");
+        m_segTumu->setChecked(true);
+        ust->addWidget(m_segTumu);
+        ust->addWidget(m_segFirma);
+        ust->addWidget(m_segDrop);
+        ust->addStretch(1);
 
         // VARYANT SAYACI BOŞSA HİÇ YAZILMIYOR: her pazaryeri bu sayıyı
         // vermiyor ve "0 varyantlı" yazmak yanlış bilgi olurdu.
@@ -826,11 +875,7 @@ QWidget *UnlinkedListingsPage::suzgecKartiKur()
         m_varyantYazi->setObjectName("varyantYazi");
         m_varyantYazi->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         m_varyantYazi->hide();
-        ust->addWidget(m_varyantYazi, 0, Qt::AlignTop);
-
-        m_ustSerit = new QHBoxLayout;
-        m_ustSerit->setSpacing(8);
-        ust->addLayout(m_ustSerit, 1);
+        ust->addWidget(m_varyantYazi, 0, Qt::AlignVCenter);
 
         m_arama = new QLineEdit;
         m_arama->setObjectName("filtreKutu");
@@ -843,7 +888,7 @@ QWidget *UnlinkedListingsPage::suzgecKartiKur()
         m_arama->setClearButtonEnabled(true);
         m_arama->setMinimumWidth(190);
         m_arama->setMaximumWidth(330);
-        ust->addWidget(m_arama, 0, Qt::AlignTop);
+        ust->addWidget(m_arama, 0, Qt::AlignVCenter);
 
         // Her harfte istek atılmıyor: yazma durduktan 350 ms sonra tek
         // istek.
@@ -859,6 +904,14 @@ QWidget *UnlinkedListingsPage::suzgecKartiKur()
 
         lay->addLayout(ust);
     }
+
+    // ── 2. SIRA: KOVA ROZETLERİ (etiketsiz gruplar) ──
+    //
+    // Aktif / Onay Sürecindeki / Pasif ve alt kırılımları. Seçili
+    // menşeye göre sayıları değişiyor.
+    m_ustSerit = new QHBoxLayout;
+    m_ustSerit->setSpacing(8);
+    lay->addLayout(m_ustSerit);
 
     // ── Etiketli grupların kutuları ──
     m_kutuSerit = new QHBoxLayout;
@@ -921,6 +974,14 @@ void UnlinkedListingsPage::tabloKur()
         QString::fromUtf8("PAZARYERİ İŞLEMLERİ"),
     });
     m_tablo->verticalHeader()->setVisible(false);
+    // TABLO KENDİ İÇİNDE DİKEY KAYMIYOR: sayfanın tamamı kayıyor
+    // (aşağıdaki QScrollArea). Tablo içeriği kadar uzuyor; yüksekliği
+    // tabloYuksekligiOturt() satırların toplamından hesaplıyor. Tablo
+    // içinde ayrı bir kaydırma çubuğu olması "sayfa içinde sayfa" gibi
+    // duruyordu ve kullanıcı uzun listeyi küçük bir pencereden
+    // kaydırmak zorunda kalıyordu.
+    m_tablo->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_tablo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_tablo->setEditTriggers(QAbstractItemView::NoEditTriggers);
     // SATIR SEÇİMİ YOK: satırda düğme var ve seçim rengi düğmeyi
     // okunmaz yapıyor.
@@ -1179,6 +1240,11 @@ void UnlinkedListingsPage::kanallariCiz()
     }
 
     baslikTazele();
+    // MENŞE SIFIRLANIYOR: pazaryeri/satıcı değişince segment "Toplam
+    // İlanlar"a dönüyor; her pazaryerinin kendi dağılımı var.
+    m_origin.clear();
+    if (m_segTumu) m_segTumu->setChecked(true);
+    yuklemeDurumunuGoster();
     m_offset = 0;
     ilanlariYukle();
 }
@@ -1222,6 +1288,11 @@ void UnlinkedListingsPage::pazaryeriSec(const QString &kanal)
     }
 
     baslikTazele();
+    // MENŞE SIFIRLANIYOR: pazaryeri/satıcı değişince segment "Toplam
+    // İlanlar"a dönüyor; her pazaryerinin kendi dağılımı var.
+    m_origin.clear();
+    if (m_segTumu) m_segTumu->setChecked(true);
+    yuklemeDurumunuGoster();
     m_offset = 0;
     ilanlariYukle();
 }
@@ -1634,6 +1705,74 @@ void UnlinkedListingsPage::bilgiyiAc(QWidget *capa, const QString &baslik,
 // Liste
 // ─────────────────────────────────────────────────────────────────────
 
+// menseSegmentleri, üç segment düğmesini verir (ekran testi için).
+QVector<QAbstractButton *> UnlinkedListingsPage::menseSegmentleri() const
+{
+    QVector<QAbstractButton *> v;
+    v << m_segTumu << m_segFirma << m_segDrop;
+    return v;
+}
+
+// menseSegKur, bir menşe segment düğmesi kurar.
+QPushButton *UnlinkedListingsPage::menseSegKur(const QString &etiket,
+                                               const QString &kod)
+{
+    auto *b = new QPushButton(etiket);
+    b->setObjectName("menseSeg");
+    b->setCheckable(true);
+    b->setCursor(Qt::PointingHandCursor);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    // ETİKET PROPERTY'DE: sayı güncellenince "Firma Ürünleri" adını
+    // yeniden kurmak için saklanıyor.
+    b->setProperty("etiket", etiket);
+    m_menseGrubu->addButton(b);
+    connect(b, &QPushButton::clicked, this, [this, kod] { menseSec(kod); });
+    return b;
+}
+
+// menseSec, bir menşe segmenti seçer ve listeyi o menşeye göre yükler.
+void UnlinkedListingsPage::menseSec(const QString &kod)
+{
+    if (kod == m_origin) return;
+    m_origin = kod;
+    m_offset = 0;
+    ilanlariYukle();
+}
+
+// menseSayilariniYaz, üç segmentin yanındaki sayıları yazar.
+void UnlinkedListingsPage::menseSayilariniYaz(int tumu, int firma,
+                                              int dropshipping)
+{
+    auto yaz = [](QPushButton *b, int n) {
+        if (!b) return;
+        b->setText(QString::fromUtf8("%1  %2")
+                       .arg(b->property("etiket").toString())
+                       .arg(n));
+    };
+    yaz(m_segTumu, tumu);
+    yaz(m_segFirma, firma);
+    yaz(m_segDrop, dropshipping);
+}
+
+// yuklemeDurumunuGoster, pazaryeri/satıcı değişince eski veriyi anında
+// temizler. Yeni sayılar gelene kadar segmentler sayısız ad gösteriyor,
+// tablo boş; böylece eski pazaryerinin "7709" sayısı ekranda asılı
+// kalmıyor (kullanıcının gördüğü kasma buydu).
+void UnlinkedListingsPage::yuklemeDurumunuGoster()
+{
+    auto sade = [](QPushButton *b) {
+        if (b) b->setText(b->property("etiket").toString());
+    };
+    sade(m_segTumu);
+    sade(m_segFirma);
+    sade(m_segDrop);
+    if (m_tablo) {
+        m_tablo->setRowCount(0);
+        tabloYuksekligiOturt();
+    }
+}
+
 void UnlinkedListingsPage::ilanlariYukle()
 {
     if (!m_api) return;
@@ -1689,7 +1828,7 @@ void UnlinkedListingsPage::ilanlariYukle()
 
     m_api->listSellerListings(
         m_firmaId, m_magazaId, m_kanal, secimListesi(), secilenSebepler(),
-        m_arama ? m_arama->text().trimmed() : QString(),
+        m_arama ? m_arama->text().trimmed() : QString(), m_origin,
         m_sayfaBoyu, m_offset,
         [this, istek, kendim = QPointer<UnlinkedListingsPage>(this)]
         (bool ok, QJsonObject veri) {
@@ -1725,6 +1864,18 @@ void UnlinkedListingsPage::ilanlariCiz(const QJsonObject &yanit)
     m_toplam = sayfa["total"].toInt();
     if (sayfa["limit"].toInt() > 0) m_sayfaBoyu = sayfa["limit"].toInt();
     m_toplamYazi->setText(QString::fromUtf8("%1 ilan").arg(m_toplam));
+
+    // MENŞE SEGMENT SAYILARI SUNUCUDAN: all / firma / dropshipping.
+    // Segment seçimi bu üç sayıyı DEĞİŞTİRMİYOR (sunucu süzgeçten önce
+    // sayıyor), kullanıcı segmentler arası serbest geçebiliyor. Yanıtta
+    // yoksa (hata) Toplam segmentine sayfa toplamı yazılıyor.
+    const QJsonObject oc = yanit["origin_counts"].toObject();
+    if (!oc.isEmpty()) {
+        menseSayilariniYaz(oc["all"].toInt(), oc["firma"].toInt(),
+                           oc["dropshipping"].toInt());
+    } else {
+        menseSayilariniYaz(m_toplam, 0, 0);
+    }
 
     // VARYANT SAYACI YALNIZ GELİRSE: her pazaryeri bu sayıyı vermiyor
     // ve "0 varyantlı" yazmak yanlış bilgi olurdu.
@@ -1920,6 +2071,33 @@ void UnlinkedListingsPage::kolonlariOlc()
     }
 
     tabloyuSigdir();
+    tabloYuksekligiOturt();
+}
+
+// tabloYuksekligiOturt, tabloyu satırlarının toplamı kadar uzatır.
+//
+// TABLO DİKEY KAYMIYOR; onun yerine sayfa kayıyor (QScrollArea). Bunun
+// için tablonun yüksekliği başlık + görünen satırların toplamı +
+// çerçeve olarak sabitleniyor. Hesaplanmazsa tablo varsayılan kısa
+// boyunda kalıp kendi iç kaydırma çubuğunu geri getiriyordu.
+void UnlinkedListingsPage::tabloYuksekligiOturt()
+{
+    if (!m_tablo) return;
+
+    int y = 2 * m_tablo->frameWidth();
+    if (auto *h = m_tablo->horizontalHeader()) {
+        y += h->height();
+    }
+    for (int s = 0; s < m_tablo->rowCount(); ++s) {
+        y += m_tablo->rowHeight(s);
+    }
+    // YATAY KAYDIRMA ÇUBUĞU GÖRÜNÜRSE payı da ekleniyor; yoksa son
+    // satır onun altında yarım kalıyordu.
+    if (auto *yk = m_tablo->horizontalScrollBar();
+        yk && yk->isVisible()) {
+        y += yk->height();
+    }
+    m_tablo->setFixedHeight(y);
 }
 
 // tabloyuSigdir, kolonların toplamını görünen alana oturtur.

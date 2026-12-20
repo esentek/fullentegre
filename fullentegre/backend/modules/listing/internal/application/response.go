@@ -90,6 +90,23 @@ type SellerListingsPageResponse struct {
 	// "varyantsız" değil, "bilinmiyor" durumu var.
 	VariantCount int `json:"variant_count"`
 
+	// OriginCounts, mağazanın MENŞE dağılımı: firma / dropshipping.
+	//
+	// EKRANDAKİ ÜÇ DÜĞMENİN ETİKETİ: "Tümü · Firma · Dropshipping"
+	// düğmeleri bu üç sayıyı yazıyor ve kullanıcı ek bir istek atmadan
+	// her menşede kaç ilan olduğunu görüyor.
+	//
+	// SÜZGEÇLERDEN ÖNCE SAYILIYOR: menşe seçimi, kova/sebep seçimi ya da
+	// menşe süzgeci bu üç sayıyı DEĞİŞTİRMİYOR — yoksa bir düğmeye
+	// basınca ötekinin sayısı düşer, kullanıcı geri dönemezdi.
+	//
+	// ARAMA KUTUSU DARALTIYOR: sayım, kova sayılarıyla (`filters`) AYNI
+	// küme üzerinden yapılıyor — arama SQL'de uygulanmış, ama
+	// kova/sebep/menşe süzgeci uygulanmamış. Arama aktifse üç sayı da
+	// arama sonucuna iniyor; böylece `all`, o an `filters`'ın saydığı
+	// tabanla hep aynı kümeyi gösteriyor.
+	OriginCounts SellerListingsOriginCounts `json:"origin_counts"`
+
 	Page Page `json:"page"`
 
 	// Error, SON ÇEKME TURUNUN ham hata metni. Boş = sorun yok.
@@ -108,6 +125,22 @@ type SellerListingsPageResponse struct {
 	// kalıyor. Silinseydi geçici bir jeton hatası kullanıcının bütün
 	// listesini süpürürdü.
 	Error string `json:"error,omitempty"`
+}
+
+// SellerListingsOriginCounts, mağazadaki ilanların menşe dağılımı.
+//
+// All = Firma + Dropshipping her zaman: her ilan tam bir menşeye
+// düşüyor (işaret taşıyan dropshipping, taşımayan firma) ve ikisinin
+// dışında üçüncü bir kova yok.
+type SellerListingsOriginCounts struct {
+	// All, bütün ilanlar (menşe süzgeci uygulanmadan).
+	All int `json:"all"`
+
+	// Firma, firmanın kendi ürünü olan ilanlar.
+	Firma int `json:"firma"`
+
+	// Dropshipping, dropshipping ilanları.
+	Dropshipping int `json:"dropshipping"`
 }
 
 // SellerListingView, mağaza listesindeki bir ilan satırı.

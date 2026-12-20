@@ -4095,6 +4095,16 @@ paths:
           in: query
           schema: { type: string }
           description: Ilan basliginda, satici kodunda ve barkodda arama.
+        - name: origin
+          in: query
+          schema: { type: string, enum: ["", firma, dropshipping] }
+          description: >-
+            MENSE suzgeci: bos (tumu) · firma · dropshipping. Suzgec
+            gruplarindan bagimsiz ayri bir eksen — secilince kovalar,
+            sebepler, satir listesi ve sayfa toplami o mense icinde
+            sayiliyor. Ayrim kurali: satici kodu VEYA barkod "yt"/"ty"/
+            "tt" parcasini (buyuk-kucuk harf gozetmeden) tasiyorsa
+            dropshipping, yoksa firma. Tanimsiz deger 400 doner.
         - name: status_group
           in: query
           schema: { type: string, enum: [aktif, onay, pasif] }
@@ -5146,6 +5156,8 @@ components:
             Kac ilanin COK VARYANTLI bir urune bagli oldugu ("113 ilan
             · 2 varyantli"). Baglanmamis ilan sayilmiyor: bizde urunu
             yok, yani varyant sayisi da yok.
+        origin_counts:
+          $ref: "#/components/schemas/SellerListingsOriginCounts"
         page:
           $ref: "#/components/schemas/CatalogPage"
         error:
@@ -5163,6 +5175,25 @@ components:
 
             BASARISIZ TUR ILANLARI SILMIYOR: cekilmis kayitlar
             yerinde kaliyor.
+
+    SellerListingsOriginCounts:
+      type: object
+      description: >-
+        Magazanin MENSE dagilimi. Ekrandaki uc dugmenin (Tumu · Firma ·
+        Dropshipping) etiketi. SUZGECLERDEN ONCE sayiliyor: mense,
+        kova/sebep ya da mense suzgeci bu sayilari degistirmiyor. Arama
+        kutusu daraltabiliyor — `all` her zaman `filters`'in o an saydigi
+        tabanla ayni kumeyi gosteriyor. all = firma + dropshipping.
+      properties:
+        all:
+          type: integer
+          description: Butun ilanlar (mense suzgeci uygulanmadan).
+        firma:
+          type: integer
+          description: Firmanin kendi urunu olan ilanlar.
+        dropshipping:
+          type: integer
+          description: Dropshipping ilanlari.
 
     ListingFilterGroupView:
       type: object

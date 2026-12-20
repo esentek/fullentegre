@@ -74,6 +74,17 @@ func ErrNoMarketplaceConnection(marketplace string) error {
 		"bu pazaryeri için doğrulanmış bağlantı yok: "+marketplace)
 }
 
+// ErrOriginInvalid, menşe (firma / dropshipping) süzgecine tanınmayan
+// bir değer verildiğinde döner.
+//
+// GEÇERLİ DEĞERLER: "" (tümü), "firma", "dropshipping". Tanınmayan
+// değer sessizce "tümü" gibi davransaydı kullanıcı yanlış süzgeçle
+// doğru sonuç gördüğünü sanırdı.
+func ErrOriginInvalid(value string) error {
+	return apperr.Invalid("listing.origin_invalid",
+		"geçersiz menşe süzgeci değeri: "+value)
+}
+
 // ErrOwnerRequired, satıcı kimliği olmadan kayıt kurulmaya ya da okunmaya
 // çalışıldığında döner (ADR-0036: hiçbir sorgu yalnız id ile çalışmaz).
 func ErrOwnerRequired() error {

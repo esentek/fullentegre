@@ -59,6 +59,22 @@ type ListSellerListingsRequest struct {
 	// Search, ilan başlığında, satıcı kodunda ve barkodda arama.
 	Search string `query:"search"`
 
+	// Origin, MENŞE süzgeci (`&origin=...`): "" (tümü) · "firma" ·
+	// "dropshipping".
+	//
+	// SÜZGEÇ GRUPLARINDAN BAĞIMSIZ YENİ BİR EKSEN: kullanıcı önce
+	// menşeyi seçiyor, sonra kovalar, sebepler, satır listesi ve sayfa
+	// toplamı O MENŞE İÇİNDE sayılıyor. Boş = bütün ilanlar
+	// (varsayılan); masaüstü güncellenene kadar eski davranış korunuyor.
+	//
+	// GEÇERSİZ DEĞER 400: tanınmayan bir menşe `domain.ErrOriginInvalid`
+	// ile reddediliyor.
+	//
+	// AYRIM KURALI application.ListingOrigin'de: satıcı kodu ya da
+	// barkod "yt"/"ty"/"tt" parçasını taşıyorsa dropshipping, yoksa
+	// firma.
+	Origin string `query:"origin"`
+
 	Limit  int `query:"limit"`
 	Offset int `query:"offset"`
 
@@ -140,6 +156,11 @@ func (h *ListSellerListingsHandler) Handle(ctx context.Context,
 		return nil, domain.ErrOwnerRequired()
 	}
 
+	origin := strings.TrimSpace(req.Origin)
+	if !validOrigin(origin) {
+		return nil, domain.ErrOriginInvalid(req.Origin)
+	}
+
 	channel := strings.TrimSpace(req.Channel)
 	partnerID := strings.TrimSpace(req.TargetPartnerID)
 	search := strings.TrimSpace(req.Search)
@@ -172,6 +193,18 @@ func (h *ListSellerListingsHandler) Handle(ctx context.Context,
 		Filters:         []application.ListingFilterGroupView{},
 		Reasons:         []application.ListingReasonCount{},
 	}
+
+	// MENŞE SAYILARI BÜTÜN SÜZGEÇLERDEN ÖNCE: üç menşe düğmesinin
+	// (Tümü · Firma · Dropshipping) etiketi. Menşe süzgeci de dahil
+	// hiçbir süzgeç uygulanmadan, mağazanın tamamı üzerinden sayılıyor;
+	// yalnız arama (SQL'de) daraltmış olabilir.
+	out.OriginCounts = originCounts(rows)
+
+	// MENŞE SÜZGECİ KOVA/SEBEP SAYIMINDAN VE SAYFALAMADAN ÖNCE: kullanıcı
+	// "Firma"yı seçtiğinde kovalar, sebepler, satır listesi ve sayfa
+	// toplamı yalnız firma ürünlerini gösteriyor. Boş seçim bütün
+	// satırları geçiriyor (varsayılan = tümü).
+	rows = filterByOrigin(rows, origin)
 
 	// SÜZGEÇ GRUPLARI VE SAYILARI, SÜZGEÇ UYGULANMADAN ÖNCE
 	// SAYILIYOR: kullanıcı "Tükenenler"i seçtiğinde öteki kovaların
@@ -433,6 +466,63 @@ func filterByStatusFields(rows []sellerListingRow,
 		out = append(out, r)
 	}
 	return out
+}
+
+// validOrigin, menşe süzgeci değerinin geçerli olup olmadığını söyler.
+//
+// BOŞ GEÇERLİ: varsayılan "tümü" demek. Ötekiler application
+// paketindeki menşe sabitleri.
+func validOrigin(origin string) bool {
+	switch strings.TrimSpace(origin) {
+	case "", application.ListingOriginFirma,
+		application.ListingOriginDropshipping:
+		return true
+	}
+	return false
+}
+
+// filterByOrigin, satırları seçilen menşeye (firma / dropshipping)
+// indirir.
+//
+// BOŞ SEÇİM BÜTÜN SATIRLAR: varsayılan "tümü" ve liste olduğu gibi
+// geçiyor — masaüstü menşeyi göndermeden de eski davranışı görüyor.
+//
+// AYRIM TEK YERDE: her satırın menşei application.ListingOrigin ile,
+// satıcı kodu ve barkoddan hesaplanıyor.
+func filterByOrigin(rows []sellerListingRow,
+	origin string) []sellerListingRow {
+
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return rows
+	}
+	out := make([]sellerListingRow, 0, len(rows))
+	for _, r := range rows {
+		if application.ListingOrigin(r.merchantSKU, r.barcode) == origin {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// originCounts, kümenin menşe dağılımını sayar.
+//
+// SÜZGEÇLER UYGULANMADAN ÖNCEKİ KÜME ÜZERİNDEN ÇAĞRILIYOR: üç menşe
+// düğmesinin etiketi, menşe seçiminden bağımsız olarak tam dağılımı
+// göstermek zorunda.
+func originCounts(
+	rows []sellerListingRow) application.SellerListingsOriginCounts {
+
+	counts := application.SellerListingsOriginCounts{All: len(rows)}
+	for _, r := range rows {
+		if application.ListingOrigin(r.merchantSKU, r.barcode) ==
+			application.ListingOriginDropshipping {
+			counts.Dropshipping++
+		} else {
+			counts.Firma++
+		}
+	}
+	return counts
 }
 
 // filterByReasons, sebep seçimlerini uygular.
