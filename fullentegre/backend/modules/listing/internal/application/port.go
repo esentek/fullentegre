@@ -634,6 +634,40 @@ type ChannelListingCatalog interface {
 		yield func(ChannelListingRecord) error) error
 }
 
+// ChannelPanelCounts, pazaryerinin panel sayılarını (statü adı → sayı)
+// EKRANIN kova kodlarına çeviren OPSİYONEL port.
+//
+// NEDEN KANALDA: hangi statü hangi kovaya düşüyor pazaryerine özel bir
+// bilgi (Trendyol'da notOnSale → Pasif, blacklisted → Satışa Kapananlar).
+// Handler kanal adına bakmıyor (ADR-0054 §3); eşlemeyi kanalın kendisi
+// yapıyor. Dönen haritanın anahtarları ListingGroup*/ListingDetail*
+// kodları; listede olmayan kovalar (Trendyol'da Tükenenler, Fiyatı
+// Girilmesi Gerekenler) haritada yok ve yerel sayımda kalıyor.
+type ChannelPanelCounts interface {
+	PanelCounts(panel map[string]int) map[string]int
+}
+
+// ChannelStatusCounts, pazaryerinin KENDİ panelindeki kova sayılarını
+// doğrudan veren OPSİYONEL port.
+//
+// NEDEN AYRI ARAYÜZ: her pazaryeri kova sayısını filtreyle veremiyor.
+// Trendyol'un ürün filtre ucu `status` parametresiyle her kovanın
+// `totalElements`'ini döndürüyor ve bu sayı panelde görünenin ta
+// kendisi. Veren kanal bunu karşılıyor; vermeyen kanalda çekme işi tip
+// doğrulamasıyla atlıyor ve ekran yerel sayıma düşüyor.
+//
+// NEDEN ListAll'A EKLENMEDİ: ListAll bütün ilanları dolaşıyor; bu ise
+// kova başına tek `size=1` sorgusu — ayrı bir iş, ayrı maliyet.
+type ChannelStatusCounts interface {
+	Channel() string
+
+	// StatusCounts, kova adı → o kovadaki ilan sayısı. Anahtar
+	// pazaryerinin kendi statü adı (Trendyol'da archived/blacklisted/
+	// locked/onSale/notOnSale/unapproved).
+	StatusCounts(ctx context.Context, creds map[string]string) (
+		map[string]int, error)
+}
+
 // ChannelListingRecord, mağazadan okunmuş tek bir ilan.
 //
 // HAM VERİ TAŞIYOR (ADR-0054 §1): statü ve sebep metni pazaryerinin
@@ -1439,6 +1473,12 @@ type ListingState struct {
 	// Reasons, ret ya da bekleme sebebi, pazaryerinin kendi metniyle.
 	Reasons []string
 
+	// ExtraStatuses, BASKIN ad DIŞINDA aynı anda açık olan ham statüler
+	// (archived + blacklisted gibi). Bağlı ilanın kova sayıları
+	// pazaryerinin paneliyle ancak böyle tutuyor; tek statü alanı
+	// döndüren pazaryerlerinde boş kalıyor.
+	ExtraStatuses []string
+
 	Raw []byte
 }
 
@@ -1722,6 +1762,53 @@ type UnlinkedListingRepository interface {
 	// AYRI METOT: ekrandaki rozet yalnız sayıyı istiyor ve bir sayfa
 	// dolusu satırı çekip saymanın karşılığı yok.
 	CountBySeller(ctx context.Context, sellerID string) (int, error)
+}
+
+// ── İlan menşe geçersiz kılma ──────────────────────────────────────────
+
+// ListingOriginOverride, kullanıcının bir ilan için ELLE verdiği menşe
+// kararı.
+//
+// NEDEN VAR: menşe normalde satıcı kodu ve barkoddaki önek/sonek
+// kuralından türüyor (ListingOrigin) ama o kural her ilanı doğru
+// ayıramıyor — kodunda işaret olmayan bir dropshipping ürünü firma
+// sanılıyor. Bu kayıt kuralın yanıldığı ilanlarda kullanıcının ekrandan
+// verdiği kararı taşıyor ve kuralı eziyor.
+//
+// KODLARLA EŞLEŞİYOR: anahtar (satıcı, kanal, barkod, stok kodu). Bağlı ve
+// bağlanmamış satır ikisi de bu alanları taşıyor; menşe kuralı da zaten
+// yalnız kodlara bakıyor. Mağaza anahtarda yok: menşe ürünün kendi
+// özelliği, hangi mağazada listelendiğinden bağımsız.
+type ListingOriginOverride struct {
+	Channel     string
+	Barcode     string
+	MerchantSKU string
+	// Origin, ListingOriginFirma ya da ListingOriginDropshipping.
+	Origin string
+}
+
+// ListingOriginOverrideRepository, elle verilmiş menşe kararlarını yazar
+// ve okur.
+//
+// KOMUT YAZIYOR, SORGU OKUYOR: İşlemler menüsündeki "… olarak tanımla"
+// Set'i çağırıyor; satıcı/pazaryeri ürünleri ekranı listeyi çizerken
+// ForSeller ile bütün kararları tek seferde okuyup her satırın menşesini
+// ona göre belirliyor.
+type ListingOriginOverrideRepository interface {
+	// Set, bir ilanın menşe kararını yazar; varsa üstüne yazar.
+	//
+	// ÜSTÜNE YAZIYOR: kullanıcı aynı ürünü önce dropshipping, sonra
+	// firma işaretleyebiliyor ve son karar geçerli.
+	Set(ctx context.Context, sellerID string,
+		ov ListingOriginOverride) error
+
+	// ForSeller, satıcının BÜTÜN menşe kararlarını verir.
+	//
+	// TEK SORGU, SATIR BAŞINA DEĞİL: ekran bir sayfa ilanı çizerken her
+	// satır için ayrı sorgu açmak yerine kararların tamamını bir kez
+	// okuyup bellekte eşliyor. Tablo satıcı başına küçük.
+	ForSeller(ctx context.Context, sellerID string) (
+		[]ListingOriginOverride, error)
 }
 
 // UnlinkedListingView, bağlanmamış bir ilan.

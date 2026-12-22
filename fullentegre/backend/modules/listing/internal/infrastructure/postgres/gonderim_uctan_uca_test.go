@@ -408,7 +408,7 @@ func TestEndToEndProductUpdateKeepsListingLink(t *testing.T) {
 	}
 	for i := range pubs {
 		pubs[i].MarkExternalState("TY-"+string(rune('1'+i)), "approved",
-			"", nil, []byte(`{"approved":true}`), z.saat.now)
+			"", nil, nil, []byte(`{"approved":true}`), z.saat.now)
 		if err := z.publications.SaveState(ctx, sellerID,
 			pubs[i]); err != nil {
 			t.Fatalf("ilan durumu yazılamadı: %v", err)

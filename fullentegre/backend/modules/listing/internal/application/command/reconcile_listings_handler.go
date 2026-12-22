@@ -186,7 +186,7 @@ func (h *ReconcileListingsHandler) Handle(ctx context.Context) error {
 			// olarak o metne bakıyor.
 			p.MarkExternalState("", "", "", []string{
 				"İlan pazaryerinde bulunamadı.",
-			}, nil, now)
+			}, nil, nil, now)
 			_ = h.publications.SaveState(ctx, p.SellerID, p)
 			continue
 		}
@@ -194,7 +194,7 @@ func (h *ReconcileListingsHandler) Handle(ctx context.Context) error {
 		// BAŞLIK BURADAN GELİYOR: ilan zaten soruldu ve pazaryerinin
 		// kendi başlığı o cevabın içindeydi. Ayrı bir çağrı yok.
 		p.MarkExternalState(state.ExternalID, state.Status, state.Title,
-			state.Reasons, state.Raw, now)
+			state.Reasons, state.ExtraStatuses, state.Raw, now)
 		_ = h.publications.SaveState(ctx, p.SellerID, p)
 	}
 	return nil

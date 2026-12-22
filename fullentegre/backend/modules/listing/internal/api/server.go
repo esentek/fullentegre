@@ -31,6 +31,11 @@ type Commands struct {
 	// LinkListing, bağlanmamış bir ilanı varyanta bağlar.
 	LinkListing *command.LinkListingHandler
 
+	// SetListingOrigin, bir ilanın menşesini (firma / dropshipping)
+	// ELLE tanımlar. Menşe kuralının yanıldığı ilanlarda kullanıcının
+	// kararını yazıyor.
+	SetListingOrigin *command.SetListingOriginHandler
+
 	// RefreshStoreListings, bir mağazanın ilanlarını ARKA PLANDA canlı
 	// çeker (hibrit tazeleme). Ekran açılışta çağırıyor.
 	RefreshStoreListings *command.RefreshStoreListingsHandler
@@ -174,6 +179,16 @@ func RegisterRoutes(router fiber.Router, h Handlers) {
 	g.Put("/listings/:id/link",
 		httpserver.Serve[command.LinkListingRequest,
 			application.Empty](h.Commands.LinkListing, fiber.StatusOK))
+
+	// İlanın menşesini ELLE tanımlama (firma / dropshipping).
+	//
+	// SATIR KİMLİĞİ YOK, KODLAR GÖVDEDE: menşe kararı (kanal, barkod,
+	// stok kodu) ile eşleşiyor — aynı ilan bağlanınca kimliği değişiyor
+	// ama kodları değişmiyor. PUT: aynı kararı iki kez vermek sonucu
+	// değiştirmiyor.
+	g.Put("/seller-listings/origin",
+		httpserver.Serve[command.SetListingOriginRequest,
+			application.Empty](h.Commands.SetListingOrigin, fiber.StatusOK))
 
 	// Ortak değerin pazaryeri kuralından geçmiş hâlinin ÖNİZLEMESİ.
 	//

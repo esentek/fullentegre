@@ -85,6 +85,16 @@ func ErrOriginInvalid(value string) error {
 		"geçersiz menşe süzgeci değeri: "+value)
 }
 
+// ErrOriginCodesRequired, menşe ELLE tanımlanırken ne barkod ne de stok
+// kodu geldiğinde döner.
+//
+// MENŞE KARARI KODLARLA EŞLEŞİYOR: ikisi de boşsa eşleşecek bir ilan yok
+// ve karar hiçbir satırı etkilemez.
+func ErrOriginCodesRequired() error {
+	return apperr.Invalid("listing.origin_codes_required",
+		"menşe tanımlamak için barkod ya da stok kodu gerekiyor")
+}
+
 // ErrOwnerRequired, satıcı kimliği olmadan kayıt kurulmaya ya da okunmaya
 // çalışıldığında döner (ADR-0036: hiçbir sorgu yalnız id ile çalışmaz).
 func ErrOwnerRequired() error {

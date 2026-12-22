@@ -374,7 +374,7 @@ func (h *DispatchProductsHandler) attachListing(ctx context.Context,
 	// başlık ilk kez burada öğreniliyor. Mutabakat turunu beklemek,
 	// bağlanan ilanı ekranda bir süre başlıksız göstermek olurdu.
 	pub.MarkExternalState(state.ExternalID, state.Status, state.Title,
-		state.Reasons, state.Raw, h.clock.Now())
+		state.Reasons, state.ExtraStatuses, state.Raw, h.clock.Now())
 	return h.publications.SaveState(ctx, job.SellerID, *pub)
 }
 

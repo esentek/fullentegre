@@ -191,8 +191,11 @@ func (h *ReadDispatchResultsHandler) applyItems(ctx context.Context,
 		// ve boş değer bizdekini silmiyor (MarkExternalState'in
 		// kuralı). Başlığı mutabakat döngüsü yazıyor.
 		status := pub.ExternalStatus
+		// EK STATÜLER DE KORUNUYOR: statü gibi onlar da gönderim sonucuyla
+		// değişmiyor, mutabakat döngüsü yazıyor. nil geçilseydi bu yazma
+		// yolu bir sonraki mutabakata kadar kova sayılarını eksiltirdi.
 		pub.MarkExternalState(item.ExternalID, status, "", item.Reasons,
-			nil, now)
+			pub.ExtraStatuses, nil, now)
 		if item.Accepted {
 			// KABUL EDİLDİ: eski hata metni siliniyor.
 			pub.LastError = ""

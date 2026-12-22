@@ -767,8 +767,12 @@ const n11PullPageSize = 250
 type n11CatalogPage struct {
 	Content    []n11CatalogItem `json:"content"`
 	TotalPages int              `json:"totalPages"`
-	Page       int              `json:"page"`
-	Size       int              `json:"size"`
+	// TotalElements, süzgece uyan TOPLAM ilan sayısı (belge:
+	// urun_entegrasyonu.md · product-query cevabı). Kova sayıları
+	// StatusCounts'ta bu alandan okunuyor.
+	TotalElements int `json:"totalElements"`
+	Page          int `json:"page"`
+	Size          int `json:"size"`
 }
 
 // n11CatalogItem, ürün sorgusu cevabındaki tek ilan.
@@ -960,6 +964,87 @@ func (a *N11ListingActions) SplitReasons(
 	return splitPlainReasons(raw)
 }
 
+// ── 11.3 Pazaryeri kova sayıları ───────────────────────────────────────
+
+// n11CountStatuses, panel kovalarının `productStatus` süzgeçleri —
+// `Active` HARİÇ: o `saleStatus` ile Satışta/Tükenen'e ikiye ayrılıyor.
+var n11CountStatuses = []string{
+	n11StatusSuspended, n11StatusInApproval, n11StatusInCatalogApproval,
+	n11StatusCatalogRejected, n11StatusProhibited, n11StatusUnlisted,
+}
+
+// StatusCounts, her panel kovasının n11'deki ilan sayısını okur
+// (application.ChannelStatusCounts).
+//
+// n11'in `product-query` ucu `productStatus` ve `saleStatus` süzgeçlerini
+// alıyor ve `totalElements` döndürüyor (urun_entegrasyonu.md). n11 tek
+// statü kullandığı için Trendyol'daki çakışan-bayrak sorunu yok; ama
+// panelin sayısını kullanmak büyük katalogda EKSİK ÇEKİMDEN doğan
+// sapmayı da kapatıyor (yerel satır sayımı eksik sayfada düşerdi).
+func (l *N11Listing) StatusCounts(ctx context.Context,
+	creds map[string]string) (map[string]int, error) {
+
+	ctx = ensureContext(ctx)
+	if err := requireCreds("n11 kova sayısı", creds,
+		"app_key", "app_secret"); err != nil {
+		return nil, err
+	}
+
+	out := make(map[string]int, len(n11CountStatuses)+2)
+
+	// SATIŞTA / TÜKENEN: ikisi de `Active`, `saleStatus` ile ayrılıyor.
+	satista, err := l.statusTotal(ctx, creds, url.Values{
+		"productStatus": {n11StatusActive}, "saleStatus": {"On_Sale"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	out["Active:On_Sale"] = satista
+
+	tukenen, err := l.statusTotal(ctx, creds, url.Values{
+		"productStatus": {n11StatusActive}, "saleStatus": {"Out_Of_Stock"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	out["Active:Out_Of_Stock"] = tukenen
+
+	for _, s := range n11CountStatuses {
+		n, err := l.statusTotal(ctx, creds,
+			url.Values{"productStatus": {s}})
+		if err != nil {
+			return nil, err
+		}
+		out[s] = n
+	}
+	return out, nil
+}
+
+// statusTotal, verilen süzgeçle product-query'nin totalElements değerini
+// verir. size=1: yalnız sayıyı okuyoruz.
+func (l *N11Listing) statusTotal(ctx context.Context,
+	creds map[string]string, q url.Values) (int, error) {
+
+	q.Set("page", "0")
+	q.Set("size", "1")
+	target := l.baseURL + n11ProductQueryPath + "?" + q.Encode()
+	req, err := n11Request(ctx, http.MethodGet, target, creds)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := l.client.Do(ctx, httpclient.Key{
+		Source: domain.MarketplaceN11,
+	}, req)
+	if err != nil {
+		return 0, fmt.Errorf("n11 kova sayısı çağrısı: %w", err)
+	}
+	decoded, _, err := n11ReadCatalogPage(resp)
+	if err != nil {
+		return 0, err
+	}
+	return decoded.TotalElements, nil
+}
+
 // ── Süzgeç grupları ───────────────────────────────────────────────────
 
 // n11FilterGroups, n11 panelinin SEKİZ kovası.
@@ -1049,6 +1134,38 @@ var n11FilterGroups = []application.ListingFilterGroup{{
 // FilterGroups, n11'in süzgeç gruplarını verir.
 func (a *N11ListingActions) FilterGroups() []application.ListingFilterGroup {
 	return n11FilterGroups
+}
+
+// n11PanelCountMap, StatusCounts'un anahtarlarını ekranın kova kodlarına
+// eşler. Pasif/onay kovalarının kodu zaten n11'in kendi ham statüsü
+// (FilterGroups'a bak), o yüzden kimlik eşlemesi; Satışta/Tükenen ikinci
+// eksenden (saleStatus) geldiği için ayrı anahtar.
+var n11PanelCountMap = map[string]string{
+	"Active:On_Sale":           application.ListingGroupActive,
+	"Active:Out_Of_Stock":      application.ListingDetailOutOfStock,
+	n11StatusSuspended:         n11StatusSuspended,
+	n11StatusInApproval:        n11StatusInApproval,
+	n11StatusInCatalogApproval: n11StatusInCatalogApproval,
+	n11StatusCatalogRejected:   n11StatusCatalogRejected,
+	n11StatusProhibited:        n11StatusProhibited,
+	n11StatusUnlisted:          n11StatusUnlisted,
+}
+
+// PanelCounts, n11'in panel sayılarını ekranın kova kodlarına çevirir
+// (application.ChannelPanelCounts).
+func (a *N11ListingActions) PanelCounts(
+	panel map[string]int) map[string]int {
+
+	if len(panel) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(n11PanelCountMap))
+	for status, code := range n11PanelCountMap {
+		if n, varsa := panel[status]; varsa {
+			out[code] = n
+		}
+	}
+	return out
 }
 
 // FilterCodes, bir ilanın hangi kovaya düştüğünü verir.

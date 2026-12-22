@@ -150,7 +150,7 @@ func (h *PullChannelListingsHandler) PullOne(ctx context.Context,
 		return nil
 	}
 
-	okunan, err := h.pullStore(ctx, sellerID, conn, catalog)
+	okunan, counts, err := h.pullStore(ctx, sellerID, conn, catalog)
 
 	// TURUN SONUCU HER DURUMDA YAZILIYOR, başarıda da hatada da: ekran
 	// "en son ne zaman okuduk" ve "neden okuyamadık" sorularını buradan
@@ -159,7 +159,7 @@ func (h *PullChannelListingsHandler) PullOne(ctx context.Context,
 	// HATA METNİ HAM (ADR-0054 §1, §4): pazaryerinin kendi cevabı olduğu
 	// gibi saklanıyor — kullanıcı sebebi görmeden bağlantıyı
 	// düzeltemiyor.
-	h.saveRun(ctx, sellerID, conn, okunan, err)
+	h.saveRun(ctx, sellerID, conn, okunan, counts, err)
 	return err
 }
 
@@ -170,7 +170,7 @@ func (h *PullChannelListingsHandler) PullOne(ctx context.Context,
 // karşılığı yok.
 func (h *PullChannelListingsHandler) saveRun(ctx context.Context,
 	sellerID string, conn application.MarketplaceConnection,
-	okunan int, turHatasi error) {
+	okunan int, counts map[string]int, turHatasi error) {
 
 	if h.pullRuns == nil {
 		return
@@ -180,6 +180,7 @@ func (h *PullChannelListingsHandler) saveRun(ctx context.Context,
 		Channel:         conn.Channel,
 		TargetPartnerID: conn.PartnerID,
 		ListingCount:    okunan,
+		StatusCounts:    counts,
 	}
 	if turHatasi != nil {
 		run.LastError = turHatasi.Error()
@@ -190,12 +191,12 @@ func (h *PullChannelListingsHandler) saveRun(ctx context.Context,
 // pullStore, tek bir mağazanın ilanlarını çeker ve yazar.
 func (h *PullChannelListingsHandler) pullStore(ctx context.Context,
 	sellerID string, conn application.MarketplaceConnection,
-	catalog application.ChannelListingCatalog) (int, error) {
+	catalog application.ChannelListingCatalog) (int, map[string]int, error) {
 
 	creds, err := h.credentials.ForPartner(ctx, conn.PartnerID,
 		conn.Channel)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
 	// ZATEN BAĞLI OLANLARIN KODLARI BİR KEZ OKUNUYOR.
@@ -207,7 +208,7 @@ func (h *PullChannelListingsHandler) pullStore(ctx context.Context,
 	published, err := h.publications.PublishedCodes(ctx, sellerID,
 		conn.Channel, conn.PartnerID)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
 	// okunan, MAĞAZADA GÖRÜLEN ilan sayısı — gelen kutusuna yazılan
@@ -247,9 +248,37 @@ func (h *PullChannelListingsHandler) pullStore(ctx context.Context,
 		// atılmasının karşılığı yok. Eksik olan sayfa bir sonraki
 		// turda zaten yeniden okunuyor.
 		_ = bosalt()
-		return okunan, err
+		return okunan, nil, err
 	}
-	return okunan, bosalt()
+	if err := bosalt(); err != nil {
+		return okunan, nil, err
+	}
+
+	// KOVA SAYILARI: pazaryeri veriyorsa panel sayısını oku. Alınamazsa
+	// liste yine duruyor; ekran yerel sayıma düşüyor, tur başarısız
+	// sayılmıyor.
+	return okunan, h.statusCounts(ctx, creds, catalog), nil
+}
+
+// statusCounts, pazaryerinin panel kova sayılarını BEST-EFFORT okur.
+//
+// KANAL BU PORTU KARŞILAMIYORSA nil: tip doğrulaması tutmazsa (örneğin
+// henüz yazılmamış bir pazaryeri) ekran yerel sayıma düşüyor. Hata da
+// nil döndürüyor — kova sayısı okunamadı diye çekilen ilanları atmanın
+// karşılığı yok.
+func (h *PullChannelListingsHandler) statusCounts(ctx context.Context,
+	creds map[string]string,
+	catalog application.ChannelListingCatalog) map[string]int {
+
+	sc, ok := catalog.(application.ChannelStatusCounts)
+	if !ok {
+		return nil
+	}
+	counts, err := sc.StatusCounts(ctx, creds)
+	if err != nil {
+		return nil
+	}
+	return counts
 }
 
 // zatenBagli, ilanın bizde karşılığı olup olmadığını söyler.

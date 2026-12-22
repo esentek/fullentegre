@@ -4325,6 +4325,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/listing/seller-listings/origin:
+    put:
+      operationId: setListingOrigin
+      summary: Ilanin mensesini elle tanimla
+      description: |
+        Bir ilani firma ya da dropshipping urunu olarak ELLE isaretler.
+
+        NEDEN ELLE: mense normalde satici kodu ve barkoddaki onek/sonek
+        kuralindan turuyor ama o kural her ilani dogru ayiramiyor —
+        kodunda isaret tasimayan bir dropshipping urunu firma saniliyor.
+        Kurali kodla her duruma uydurmak mumkun degil; son sozu kullanici
+        veriyor. Butun saticilar, butun pazaryerleri, butun statuler.
+
+        SATIR KIMLIGI YOK, KODLAR GOVDEDE: karar (kanal, barkod, stok
+        kodu) ile eslesiyor — ayni ilan baglaninca kimligi degisiyor ama
+        kodlari degismiyor. PUT: ayni karari iki kez vermek sonucu
+        degistirmiyor. Pazaryerine hicbir istek gitmiyor.
+      tags: [catalog]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetListingOriginRequest"
+      responses:
+        "200":
+          description: Mense yazildi
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/v1/listing/channel-preview:
     post:
       operationId: previewCatalogChannelValues
@@ -5674,6 +5706,29 @@ components:
             DOLU GELIRSE SATIRDAKIYLE AYNI OLMAK ZORUNDA; uyusmazlikta
             400 donuyor. Sessizce yok sayilsaydi kullanici sectigi
             magazanin yazildigini sanirdi.
+
+    SetListingOriginRequest:
+      type: object
+      required: [seller_id, channel, origin]
+      properties:
+        seller_id: { type: string, format: uuid }
+        channel:
+          type: string
+          description: Ilanin pazaryeri.
+        barcode:
+          type: string
+          description: |
+            Ilanin barkodu. Barkod ve stok kodundan EN AZ BIRI dolu
+            olmak zorunda; mense karari kodlarla eslesiyor.
+        merchant_sku:
+          type: string
+          description: Ilanin satici stok kodu.
+        origin:
+          type: string
+          enum: [firma, dropshipping]
+          description: |
+            Ilanin elle verilen mensesi. "" (tumu) GECERSIZ: bir ilan
+            ya firma ya dropshipping olur.
 
     ChannelTargetInput:
       type: object

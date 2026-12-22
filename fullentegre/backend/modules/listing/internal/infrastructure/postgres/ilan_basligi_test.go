@@ -51,7 +51,7 @@ func TestIlanBasligiYazilipOkunuyor(t *testing.T) {
 
 	simdi := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	pub := rows[0]
-	pub.MarkExternalState("TY-1", "onSale", "Açık Gri T-", nil,
+	pub.MarkExternalState("TY-1", "onSale", "Açık Gri T-", nil, nil,
 		[]byte(`{"title":"Açık Gri T-"}`), simdi)
 	if err := s.publications.SaveState(ctx, sellerID, pub); err != nil {
 		t.Fatalf("ilan durumu yazılamadı: %v", err)
@@ -129,20 +129,20 @@ func TestBosBaslikVarOlaniEzmiyor(t *testing.T) {
 	simdi := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	pub := rows[0]
 	pub.MarkExternalState("TY-1", "onSale", "Pazaryerindeki Başlık", nil,
-		nil, simdi)
+		nil, nil, simdi)
 	if err := s.publications.SaveState(ctx, sellerID, pub); err != nil {
 		t.Fatalf("ilk durum yazılamadı: %v", err)
 	}
 
 	// 1 · DOMAIN KİLİDİ: boş başlıkla işaretlemek alanı değiştirmiyor.
-	pub.MarkExternalState("", "archived", "", nil, nil,
+	pub.MarkExternalState("", "archived", "", nil, nil, nil,
 		simdi.Add(time.Hour))
 	if pub.ListingTitle != "Pazaryerindeki Başlık" {
 		t.Fatalf("domain boş başlıkla eziyor: %q", pub.ListingTitle)
 	}
 
 	// 2 · YALNIZCA BOŞLUKTAN İBARET BAŞLIK DA BOŞ SAYILIYOR.
-	pub.MarkExternalState("", "archived", "   ", nil, nil,
+	pub.MarkExternalState("", "archived", "   ", nil, nil, nil,
 		simdi.Add(2*time.Hour))
 	if pub.ListingTitle != "Pazaryerindeki Başlık" {
 		t.Fatalf("boşluklu başlık eziyor: %q", pub.ListingTitle)
@@ -197,7 +197,7 @@ func TestKurulumKaydiBasligiKorunuyor(t *testing.T) {
 	simdi := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	for i := range rows {
 		rows[i].MarkExternalState("TY-1", "onSale",
-			"Pazaryerindeki Başlık", nil, nil, simdi)
+			"Pazaryerindeki Başlık", nil, nil, nil, simdi)
 		if err := s.publications.SaveState(ctx, sellerID,
 			rows[i]); err != nil {
 			t.Fatalf("ilan durumu yazılamadı: %v", err)

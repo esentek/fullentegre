@@ -65,9 +65,9 @@ func TestTwoSellersListingsDoNotOverwrite(t *testing.T) {
 	}
 
 	simdi := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	bulunanA.MarkExternalState("TY-A", "approved", "", nil, nil, simdi)
+	bulunanA.MarkExternalState("TY-A", "approved", "", nil, nil, nil, simdi)
 	bulunanB.MarkExternalState("TY-B", "pendingApproval", "",
-		[]string{"Marka onayı bekleniyor"}, nil, simdi)
+		[]string{"Marka onayı bekleniyor"}, nil, nil, simdi)
 
 	// BİRİNİN DURUMU ÖTEKİNİ DEĞİŞTİRMEDİ.
 	if ilanlar[0].ExternalID != "TY-A" {
@@ -120,9 +120,9 @@ func TestMarkExternalStateKeepsIDWhenAbsent(t *testing.T) {
 	p := publication(t, "ilan-a", "varyant-1", "trendyol", "ortak-a")
 	simdi := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 
-	p.MarkExternalState("TY-1", "approved", "", nil,
+	p.MarkExternalState("TY-1", "approved", "", nil, nil,
 		[]byte(`{"a":1}`), simdi)
-	p.MarkExternalState("", "archived", "", nil, nil,
+	p.MarkExternalState("", "archived", "", nil, nil, nil,
 		simdi.Add(time.Hour))
 
 	if p.ExternalID != "TY-1" {

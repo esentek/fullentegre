@@ -520,10 +520,17 @@ func (l *TrendyolListing) query(ctx context.Context,
 		external = fmt.Sprintf("%d", c.ContentID)
 	}
 
+	// BASKIN AD DIŞINDAKİ BAYRAKLAR DA TAŞINIYOR: bağlı ilanın kova
+	// sayıları panelle ancak böyle tutuyor (tek barkod sorgusunda
+	// bayraklar kart seviyesinde geliyor). FilterCodes'un başındaki
+	// tabloya bak.
+	dominant := tyDominantStatus(c.Approved, c.OnSale, c.Archived,
+		c.Locked, c.Blacklisted, c.Rejected)
+
 	return &application.ListingState{
-		ExternalID: external,
-		Status: tyDominantStatus(c.Approved, c.OnSale, c.Archived,
-			c.Locked, c.Blacklisted, c.Rejected),
+		ExternalID:    external,
+		Status:        dominant,
+		ExtraStatuses: tyOtherStatuses(dominant, c.OnSale, c.Archived, c.Locked, c.Blacklisted),
 		// BAŞLIK OLDUĞU GİBİ: kırpılmışsa kırpılmış hâli yazılıyor
 		// (ADR-0054 §1). Bizim tarifimizle tamamlanmıyor — kullanıcı
 		// zaten farkı görmek için bakıyor.
@@ -1360,6 +1367,91 @@ func tyFirstImage(c tyCatalogItem) string {
 	return firstImage(urls)
 }
 
+// ── 11.3 Pazaryeri kova sayıları ───────────────────────────────────────
+
+// tyCountStatuses, Trendyol panelinin kova süzgeçleri.
+//
+// BELGE: urun_islemleri.md · "status" parametresi archived/blacklisted/
+// locked/onSale/notOnSale alabiliyor; cevabın totalElements'i o süzgece
+// uyan ilan sayısı — panelde görünen sayının ta kendisi. Yerel bayrak
+// sayımı Trendyol'un iç kuralını tutturamadığı için (ham arşiv 6812 vs
+// panel 6801) kova sayıları buradan okunuyor.
+var tyCountStatuses = []string{
+	tyStatusOnSale, "notOnSale", tyStatusArchived, tyStatusLocked,
+	tyStatusBlacklisted,
+}
+
+// StatusCounts, her kovanın pazaryerindeki ilan sayısını okur
+// (application.ChannelStatusCounts).
+//
+// KOVA BAŞINA TEK `size=1` SORGUSU: yalnız totalElements okunuyor,
+// içeriğe gerek yok. Beş statü + onaysız havuz = altı hafif istek; hız
+// sınırı ListAll'ın sayfalarıyla aynı anahtardan geçiyor (ADR-0021).
+func (l *TrendyolListing) StatusCounts(ctx context.Context,
+	creds map[string]string) (map[string]int, error) {
+
+	ctx = ensureContext(ctx)
+	if err := requireCreds("trendyol kova sayısı", creds,
+		"api_key", "api_secret", "supplier_id"); err != nil {
+		return nil, err
+	}
+
+	out := make(map[string]int, len(tyCountStatuses)+1)
+	// STATÜ KOVALARI ONAYLI HAVUZDAN: arşiv/kilit/kara liste de bir kez
+	// onaylanmış ürünler; onaylı havuzun status süzgeci panelle aynı
+	// sayıyı veriyor.
+	for _, s := range tyCountStatuses {
+		n, err := l.poolTotal(ctx, creds, true, s)
+		if err != nil {
+			return nil, err
+		}
+		out[s] = n
+	}
+	// ONAY SÜRECİ ONAYSIZ HAVUZUN TAMAMI: ayrı bir status süzgeci yok,
+	// havuzun kendisi bu kova.
+	un, err := l.poolTotal(ctx, creds, false, "")
+	if err != nil {
+		return nil, err
+	}
+	out["unapproved"] = un
+	return out, nil
+}
+
+// poolTotal, bir havuzun (status süzgeçli) totalElements değerini verir.
+func (l *TrendyolListing) poolTotal(ctx context.Context,
+	creds map[string]string, approved bool, status string) (int, error) {
+
+	supplier := strings.TrimSpace(creds["supplier_id"])
+	q := url.Values{}
+	q.Set("size", "1")
+	q.Set("page", "0")
+	if status != "" {
+		q.Set("status", status)
+	}
+	target := l.baseURL +
+		fmt.Sprintf(tyPoolPath(approved), supplier) + "?" + q.Encode()
+	req, err := tyRequest(ctx, http.MethodGet, target, creds)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := l.client.Do(ctx, httpclient.Key{
+		Source: domain.MarketplaceTrendyol, Seller: supplier,
+	}, req)
+	if err != nil {
+		return 0, fmt.Errorf("trendyol kova sayısı çağrısı: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 {
+		return 0, fmt.Errorf("trendyol kova sayısı %d: %s",
+			resp.StatusCode, readErrorBody(resp.Body))
+	}
+	var page tyCatalogPage
+	if _, err := decodeRaw(resp.Body, &page); err != nil {
+		return 0, fmt.Errorf("trendyol kova sayısı: %w", err)
+	}
+	return page.TotalElements, nil
+}
+
 // ── Süzgeç grupları ───────────────────────────────────────────────────
 
 // tyFilterGroups, Trendyol panelinin kova kırılımı.
@@ -1453,15 +1545,66 @@ func (a *TrendyolListingActions) FilterGroups() []application.ListingFilterGroup
 	return tyFilterGroups
 }
 
+// tyPanelCountMap, Trendyol'un status adlarını ekranın kova kodlarına
+// eşler. Canlı ölçümle doğrulandı (Yazan Teknoloji · Trendyol):
+//
+//	status        totalElements   kova
+//	onSale              457        Aktif Ürünler
+//	notOnSale          7229        Pasif Ürünler
+//	archived           6801        Arşivdekiler
+//	locked                9        Kilitliler
+//	blacklisted         635        Satışa Kapananlar
+//	unapproved            8        Onay Sürecindeki Ürünler
+//
+// TÜKENENLER VE FİYATI GİRİLMESİ GEREKENLER YOK: Trendyol bunları ayrı
+// bir status süzgeciyle vermiyor (ikisi de notOnSale'in alt kırılımı,
+// stok/fiyat sayısından türüyor). O iki kova yerel sayımda kalıyor ve
+// zaten panelle tutuyor.
+var tyPanelCountMap = map[string]string{
+	tyStatusOnSale:      application.ListingGroupActive,
+	"notOnSale":         application.ListingGroupPassive,
+	tyStatusArchived:    application.ListingDetailArchived,
+	tyStatusLocked:      application.ListingDetailLocked,
+	tyStatusBlacklisted: application.ListingDetailSaleClosed,
+	"unapproved":        application.ListingGroupApproval,
+}
+
+// PanelCounts, Trendyol'un panel sayılarını ekranın kova kodlarına
+// çevirir (application.ChannelPanelCounts).
+//
+// Yerel bayrak sayımı Trendyol'un iç kuralını tutturamıyordu (ham arşiv
+// 6812 vs panel 6801); bu eşlemeyle kovalar doğrudan panelin kendi
+// sayısından geliyor.
+func (a *TrendyolListingActions) PanelCounts(
+	panel map[string]int) map[string]int {
+
+	if len(panel) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(tyPanelCountMap))
+	for status, code := range tyPanelCountMap {
+		if n, varsa := panel[status]; varsa {
+			out[code] = n
+		}
+	}
+	return out
+}
+
 // FilterCodes, bir ilanın hangi kovaya düştüğünü verir.
 //
-// `Classify`'IN SONUCU SAYILIYOR, yeniden sınıflandırma YAPILMIYOR:
-// alt durum ham statüden değil stok ve fiyat sayılarından türüyor ve o
-// kural tek yerde, `Classify` içinde duruyor. İkinci bir yerde
-// tekrarlansaydı ikisi sessizce ayrışırdı.
+// ⚠ KOVA ROZETLERİNDEKİ SAYILAR ARTIK BURADAN GELMİYOR: rozet sayıları
+// PanelCounts ile Trendyol'un kendi panelinden (`status` süzgeci →
+// totalElements) okunuyor, çünkü Trendyol bir ilanı birden çok bayrakla
+// işaretliyor ve kendi iç kuralıyla sayıyor; ham bayrak sayımı panelden
+// sapıyordu (aşağıdaki tablo). FilterCodes bugün SATIR SÜZMEYİ sürdürüyor:
+// kullanıcı bir kovaya tıkladığında o koda düşen satırlar listeleniyor.
 //
-// EN ALT KOD DÖNÜYOR: alt durumu varsa o, yoksa üst kova. Üst kovanın
-// sayısı çocuklarının toplamından çıkıyor.
+// `Classify`'IN SONUCU, yeniden sınıflandırma YAPILMIYOR: alt durum ham
+// statüden değil stok ve fiyat sayılarından türüyor ve o kural tek yerde,
+// `Classify` içinde duruyor. İkinci bir yerde tekrarlansaydı ikisi
+// sessizce ayrışırdı.
+//
+// EN ALT KOD DÖNÜYOR: alt durumu varsa o, yoksa üst kova.
 func (a *TrendyolListingActions) FilterCodes(
 	in application.ListingStatusInput) map[string][]string {
 

@@ -7,6 +7,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -362,17 +363,28 @@ func (r *ChannelPullRunRepo) Save(ctx context.Context,
 		return domain.ErrOwnerRequired()
 	}
 
+	// KOVA SAYILARI JSONB: boş harita '{}' olarak gidiyor (kolon NOT
+	// NULL). Yalnız BAŞARILI turda güncelleniyor — başarısız turda eski
+	// sayılar kalıyor, tıpkı listing_count gibi; yoksa 401 alan bir tur
+	// bütün kovaları sıfırlardı.
+	statusCounts := []byte("{}")
+	if len(run.StatusCounts) > 0 {
+		if b, err := json.Marshal(run.StatusCounts); err == nil {
+			statusCounts = b
+		}
+	}
+
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO listing.channel_pull_runs
 		    (seller_id, channel, target_partner_id, last_error,
-		     last_run_at, last_success_at, listing_count)
+		     last_run_at, last_success_at, listing_count, status_counts)
 		VALUES ($1::uuid, $2, $3::uuid, $4::varchar, now(),
 		        -- TİP AÇIKÇA YAZILI: aynı parametre hem kolona
 		        -- yazılıyor hem karşılaştırmada geçiyor ve PostgreSQL
 		        -- ikisinden farklı tip çıkarıp isteği reddediyor
 		        -- (42P08).
 		        CASE WHEN $4::varchar = '' THEN now() ELSE NULL END,
-		        $5)
+		        $5, $6::jsonb)
 		ON CONFLICT (seller_id, channel, target_partner_id)
 		DO UPDATE SET
 		    last_error = EXCLUDED.last_error,
@@ -385,9 +397,13 @@ func (r *ChannelPullRunRepo) Save(ctx context.Context,
 		        WHEN EXCLUDED.last_error = '' THEN EXCLUDED.listing_count
 		        ELSE listing.channel_pull_runs.listing_count
 		    END,
+		    status_counts = CASE
+		        WHEN EXCLUDED.last_error = '' THEN EXCLUDED.status_counts
+		        ELSE listing.channel_pull_runs.status_counts
+		    END,
 		    updated_at = now()`,
 		run.SellerID, run.Channel, run.TargetPartnerID,
-		run.LastError, run.ListingCount)
+		run.LastError, run.ListingCount, statusCounts)
 	if isInvalidUUIDText(err) {
 		return domain.ErrItemNotFound()
 	}
@@ -407,10 +423,14 @@ func (r *ChannelPullRunRepo) ForTarget(ctx context.Context,
 		return nil, domain.ErrOwnerRequired()
 	}
 
-	var run domain.ChannelPullRun
+	var (
+		run          domain.ChannelPullRun
+		statusCounts []byte
+	)
 	err := r.pool.QueryRow(ctx, `
 		SELECT seller_id::text, channel, target_partner_id::text,
-		       last_error, last_run_at, last_success_at, listing_count
+		       last_error, last_run_at, last_success_at, listing_count,
+		       status_counts
 		  FROM listing.channel_pull_runs
 		 WHERE seller_id = $1::uuid AND channel = $2
 		   AND target_partner_id = $3::uuid`,
@@ -418,12 +438,17 @@ func (r *ChannelPullRunRepo) ForTarget(ctx context.Context,
 		strings.TrimSpace(targetPartnerID)).
 		Scan(&run.SellerID, &run.Channel, &run.TargetPartnerID,
 			&run.LastError, &run.LastRunAt, &run.LastSuccessAt,
-			&run.ListingCount)
+			&run.ListingCount, &statusCounts)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUIDText(err) {
 			return nil, nil
 		}
 		return nil, err
+	}
+	// KOVA SAYILARI: boş ya da bozuk JSON sessizce yok sayılıyor; ekran
+	// o zaman yerel sayıma düşüyor.
+	if len(statusCounts) > 0 {
+		_ = json.Unmarshal(statusCounts, &run.StatusCounts)
 	}
 	return &run, nil
 }

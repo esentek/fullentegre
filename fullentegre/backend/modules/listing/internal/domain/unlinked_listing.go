@@ -210,6 +210,17 @@ type ChannelPullRun struct {
 
 	// ListingCount, son BAŞARILI turda okunan ilan sayısı.
 	ListingCount int
+
+	// StatusCounts, pazaryerinin KENDİ panelinden okunan kova sayıları.
+	//
+	// Anahtar pazaryerinin kendi statü adı (Trendyol'da `archived`,
+	// `blacklisted`, `locked`, `onSale`, `notOnSale`, `unapproved`),
+	// değer o statünün `totalElements` değeri. Ekran kovaları bu
+	// sayılardan gösteriyor; yerel bayrak sayımı Trendyol'un iç kuralını
+	// tutturamadığı için (ham 6812 vs panel 6801). Boş = pazaryeri bu
+	// sayıyı vermiyor ya da tur başarısız; ekran o zaman yerel sayıma
+	// düşüyor.
+	StatusCounts map[string]int
 }
 
 // Succeeded, turun başarılı olup olmadığını söyler.

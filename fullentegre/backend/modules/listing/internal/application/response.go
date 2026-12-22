@@ -169,6 +169,15 @@ type SellerListingView struct {
 	TargetPartnerID string `json:"target_partner_id"`
 	TargetName      string `json:"target_name,omitempty"`
 
+	// Origin, satırın ETKİN menşesi: "firma" ya da "dropshipping".
+	//
+	// EKRAN BUNU İŞLEMLER MENÜSÜNDE GÖSTERİYOR: "… olarak tanımla"
+	// seçeneklerinden hangisinin zaten geçerli olduğu buradan belli.
+	// Değer ya satıcı kodu/barkod kuralından ya da kullanıcının elle
+	// verdiği karardan geliyor; ikisinin arasındaki farkı ekran
+	// bilmiyor, yalnız sonucu gösteriyor.
+	Origin string `json:"origin,omitempty"`
+
 	// ImageURL, satırdaki küçük resim.
 	//
 	// BAĞLI SATIRDA BİZİM ÜRÜNÜMÜZÜN görseli, bağlanmamış satırda

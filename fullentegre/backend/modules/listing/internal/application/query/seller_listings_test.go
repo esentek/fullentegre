@@ -70,10 +70,37 @@ func (s *sahteOzetler) ByIDs(_ context.Context, _ string, _ []string) (
 	return s.ozetler, nil
 }
 
+// sahteMenseKararlari, elle verilmiş menşe kararlarını taklit eder.
+type sahteMenseKararlari struct {
+	kararlar []application.ListingOriginOverride
+}
+
+func (s *sahteMenseKararlari) Set(context.Context, string,
+	application.ListingOriginOverride) error {
+	return nil
+}
+
+func (s *sahteMenseKararlari) ForSeller(context.Context, string) (
+	[]application.ListingOriginOverride, error) {
+	return s.kararlar, nil
+}
+
 // magazaKurulumu, mağaza sorgusunu gerçek kanal adaptörleriyle kurar.
+//
+// MENŞE KARARLARI SON PARAMETRE, DEĞİŞKEN SAYIDA: çoğu test elle menşe
+// kararı sınamıyor ve dördüncü argümandan sonra hiçbir şey vermeden
+// çağırıyor; o durumda karar deposu nil kalıyor (menşe yalnız koddan
+// türüyor).
 func magazaKurulumu(yayinlar []domain.ChannelPublication,
 	kutu []domain.UnlinkedListing, ozetler []application.CatalogProductSummary,
-	run *domain.ChannelPullRun) *query.ListSellerListingsHandler {
+	run *domain.ChannelPullRun,
+	kararlar ...application.ListingOriginOverrideRepository,
+) *query.ListSellerListingsHandler {
+
+	var origins application.ListingOriginOverrideRepository
+	if len(kararlar) > 0 {
+		origins = kararlar[0]
+	}
 
 	return query.NewListSellerListingsHandler(
 		&sahteYayinlar{satirlar: yayinlar},
@@ -88,7 +115,8 @@ func magazaKurulumu(yayinlar []domain.ChannelPublication,
 			channel.NewHepsiburadaListingActions(),
 			channel.NewN11ListingActions(),
 			channel.NewPazaramaListingActions(),
-		})
+		},
+		origins)
 }
 
 // yayin, bağlı bir ilan satırı üretir.
@@ -172,6 +200,118 @@ func TestTrendyolKovalariUstKovayiTopluyor(t *testing.T) {
 	aktif := kovaBul(t, g.Items, application.ListingGroupActive)
 	if aktif.Count != 1 {
 		t.Errorf("aktif kovası %d, 1 bekleniyordu", aktif.Count)
+	}
+}
+
+// TRENDYOL KOVA SAYILARI PAZARYERİNİN PANELİNDEN GELİYOR, YEREL
+// SAYIMDAN DEĞİL.
+//
+// Yerel bayrak sayımı Trendyol'un iç kuralını tutturamıyordu: bir ilan
+// aynı anda hem arşiv hem kara liste olabiliyor ve biz ham bayrakları
+// sayınca panelden sapıyorduk (ham arşiv 6812 vs panel 6801). Çekme turu
+// Trendyol'un `status` süzgecinden her kovanın totalElements'ini okuyup
+// saklıyor; bu test o sayının yerel sayımı ezdiğini sınıyor. Kırılması,
+// ekranın yine panelden sapan kendi sayısını göstermesi demek.
+func TestTrendyolKovaSayisiPaneldenGeliyor(t *testing.T) {
+	// YEREL SATIRLAR AZ: yerel sayım aktif=1, arşiv=1 verirdi. Panel
+	// sayısı bambaşka — hangisinin kazandığı buradan belli.
+	h := magazaKurulumu([]domain.ChannelPublication{
+		yayin("trendyol", "onSale", "BK-1", 5),
+		yayin("trendyol", "archived", "BK-2", 0),
+	}, nil, nil, &domain.ChannelPullRun{
+		SellerID: magazaSatici, Channel: "trendyol",
+		TargetPartnerID: magazaHedef,
+		StatusCounts: map[string]int{
+			"onSale": 457, "notOnSale": 7229, "archived": 6801,
+			"locked": 9, "blacklisted": 635, "unapproved": 8,
+		},
+	})
+
+	out, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+
+	g := out.Filters[0]
+	// ÜST KOVALAR en üst düzeyde.
+	ustKovalar := map[string]int{
+		application.ListingGroupActive:   457,
+		application.ListingGroupPassive:  7229,
+		application.ListingGroupApproval: 8,
+	}
+	for kod, sayi := range ustKovalar {
+		k := kovaBul(t, g.Items, kod)
+		if k.Count != sayi {
+			t.Errorf("%s üst kovası %d, panel sayısı %d bekleniyordu",
+				kod, k.Count, sayi)
+		}
+	}
+
+	// ALT KOVALAR Pasif'in çocukları.
+	pasif := kovaBul(t, g.Items, application.ListingGroupPassive)
+	altKovalar := map[string]int{
+		application.ListingDetailArchived:   6801,
+		application.ListingDetailLocked:     9,
+		application.ListingDetailSaleClosed: 635,
+	}
+	for kod, sayi := range altKovalar {
+		k := kovaBul(t, pasif.Children, kod)
+		if k.Count != sayi {
+			t.Errorf("%s alt kovası %d, panel sayısı %d bekleniyordu",
+				kod, k.Count, sayi)
+		}
+	}
+}
+
+// N11 KOVA SAYILARI DA PAZARYERİNİN PANELİNDEN GELİYOR.
+//
+// n11 tek statü kullandığı için fazla-sayma yok; ama panel sayısı büyük
+// katalogda eksik çekimden doğan sapmayı kapatıyor. Bu test n11'in
+// productStatus/saleStatus sayılarının yerel sayımı ezdiğini sınıyor.
+func TestN11KovaSayisiPaneldenGeliyor(t *testing.T) {
+	h := magazaKurulumu([]domain.ChannelPublication{
+		yayin("n11", "Active", "BK-1", 5),
+		yayin("n11", "Suspended", "BK-2", 0),
+	}, nil, nil, &domain.ChannelPullRun{
+		SellerID: magazaSatici, Channel: "n11",
+		TargetPartnerID: magazaHedef,
+		StatusCounts: map[string]int{
+			"Active:On_Sale": 1200, "Active:Out_Of_Stock": 45,
+			"Suspended": 30, "InApproval": 8, "InCatalogApproval": 3,
+			"CatalogRejected": 2, "Prohibited": 1, "Unlisted": 4,
+		},
+	})
+
+	out, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "n11",
+			TargetPartnerID: magazaHedef,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+
+	g := out.Filters[0]
+	bekle := map[string]int{
+		application.ListingGroupActive:      1200,
+		application.ListingDetailOutOfStock: 45,
+		"Suspended":                         30,
+		"InApproval":                        8,
+		"InCatalogApproval":                 3,
+		"CatalogRejected":                   2,
+		"Prohibited":                        1,
+		"Unlisted":                          4,
+	}
+	for kod, sayi := range bekle {
+		k := kovaBul(t, g.Items, kod)
+		if k.Count != sayi {
+			t.Errorf("%s kovası %d, panel sayısı %d bekleniyordu",
+				kod, k.Count, sayi)
+		}
 	}
 }
 
@@ -693,6 +833,124 @@ func TestMenseSuzgeciKovalariDaraltiyor(t *testing.T) {
 		application.ListingGroupActive); daktif.Count != 2 {
 		t.Errorf("dropshipping menşesinde aktif kovası %d, 2 bekleniyordu",
 			daktif.Count)
+	}
+}
+
+// ELLE VERİLEN MENŞE KARARI KODDAN GELEN MENŞEYİ EZİYOR: satıcı kodu
+// işaret taşımadığı için kural "firma" diyordu; kullanıcı İşlemler
+// menüsünden "dropshipping" dedi ve satır artık dropshipping sayılıyor.
+// Menşe kuralının yanıldığı YCP-YT gibi ilanların tek çözümü bu.
+func TestElleMenseKarariKoddanGelenMenseyiEziyor(t *testing.T) {
+	// "KKP-3" kodunda dropshipping işareti yok → kural firma der.
+	h := magazaKurulumu([]domain.ChannelPublication{
+		yayin("trendyol", "onSale", "KKP-3", 5),
+	}, nil, nil, nil, &sahteMenseKararlari{
+		kararlar: []application.ListingOriginOverride{{
+			Channel: "trendyol", Barcode: "KKP-3",
+			Origin: application.ListingOriginDropshipping,
+		}},
+	})
+
+	// KARAR OLMADAN firma; kararla dropshipping. DROPSHIPPING süzgecinde
+	// görünmesi, kararın kuralı ezdiğini gösteriyor.
+	drop, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+			Origin:          application.ListingOriginDropshipping,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+	if drop.Page.Total != 1 {
+		t.Errorf("dropshipping listesi %d, 1 bekleniyordu (karar kuralı "+
+			"ezmedi)", drop.Page.Total)
+	}
+	// MENŞE SAYILARI DA KARARI YANSITIYOR.
+	if drop.OriginCounts.Dropshipping != 1 || drop.OriginCounts.Firma != 0 {
+		t.Errorf("menşe sayıları %+v, {firma:0 dropshipping:1} "+
+			"bekleniyordu", drop.OriginCounts)
+	}
+
+	// FİRMA SÜZGECİNDE ARTIK YOK.
+	firma, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+			Origin:          application.ListingOriginFirma,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+	if firma.Page.Total != 0 {
+		t.Errorf("firma listesi %d, 0 bekleniyordu", firma.Page.Total)
+	}
+}
+
+// MENŞE SEÇİLİYKEN PANEL SAYISI KAPANIYOR: panel sayısı bütün mağazanın
+// (firma + dropshipping); firma/dropshipping ayrımını pazaryeri bilmiyor.
+// "Firma" seçiliyken o menşenin kendi satırları yerel sayılıyor ve üst
+// kovaların toplamı firma toplamına eşit çıkıyor (yerel sayım partisyon,
+// her ürün tek üst kovada). Hamile Meyveli mağazasında görülen "bir
+// eksik" buydu: Trendyol'un notOnSale süzgeci bir ürünü eksik sayıyor,
+// panel üst kovaları (27) mağaza toplamına (28) tutmuyordu; menşe
+// seçilince yerel sayım tam tutuyor.
+func TestMenseSeciliykenPanelSayisiKapaniyor(t *testing.T) {
+	run := &domain.ChannelPullRun{
+		SellerID: magazaSatici, Channel: "trendyol",
+		TargetPartnerID: magazaHedef,
+		// PANEL YEREL SAYIMLA BİLEREK ÇELİŞİYOR: panel ezmesi menşe
+		// seçiliyken de çalışsaydı aktif 999 görünürdü.
+		StatusCounts: map[string]int{
+			"onSale": 999, "notOnSale": 888, "unapproved": 777,
+		},
+	}
+	h := magazaKurulumu([]domain.ChannelPublication{
+		yayin("trendyol", "onSale", "KKP-1", 5),   // firma · aktif
+		yayin("trendyol", "onSale", "KKP-2", 5),   // firma · aktif
+		yayin("trendyol", "archived", "KKP-3", 0), // firma · pasif
+		yayin("trendyol", "rejected", "KKP-4", 0), // firma · onay
+	}, nil, nil, run)
+
+	// MENŞE = FİRMA → YEREL SAYIM.
+	firma, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+			Origin:          application.ListingOriginFirma,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+	g := firma.Filters[0]
+	aktif := kovaBul(t, g.Items, application.ListingGroupActive)
+	onay := kovaBul(t, g.Items, application.ListingGroupApproval)
+	pasif := kovaBul(t, g.Items, application.ListingGroupPassive)
+	if aktif.Count != 2 || onay.Count != 1 || pasif.Count != 1 {
+		t.Fatalf("firma kovaları aktif=%d onay=%d pasif=%d, 2/1/1 "+
+			"bekleniyordu (panel ezmesi menşe seçiliyken kapanmalı)",
+			aktif.Count, onay.Count, pasif.Count)
+	}
+	// ÜST KOVALARIN TOPLAMI FİRMA TOPLAMINA EŞİT.
+	if toplam := aktif.Count + onay.Count + pasif.Count; toplam !=
+		firma.OriginCounts.Firma {
+		t.Errorf("üst kova toplamı %d, firma toplamı %d — tutmuyor",
+			toplam, firma.OriginCounts.Firma)
+	}
+
+	// MENŞE = TOPLAM → PANEL SAYISI KAZANIYOR (karşıt kontrol).
+	tumu, err := h.Handle(context.Background(),
+		&query.ListSellerListingsRequest{
+			SellerID: magazaSatici, Channel: "trendyol",
+			TargetPartnerID: magazaHedef,
+		})
+	if err != nil {
+		t.Fatalf("sorgu hatası: %v", err)
+	}
+	if k := kovaBul(t, tumu.Filters[0].Items,
+		application.ListingGroupActive); k.Count != 999 {
+		t.Errorf("toplamda aktif kovası %d, panel sayısı 999 bekleniyordu",
+			k.Count)
 	}
 }
 

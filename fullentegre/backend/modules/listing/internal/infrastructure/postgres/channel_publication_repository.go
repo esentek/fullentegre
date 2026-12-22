@@ -58,7 +58,8 @@ func (r *ChannelPublicationRepo) ForProduct(ctx context.Context,
 		       coalesce(cp.target_partner_id::text, ''),
 		       cp.external_id, cp.listing_title,
 		       cp.external_status, cp.external_status_at,
-		       cp.last_error, cp.raw_state, cp.created_at
+		       cp.last_error, cp.raw_state, cp.created_at,
+		       cp.extra_statuses
 		  FROM listing.channel_publications cp
 		 WHERE cp.seller_id = $1 AND cp.product_id = $2
 		 ORDER BY cp.variant_id, cp.channel, cp.target_partner_id`,
@@ -89,7 +90,7 @@ func (r *ChannelPublicationRepo) ForProduct(ctx context.Context,
 			&p.TargetPartnerID, &p.ExternalID, &p.ListingTitle,
 			&p.ExternalStatus,
 			&p.ExternalStatusAt, &p.LastError, &p.RawState,
-			&p.CreatedAt); err != nil {
+			&p.CreatedAt, &p.ExtraStatuses); err != nil {
 			return nil, err
 		}
 		p.SellerID = sellerID
@@ -340,7 +341,7 @@ func (r *ChannelPublicationRepo) ByTarget(ctx context.Context,
 		       list_price::text, sale_price::text, vat_rate::text, stock,
 		       external_id, listing_title,
 		       external_status, external_status_at,
-		       last_error, raw_state
+		       last_error, raw_state, extra_statuses
 		  FROM listing.channel_publications
 		 WHERE seller_id = $1 AND variant_id = $2::uuid AND channel = $3
 		   AND coalesce(target_partner_id::text, '') = $4`,
@@ -351,7 +352,7 @@ func (r *ChannelPublicationRepo) ByTarget(ctx context.Context,
 			&list, &sale, &vat, &stock,
 			&p.ExternalID, &p.ListingTitle,
 			&p.ExternalStatus, &p.ExternalStatusAt,
-			&p.LastError, &p.RawState)
+			&p.LastError, &p.RawState, &p.ExtraStatuses)
 	if err != nil {
 		// İLAN YOKSA HATA DEĞİL: ürün o hedefte henüz açılmamış
 		// olabilir.
@@ -403,11 +404,14 @@ func (r *ChannelPublicationRepo) SaveState(ctx context.Context,
 		       raw_state = $7,
 		       listing_title = coalesce(nullif(btrim($8::text), ''),
 		                                cp.listing_title),
+		       -- NIL GELİRSE BOŞ DİZİ: kolon NOT NULL ve UPDATE'te
+		       -- varsayılan uygulanmıyor; nil parametre NULL giderdi.
+		       extra_statuses = coalesce($9::text[], '{}'),
 		       updated_at = now()
 		 WHERE cp.seller_id = $1 AND cp.id = $2::uuid`,
 		sellerID, pub.ID, pub.ExternalID, pub.ExternalStatus,
 		pub.ExternalStatusAt, pub.LastError, pub.RawState,
-		pub.ListingTitle)
+		pub.ListingTitle, pub.ExtraStatuses)
 	if isInvalidUUIDText(err) {
 		return domain.ErrItemNotFound()
 	}
@@ -698,7 +702,7 @@ func (r *ChannelPublicationRepo) DueForReconcile(ctx context.Context,
 		       barcode, merchant_sku,
 		       external_id, listing_title,
 		       external_status, external_status_at,
-		       last_error, created_at
+		       last_error, created_at, extra_statuses
 		  FROM listing.channel_publications
 		 WHERE target_partner_id IS NOT NULL
 		   AND (btrim(barcode) <> '' OR btrim(merchant_sku) <> '')
@@ -717,7 +721,7 @@ func (r *ChannelPublicationRepo) DueForReconcile(ctx context.Context,
 			&p.Values.Barcode, &p.Values.MerchantSKU,
 			&p.ExternalID, &p.ListingTitle,
 			&p.ExternalStatus, &p.ExternalStatusAt,
-			&p.LastError, &p.CreatedAt); err != nil {
+			&p.LastError, &p.CreatedAt, &p.ExtraStatuses); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -777,6 +781,7 @@ func (r *ChannelPublicationRepo) LinkFromUnlinked(ctx context.Context,
 		barcode, merchantSKU                 string
 		listingTitle, externalStatus, reason string
 		raw                                  []byte
+		extraStatuses                        []string
 	)
 	err = tx.QueryRow(ctx, `
 		DELETE FROM listing.unlinked_listings
@@ -784,11 +789,12 @@ func (r *ChannelPublicationRepo) LinkFromUnlinked(ctx context.Context,
 		RETURNING channel, target_partner_id::text, external_id,
 		          barcode, merchant_sku,
 		          listing_title, external_status, status_reason,
-		          raw_state`,
+		          raw_state, extra_statuses`,
 		sellerID, unlinkedID).
 		Scan(&channel, &targetPartnerID, &externalID,
 			&barcode, &merchantSKU,
-			&listingTitle, &externalStatus, &reason, &raw)
+			&listingTitle, &externalStatus, &reason, &raw,
+			&extraStatuses)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUIDText(err) {
 			return domain.ErrItemNotFound()
@@ -813,9 +819,10 @@ func (r *ChannelPublicationRepo) LinkFromUnlinked(ctx context.Context,
 		    (id, seller_id, product_id, variant_id, channel,
 		     target_partner_id, barcode, merchant_sku,
 		     external_id, listing_title, external_status,
-		     external_status_at, last_error, raw_state)
+		     external_status_at, last_error, raw_state, extra_statuses)
 		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::uuid,
-		        $7, $8, $9, $10, $11, now(), $12, $13)
+		        $7, $8, $9, $10, $11, now(), $12, $13,
+		        coalesce($14::text[], '{}'))
 		ON CONFLICT (variant_id, channel, target_partner_id)
 		  WHERE target_partner_id IS NOT NULL
 		DO UPDATE SET
@@ -828,10 +835,15 @@ func (r *ChannelPublicationRepo) LinkFromUnlinked(ctx context.Context,
 		    external_status_at = now(),
 		    last_error = EXCLUDED.last_error,
 		    raw_state = EXCLUDED.raw_state,
+		    -- EK STATÜLER DE TAŞINIYOR: bağlanan ilan kesişen kovalarda
+		    -- (arşiv + kara liste) hemen doğru sayılsın; mutabakatı
+		    -- beklemek bir tur eksik gösterirdi.
+		    extra_statuses = EXCLUDED.extra_statuses,
 		    updated_at = now()`,
 		publicationID, sellerID, productID, variantID, channel,
 		targetPartnerID, barcode, merchantSKU,
-		externalID, listingTitle, externalStatus, reason, raw); err != nil {
+		externalID, listingTitle, externalStatus, reason, raw,
+		extraStatuses); err != nil {
 
 		if isInvalidUUIDText(err) {
 			return domain.ErrItemNotFound()
@@ -874,7 +886,7 @@ func (r *ChannelPublicationRepo) ForTarget(ctx context.Context,
 		       cp.vat_rate::text, cp.stock,
 		       cp.external_id, cp.listing_title,
 		       cp.external_status, cp.external_status_at,
-		       cp.last_error, cp.created_at
+		       cp.last_error, cp.created_at, cp.extra_statuses
 		  FROM listing.channel_publications cp
 		 WHERE cp.seller_id = $1::uuid
 		   AND ($2 = '' OR cp.channel = $2)
@@ -906,7 +918,7 @@ func (r *ChannelPublicationRepo) ForTarget(ctx context.Context,
 			&list, &sale, &vat, &stock,
 			&p.ExternalID, &p.ListingTitle,
 			&p.ExternalStatus, &p.ExternalStatusAt,
-			&p.LastError, &p.CreatedAt); err != nil {
+			&p.LastError, &p.CreatedAt, &p.ExtraStatuses); err != nil {
 			return nil, err
 		}
 		p.SellerID = sellerID

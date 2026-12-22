@@ -106,6 +106,16 @@ type ChannelPublication struct {
 	// bulamıyor. Tanınmayan değer de olduğu gibi saklanıyor.
 	ExternalStatus string
 
+	// ExtraStatuses, BASKIN ad DIŞINDA aynı anda açık olan ham statüler.
+	//
+	// Trendyol tek bir statü alanı döndürmüyor; bir ilan aynı anda hem
+	// arşivde hem kara listede olabiliyor. `ExternalStatus` baskın olanı
+	// taşıyor, bu alan ötekileri — kova sayıları pazaryerinin kendi
+	// paneliyle ancak böyle tutuyor. Bağlanmamış ilandaki aynı alanın
+	// (UnlinkedListing.ExtraStatuses) bağlı ilandaki karşılığı; ikisi de
+	// aynı sınıflandırmadan geçiyor.
+	ExtraStatuses []string
+
 	// ExternalStatusAt, statünün okunduğu an. Mutabakat döngüsü
 	// aralığını buna bakarak seyreltiyor.
 	ExternalStatusAt *time.Time
@@ -390,7 +400,8 @@ func FindPublication(list []ChannelPublication,
 // ötekini unutmak sessizce yarım kayıt bırakırdı — kolon da zaten tam o
 // yüzden boş kalmıştı. Tek metot, tek çağrı, unutulacak bir adım yok.
 func (p *ChannelPublication) MarkExternalState(externalID, status,
-	title string, reasons []string, raw []byte, at time.Time) {
+	title string, reasons, extraStatuses []string, raw []byte,
+	at time.Time) {
 
 	if trimmed := strings.TrimSpace(externalID); trimmed != "" {
 		// KİMLİK BOŞ GELİRSE ESKİSİ KORUNUYOR: bazı uçlar statüyü
@@ -410,6 +421,11 @@ func (p *ChannelPublication) MarkExternalState(externalID, status,
 		p.ListingTitle = trimmed
 	}
 	p.ExternalStatus = strings.TrimSpace(status)
+	// EK STATÜLER HER ZAMAN YENİDEN YAZILIYOR: ilan arşivden çıkınca ya
+	// da kara listeden kurtulunca o bayrak düşmeli. Boş/nil gelince alan
+	// temizleniyor — eski bayrağı bırakmak, geçmiş bir durumu bugünkü
+	// kovada saymak olurdu.
+	p.ExtraStatuses = extraStatuses
 	p.LastError = strings.TrimSpace(strings.Join(reasons, " · "))
 	if len(raw) > 0 {
 		p.RawState = raw

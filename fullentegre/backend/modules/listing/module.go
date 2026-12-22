@@ -153,6 +153,7 @@ func New(d Deps) (*Module, error) {
 	dispatches := postgres.NewProductDispatchRepo(d.Pool)
 	unlinked := postgres.NewUnlinkedListingRepo(d.Pool)
 	pullRuns := postgres.NewChannelPullRunRepo(d.Pool)
+	originOverrides := postgres.NewListingOriginOverrideRepo(d.Pool)
 
 	// ── Köprüler ──
 	products := gateway.NewCatalogProducts(d.Catalog)
@@ -351,6 +352,8 @@ func New(d Deps) (*Module, error) {
 					anyCredentials, ids),
 				LinkListing: command.NewLinkListingHandler(
 					products, unlinked, publications, ids),
+				SetListingOrigin: command.NewSetListingOriginHandler(
+					originOverrides),
 				RefreshStoreListings: refreshStoreListings,
 				UpsertTransferTemplate: command.NewUpsertTransferTemplateHandler(
 					templates, channelRules, ids),
@@ -373,7 +376,7 @@ func New(d Deps) (*Module, error) {
 				// hesabı tek yerde (query/listing_status.go).
 				ListSellerListings: query.NewListSellerListingsHandler(
 					publications, unlinked, pullRuns, productSummaries,
-					sellers, listingActions),
+					sellers, listingActions, originOverrides),
 				StoreRefreshStatus: storeRefreshStatus,
 				ListChannelStores: query.NewListChannelStoresHandler(
 					connections, sellers, listingCatalogs),

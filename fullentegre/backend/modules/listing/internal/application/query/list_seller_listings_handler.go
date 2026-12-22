@@ -122,6 +122,10 @@ type ListSellerListingsHandler struct {
 	sellers application.SellerDirectory
 
 	actions map[string]application.ChannelListingActions
+
+	// origins, kullanıcının elle verdiği menşe kararları. Nil
+	// verilebilir: karar yoksa menşe yalnız koddan türüyor.
+	origins application.ListingOriginOverrideRepository
 }
 
 func NewListSellerListingsHandler(
@@ -131,6 +135,7 @@ func NewListSellerListingsHandler(
 	summaries application.CatalogProductSummaries,
 	sellers application.SellerDirectory,
 	actions []application.ChannelListingActions,
+	origins application.ListingOriginOverrideRepository,
 ) *ListSellerListingsHandler {
 
 	byChannel := make(map[string]application.ChannelListingActions,
@@ -143,7 +148,7 @@ func NewListSellerListingsHandler(
 	return &ListSellerListingsHandler{
 		publications: publications, unlinked: unlinked,
 		pullRuns: pullRuns, summaries: summaries, sellers: sellers,
-		actions: byChannel,
+		actions: byChannel, origins: origins,
 	}
 }
 
@@ -169,6 +174,13 @@ func (h *ListSellerListingsHandler) Handle(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
+
+	// MENŞE BÜTÜN SAYIMLARDAN ÖNCE BELİRLENİYOR: her satırın menşesi ya
+	// koddan türüyor (ListingOrigin) ya da kullanıcının elle verdiği
+	// karardan. Karar koddan önce geliyor. Menşe sayıları, süzgeç ve
+	// liste bu etkin menşeyi kullanıyor, bu yüzden burada bir kez
+	// hesaplanıp satıra yazılıyor.
+	h.applyOrigins(ctx, req.SellerID, rows)
 
 	// BAĞLI ÜRÜNLERİN ADI TEK ÇAĞRIDA: satır başına sorulsaydı yüz
 	// satırlık bir sayfa yüz çağrı ederdi.
@@ -206,10 +218,23 @@ func (h *ListSellerListingsHandler) Handle(ctx context.Context,
 	// satırları geçiriyor (varsayılan = tümü).
 	rows = filterByOrigin(rows, origin)
 
+	// SON ÇEKME TURU BİR KEZ OKUNUYOR: hem panel kova sayıları
+	// (aşağıda kovaları ezen sayı) hem ekranın altındaki hata ve "en son
+	// güncelleme" buradan geliyor. İkinci kez sorulmuyor.
+	run := h.latestRun(ctx, req.SellerID, channel, partnerID)
+
 	// SÜZGEÇ GRUPLARI VE SAYILARI, SÜZGEÇ UYGULANMADAN ÖNCE
 	// SAYILIYOR: kullanıcı "Tükenenler"i seçtiğinde öteki kovaların
 	// sayısı sıfıra düşmemeli — yoksa başka bir kovaya geçemez.
-	out.Filters = h.filterGroups(channel, rows)
+	//
+	// MENŞE PANEL SAYISINI KAPATIYOR: panel sayısı (Trendyol status
+	// filtresi → totalElements) BÜTÜN mağazanın sayısı; firma ile
+	// dropshipping ayrımı BİZİM kavramımız, pazaryeri onu bilmiyor. Bu
+	// yüzden panel sayısı yalnız "Toplam"da (origin boş) kovaları
+	// eziyor; "Firma" ya da "Dropshipping" seçiliyken o menşenin kendi
+	// satırları yerel olarak sayılıyor (her ürün tek kovada → toplam
+	// tutuyor).
+	out.Filters = h.filterGroups(channel, rows, run, origin)
 
 	// SÜZGEÇLER SIRAYLA UYGULANIYOR; aralarında VE mantığı.
 	kalan := filterByCodes(rows, req)
@@ -246,7 +271,7 @@ func (h *ListSellerListingsHandler) Handle(ctx context.Context,
 		out.Listings = append(out.Listings, r.toView(names))
 	}
 
-	if run := h.latestRun(ctx, req.SellerID, channel, partnerID); run != nil {
+	if run != nil {
 		out.Error = run.LastError
 		if !run.LastRunAt.IsZero() {
 			out.LastRunAt = run.LastRunAt.UTC().Format(time.RFC3339)
@@ -347,7 +372,8 @@ func (h *ListSellerListingsHandler) productSummaries(ctx context.Context,
 // "Onay Sürecindeki Ürünler"i ile Hepsiburada'nın "Satışa Hazır"ı aynı
 // kutuya düşerdi ve kullanıcı ikisini de panelinde bulamazdı.
 func (h *ListSellerListingsHandler) filterGroups(channel string,
-	rows []sellerListingRow) []application.ListingFilterGroupView {
+	rows []sellerListingRow, run *domain.ChannelPullRun,
+	origin string) []application.ListingFilterGroupView {
 
 	matrix, known := h.actions[channel]
 	if !known {
@@ -369,6 +395,29 @@ func (h *ListSellerListingsHandler) filterGroups(channel string,
 			}
 			for _, code := range codes {
 				counts[key][code]++
+			}
+		}
+	}
+
+	// PANEL SAYISI YEREL SAYIMI EZİYOR: pazaryeri bir ilanı aynı anda
+	// birden çok bayrakla işaretliyor ve kendi panelinde onları kendi
+	// iç kuralıyla sayıyor — o kural belgede yok, bu yüzden yerel bayrak
+	// sayımı panelden sapıyordu (ham arşiv 6812 vs panel 6801). Kanal
+	// panel sayısını verebiliyorsa (Trendyol status filtresi →
+	// totalElements) o kovalar doğrudan panelin sayısıyla yazılıyor.
+	// Status süzgeci olmayan kovalar (Tükenenler, Fiyatı Girilmesi
+	// Gerekenler) haritada yok ve yerel sayımda kalıyor.
+	//
+	// YALNIZ "TOPLAM"DA (origin boş): panel sayısı bütün mağazanın;
+	// firma/dropshipping ayrımını pazaryeri bilmiyor. Menşe seçiliyken
+	// panel ezmesi kapanıyor ve o menşenin satırları yerel sayılıyor.
+	if origin == "" && run != nil && len(run.StatusCounts) > 0 {
+		if pc, ok := matrix.(application.ChannelPanelCounts); ok {
+			if counts[application.ListingFilterKeyStatus] == nil {
+				counts[application.ListingFilterKeyStatus] = map[string]int{}
+			}
+			for code, n := range pc.PanelCounts(run.StatusCounts) {
+				counts[application.ListingFilterKeyStatus][code] = n
 			}
 		}
 	}
@@ -486,14 +535,57 @@ func validOrigin(origin string) bool {
 	return false
 }
 
+// applyOrigins, her satırın ETKİN menşesini belirler ve satıra yazar.
+//
+// KARAR KODDAN ÖNCE: menşe normalde satıcı kodu ve barkoddaki önek/sonek
+// kuralından türüyor (application.ListingOrigin) ama o kural her ilanı
+// doğru ayıramıyor. Kullanıcı bir ilanı İşlemler menüsünden elle
+// işaretlediyse o karar kuralı eziyor.
+//
+// KARARLAR TEK SORGUDA: satıcının bütün kararları bir kez okunup
+// (kanal, barkod, stok kodu) anahtarıyla eşleniyor. Depo yoksa ya da
+// okunamıyorsa menşe yalnız koddan türüyor — liste yine çiziliyor.
+func (h *ListSellerListingsHandler) applyOrigins(ctx context.Context,
+	sellerID string, rows []sellerListingRow) {
+
+	kararlar := map[string]string{}
+	if h.origins != nil {
+		if list, err := h.origins.ForSeller(ctx, sellerID); err == nil {
+			for _, ov := range list {
+				kararlar[originKey(ov.Channel, ov.Barcode,
+					ov.MerchantSKU)] = ov.Origin
+			}
+		}
+	}
+
+	for i := range rows {
+		if karar, varsa := kararlar[originKey(rows[i].channel,
+			rows[i].barcode, rows[i].merchantSKU)]; varsa {
+			rows[i].origin = karar
+			continue
+		}
+		rows[i].origin = application.ListingOrigin(rows[i].merchantSKU,
+			rows[i].barcode)
+	}
+}
+
+// originKey, menşe kararı haritasının anahtarı.
+//
+// KANAL + KODLAR: aynı barkod iki ayrı pazaryerinde ayrı ilan; menşe
+// kararı kanal başına tutuluyor. Ayraç veride geçmeyen bir karakter.
+func originKey(channel, barcode, merchantSKU string) string {
+	return strings.TrimSpace(channel) + "\x1f" +
+		strings.TrimSpace(barcode) + "\x1f" + strings.TrimSpace(merchantSKU)
+}
+
 // filterByOrigin, satırları seçilen menşeye (firma / dropshipping)
 // indirir.
 //
 // BOŞ SEÇİM BÜTÜN SATIRLAR: varsayılan "tümü" ve liste olduğu gibi
 // geçiyor — masaüstü menşeyi göndermeden de eski davranışı görüyor.
 //
-// AYRIM TEK YERDE: her satırın menşei application.ListingOrigin ile,
-// satıcı kodu ve barkoddan hesaplanıyor.
+// SATIRIN ETKİN MENŞESİNİ KULLANIYOR: applyOrigins önceden hesapladı
+// (koddan ya da elle verilmiş karardan).
 func filterByOrigin(rows []sellerListingRow,
 	origin string) []sellerListingRow {
 
@@ -503,7 +595,7 @@ func filterByOrigin(rows []sellerListingRow,
 	}
 	out := make([]sellerListingRow, 0, len(rows))
 	for _, r := range rows {
-		if application.ListingOrigin(r.merchantSKU, r.barcode) == origin {
+		if r.origin == origin {
 			out = append(out, r)
 		}
 	}
@@ -515,13 +607,14 @@ func filterByOrigin(rows []sellerListingRow,
 // SÜZGEÇLER UYGULANMADAN ÖNCEKİ KÜME ÜZERİNDEN ÇAĞRILIYOR: üç menşe
 // düğmesinin etiketi, menşe seçiminden bağımsız olarak tam dağılımı
 // göstermek zorunda.
+//
+// SATIRIN ETKİN MENŞESİNİ KULLANIYOR: applyOrigins önceden hesapladı.
 func originCounts(
 	rows []sellerListingRow) application.SellerListingsOriginCounts {
 
 	counts := application.SellerListingsOriginCounts{All: len(rows)}
 	for _, r := range rows {
-		if application.ListingOrigin(r.merchantSKU, r.barcode) ==
-			application.ListingOriginDropshipping {
+		if r.origin == application.ListingOriginDropshipping {
 			counts.Dropshipping++
 		} else {
 			counts.Firma++
@@ -723,6 +816,11 @@ type sellerListingRow struct {
 	barcode      string
 	merchantSKU  string
 
+	// origin, satırın ETKİN menşesi: "firma" ya da "dropshipping".
+	// applyOrigins dolduruyor — ya koddan (ListingOrigin) ya da elle
+	// verilmiş karardan. Menşe sayıları, süzgeç ve liste bunu okuyor.
+	origin string
+
 	stock     *int64
 	salePrice *domain.Money
 	listPrice *domain.Money
@@ -783,6 +881,11 @@ func (h *ListSellerListingsHandler) fromPublication(
 
 	h.classify(&row, application.ListingStatusInput{
 		ExternalStatus: p.ExternalStatus,
+		// ÖTEKİ BAYRAKLAR: bağlı ilan da aynı anda hem arşivde hem kara
+		// listede olabiliyor; bağlanmamış ilandaki (fromUnlinked) ile
+		// aynı kova sayımı buraya da geldi. Yoksa bir ürün ana ürüne
+		// bağlanır bağlanmaz kesişen kovalarda eksik sayılırdı.
+		ExtraStatuses: p.ExtraStatuses,
 		// STATÜ OKUNDU MU: zaman damgası varsa mutabakat döngüsü bu
 		// ilanı en az bir kez sormuş demektir. Hepsiburada'nın adsız
 		// kovaları bu ayrıma dayanıyor.
@@ -862,6 +965,7 @@ func (r sellerListingRow) toView(
 		Channel:         r.channel,
 		TargetPartnerID: r.targetPartnerID,
 		TargetName:      names[r.targetPartnerID],
+		Origin:          r.origin,
 		ImageURL:        r.imageURL,
 		ListingTitle:    r.listingTitle,
 		ExternalID:      r.externalID,
