@@ -276,6 +276,16 @@ private:
     QWidget *islemHucresi(const QJsonObject &ilan);
     QWidget *pazaryeriIslemHucresi(const QJsonObject &ilan);
 
+    // menseAta, ilanın menşesini (firma / dropshipping) elle tanımlar ve
+    // listeyi tazeler. İşlemler menüsündeki iki seçenek bunu çağırıyor.
+    void menseAta(const QString &barkod, const QString &stokKodu,
+                  const QString &kod);
+
+    // kodHucresineTiklandi, barkod / stok kodu hücresine tıklamayı
+    // karşılar; kırpılmış kodun tam hâlini kopyalanabilir kutuda açar.
+    void kodHucresineTiklandi(int satir, int kolon);
+    void kodKutusuGoster(const QString &baslik, const QString &deger);
+
     void bagla(const QString &publicationId, const QString &kanal,
                const QString &barkod);
     void bagiKaldir(const QString &publicationId, const QString &urunAdi);
@@ -307,8 +317,9 @@ private:
     QString m_magazaAdi;
 
     // m_origin, menşe segmenti: "" (tümü) · "firma" · "dropshipping".
-    // İsteğe `origin` olarak gidiyor; satıcı/pazaryeri değişince "" olur.
-    QString m_origin;
+    // İsteğe `origin` olarak gidiyor. VARSAYILAN "firma": sayfa firma
+    // ürünleriyle açılıyor, segment şeridinde de Firma seçili başlıyor.
+    QString m_origin = QStringLiteral("firma");
 
     // m_firmaId, kurulumun sahibi firma — isteğe `seller_id`.
     //

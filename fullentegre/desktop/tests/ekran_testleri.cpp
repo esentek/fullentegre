@@ -48,8 +48,10 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDateEdit>
+#include <QDialog>
 #include <QSignalSpy>
 #include <QStackedWidget>
 #include <QHeaderView>
@@ -673,6 +675,7 @@ private slots:
     void ilanPaneliBosListedeYaziGosteriyor();
     void ilanPaneliGonderimDurumunuHedefBasinaYaziyor();
     void baglanmamisIlanlarKolonlariVeBosDurumu();
+    void pazaryeriUrunleriKodHucresiTiklayincaKopyaKutusuAcar();
     void pazaryeriUrunleriKenariDogrulanmisKanallariGosteriyor();
     void pazaryeriUrunleriIstegiFirmaVeMagazayiAyiriyor();
     void pazaryeriUrunleriFirmasizIstekAtmiyor();
@@ -7651,7 +7654,11 @@ void EkranTestleri::baglanmamisIlanlarKolonlariVeBosDurumu()
              QString::fromUtf8("BARKOD"));
     QCOMPARE(t->horizontalHeaderItem(9)->text(),
              QString::fromUtf8("PAZARYERİ İŞLEMLERİ"));
-    QCOMPARE(t->item(0, 2)->text(), QString("8690000001"));
+    // BARKOD KISALTILMIŞ GÖSTERİLİYOR (ilk dört karakter + "…"), tam hâli
+    // Qt::UserRole'da — hücreye tıklanınca kopyalanabilir kutuda açılıyor.
+    QCOMPARE(t->item(0, 2)->text(), QString::fromUtf8("8690…"));
+    QCOMPARE(t->item(0, 2)->data(Qt::UserRole).toString(),
+             QString("8690000001"));
 
     // FİYAT PARA BİRİMİYLE: sayı tek başına stok sütunundan ayırt
     // edilemiyordu.
@@ -7672,6 +7679,56 @@ void EkranTestleri::baglanmamisIlanlarKolonlariVeBosDurumu()
              "boş durum yazısı görünmüyor");
     QVERIFY2(!t->isVisible(), "boş listede tablo görünüyor");
 
+    delete sayfa;
+    delete api;
+}
+
+// BARKOD / STOK KODU HÜCRESİ TIKLANINCA TAM HÂLİ KOPYALANABİLİR KUTUDA
+// AÇILIYOR: tabloda kırpık (ilk dört karakter) gösteriliyor; kullanıcı
+// tam kodu bu kutudan kopyalıyor.
+void EkranTestleri::pazaryeriUrunleriKodHucresiTiklayincaKopyaKutusuAcar()
+{
+    auto *api = pazaryeriApisi();
+    auto *sayfa = pazaryeriSayfasi(api);
+
+    QJsonObject yanit;
+    yanit["listings"] = QJsonArray{
+        ilanKaydi("1", QString::fromUtf8("Bebek bezi 2 numara"), false)};
+    yanit["page"] = ilanSayfaBilgisi(1);
+    sayfayiCiz(sayfa, yanit);
+
+    QTableWidget *t = sayfa->tablo();
+
+    // Barkod hücresine tıkla (kolon 2).
+    const QPoint nokta = t->visualItemRect(t->item(0, 2)).center();
+    QTest::mouseClick(t->viewport(), Qt::LeftButton, Qt::NoModifier, nokta);
+    QCoreApplication::processEvents();
+
+    // AÇILAN KUTU: tam barkodu taşıyan salt okunur QLineEdit'i olan,
+    // görünür bir QDialog.
+    QDialog *kutu = nullptr;
+    for (QWidget *w : QApplication::topLevelWidgets()) {
+        auto *d = qobject_cast<QDialog *>(w);
+        if (!d || !d->isVisible()) continue;
+        for (QLineEdit *le : d->findChildren<QLineEdit *>()) {
+            if (le->text() == QString("8690000001")) { kutu = d; break; }
+        }
+        if (kutu) break;
+    }
+    QVERIFY2(kutu, "barkod tıklanınca kopyalama kutusu açılmadı");
+
+    // KOPYALA DÜĞMESİ PANOYA TAM DEĞERİ ALIYOR.
+    QClipboard *pano = QApplication::clipboard();
+    pano->clear();
+    QPushButton *kopyala = nullptr;
+    for (QPushButton *b : kutu->findChildren<QPushButton *>()) {
+        if (b->text().contains(QString::fromUtf8("Kopyala"))) kopyala = b;
+    }
+    QVERIFY2(kopyala, "kopyala düğmesi yok");
+    kopyala->click();
+    QCOMPARE(pano->text(), QString("8690000001"));
+
+    kutu->close();
     delete sayfa;
     delete api;
 }
@@ -8101,6 +8158,9 @@ void EkranTestleri::pazaryeriUrunleriMenseSegmentleri()
     api->ilanYaniti = yanit;
     sayfayiCiz(sayfa, yanit);
 
+    // menseSegmentleri() MANTIKSAL SIRA: [Toplam, Firma, Dropshipping].
+    // Şeritteki GÖRSEL sıra Firma · Dropshipping · Toplam; bu vektör sayı
+    // doğrulaması için mantıksal sırada duruyor.
     const QVector<QAbstractButton *> seg = sayfa->menseSegmentleri();
     QCOMPARE(seg.size(), 3);
     QVERIFY2(seg[0]->text().contains("7709"),
@@ -8110,19 +8170,26 @@ void EkranTestleri::pazaryeriUrunleriMenseSegmentleri()
     QVERIFY2(seg[2]->text().contains("7513"),
              qPrintable("dropshipping: " + seg[2]->text()));
 
-    // VARSAYILAN TÜMÜ: istek menşesiz gidiyor.
+    // VARSAYILAN FİRMA: sayfa açılışında istek origin=firma gidiyor ve
+    // Firma segmenti seçili başlıyor.
+    QCOMPARE(api->istekMense, QString("firma"));
+    QVERIFY2(seg[1]->isChecked(), "açılışta Firma seçili değil");
+
+    // TOPLAM SEÇİLİNCE origin boş GİDİYOR.
+    seg[0]->click();
+    QCoreApplication::processEvents();
     QCOMPARE(api->istekMense, QString());
 
-    // FİRMA SEÇİLİNCE origin=firma GİDİYOR.
-    seg[1]->click();
+    // DROPSHIPPING SEÇİLİNCE origin=dropshipping GİDİYOR.
+    seg[2]->click();
     QCoreApplication::processEvents();
-    QCOMPARE(api->istekMense, QString("firma"));
+    QCOMPARE(api->istekMense, QString("dropshipping"));
 
-    // SATICI DEĞİŞİNCE MENŞE SIFIRLANIYOR (Toplam'a dönüyor).
+    // SATICI DEĞİŞİNCE MENŞE FİRMAYA DÖNÜYOR.
     sayfa->saticiSec("f1");
     QCoreApplication::processEvents();
-    QCOMPARE(api->istekMense, QString());
-    QVERIFY2(seg[0]->isChecked(), "satıcı değişince Toplam seçili değil");
+    QCOMPARE(api->istekMense, QString("firma"));
+    QVERIFY2(seg[1]->isChecked(), "satıcı değişince Firma seçili değil");
 
     delete sayfa;
     delete api;
@@ -8591,22 +8658,35 @@ void EkranTestleri::pazaryeriUrunleriKapaliIslemPasifVeSebebiIpucunda()
     QVERIFY2(btn->menu(), "işlemler menüsü kurulmamış");
 
     const QList<QAction *> eylemler = btn->menu()->actions();
-    QCOMPARE(eylemler.size(), 3);
 
-    QAction *kapali = nullptr;
-    for (QAction *a : eylemler) {
-        if (a->text() == QString::fromUtf8("İçerik")) kapali = a;
-    }
+    // Menüde pazaryeri işleri (Stok, Fiyat, İçerik) + ayraç + iki menşe
+    // seçeneği var. Eylemleri metinlerine göre bulup sınıyoruz; sayıya
+    // sabitlenmek menşe seçenekleri eklenince kırılgan olurdu.
+    auto eylemBul = [&](const QString &metin) -> QAction * {
+        for (QAction *a : eylemler) {
+            if (a->text() == metin) return a;
+        }
+        return nullptr;
+    };
+
+    QAction *kapali = eylemBul(QString::fromUtf8("İçerik"));
     QVERIFY2(kapali, "kapalı iş menüde yok");
     QVERIFY2(!kapali->isEnabled(), "kapalı iş pasif değil");
     QVERIFY2(kapali->toolTip() == sebep,
              qPrintable("ipucu: " + kapali->toolTip()));
 
     // AÇIK İŞ ETKİN.
-    QVERIFY2(eylemler[0]->isEnabled(), "açık iş pasif çizilmiş");
-    QCOMPARE(eylemler[0]->text(), QString::fromUtf8("Stok"));
+    QAction *stok = eylemBul(QString::fromUtf8("Stok"));
+    QVERIFY2(stok && stok->isEnabled(), "açık iş (Stok) pasif çizilmiş");
 
-    // HİÇ İŞ YOKSA DÜĞME KAPALI, AMA SATIR YİNE ÇİZİLİYOR.
+    // MENŞE SEÇENEKLERİ HER ZAMAN VAR.
+    QVERIFY2(eylemBul(QString::fromUtf8("Firma Ürünü Olarak Tanımla")),
+             "Firma menşe seçeneği yok");
+    QVERIFY2(eylemBul(QString::fromUtf8("Dropshipping Ürünü Olarak Tanımla")),
+             "Dropshipping menşe seçeneği yok");
+
+    // HİÇ PAZARYERİ İŞİ YOKSA BİLE DÜĞME ETKİN: menşe seçenekleri hep
+    // duruyor ve satır yine çiziliyor.
     QJsonObject issiz;
     issiz["listings"] = QJsonArray{
         ilanKaydi("2", QString::fromUtf8("İşsiz ilan"), true)};
@@ -8615,7 +8695,9 @@ void EkranTestleri::pazaryeriUrunleriKapaliIslemPasifVeSebebiIpucunda()
     QCOMPARE(sayfa->tablo()->rowCount(), 1);
     QPushButton *bos = sayfa->tablo()->cellWidget(0, 9)
                            ->findChildren<QPushButton *>().value(0);
-    QVERIFY2(bos && !bos->isEnabled(), "işsiz satırda düğme etkin");
+    QVERIFY2(bos && bos->isEnabled(),
+             "menşe seçenekleri varken düğme pasif");
+    QCOMPARE(bos->menu()->actions().size(), 2);
 
     delete sayfa;
     delete api;

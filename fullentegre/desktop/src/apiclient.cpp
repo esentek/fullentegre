@@ -1538,6 +1538,27 @@ void ApiClient::unlinkSellerListing(
     });
 }
 
+void ApiClient::setSellerListingOrigin(
+    const QString &sellerId, const QString &channel,
+    const QString &barcode, const QString &merchantSku,
+    const QString &origin,
+    std::function<void(bool, QString)> callback)
+{
+    QJsonObject body;
+    body["seller_id"] = sellerId;
+    body["channel"] = channel;
+    body["barcode"] = barcode;
+    body["merchant_sku"] = merchantSku;
+    body["origin"] = origin;
+
+    send("PUT", "/api/v1/listing/seller-listings/origin",
+         QJsonDocument(body).toJson(),
+         [callback](int status, QByteArray data) {
+        const bool ok = (status == 200);
+        callback(ok, ok ? QString() : errorMessage(data));
+    });
+}
+
 void ApiClient::previewCatalogChannelValues(
     const QJsonObject &body,
     std::function<void(bool, QJsonArray)> callback)

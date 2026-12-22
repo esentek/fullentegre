@@ -16,9 +16,11 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFont>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -392,6 +394,39 @@ QTableWidgetItem *metinHucresi(const QString &metin,
         metin.trimmed().isEmpty() ? QString::fromUtf8("—") : metin);
     h->setFlags(h->flags() & ~Qt::ItemIsEditable);
     h->setTextAlignment(int(hiza));
+    return h;
+}
+
+// kodHucresi, barkod ve satıcı stok kodu hücresi.
+//
+// KISALTILMIŞ GÖSTERİLİYOR, TAMAMI TIKLAYINCA AÇILIYOR: barkod on üç
+// hane, satıcı stok kodu daha da uzun olabiliyor ve tam hâli bu iki
+// kolonu şişirip ilan başlığını eziyordu. İlk dört karakter yetiyor;
+// satır zaten ilan adından tanınıyor, kolonlar da daralıyor. Kırpılmış
+// bir kodun kendisi hiçbir işe yaramaz ama kopyalanabilmesi gerekiyor:
+// hücreye tıklanınca tam hâli kopyalanabilir kutuda açılıyor.
+//
+// Tam değer Qt::UserRole'da; tabloya bağlı tıklama işleyicisi oradan
+// okuyor. Boş değer tıklanabilir değil — düz çizgi görünüyor.
+QTableWidgetItem *kodHucresi(const QString &deger)
+{
+    const QString kod = deger.trimmed();
+    if (kod.isEmpty()) return metinHucresi(QString());
+
+    const QString kisa = kod.size() > 4
+                             ? kod.left(4) + QString::fromUtf8("…")
+                             : kod;
+    auto *h = new QTableWidgetItem(kisa);
+    h->setFlags(h->flags() & ~Qt::ItemIsEditable);
+    h->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    h->setData(Qt::UserRole, kod);
+    h->setToolTip(kod + QString::fromUtf8("\n(tıkla: tam hâli ve kopyala)"));
+    // TIKLANABİLİR GÖRÜNÜYOR: bağ rengi ve altı çizili yazı. Dört
+    // karaktere tıklanabileceğini kullanıcı başka türlü anlamıyor.
+    h->setForeground(QColor("#2F6FED"));
+    QFont f = h->font();
+    f.setUnderline(true);
+    h->setFont(f);
     return h;
 }
 
@@ -867,10 +902,14 @@ QLayout *UnlinkedListingsPage::menseSeritKur()
     m_segFirma = menseSegKur(QString::fromUtf8("Firma Ürünleri"), "firma");
     m_segDrop = menseSegKur(QString::fromUtf8("Dropshipping"),
                             "dropshipping");
-    m_segTumu->setChecked(true);
-    serit->addWidget(m_segTumu);
+    // SIRA: FİRMA · DROPSHIPPING · TOPLAM. Firmanın kendi ürünleri asıl
+    // iş; dropshipping ikinci; "Toplam" en sonda, çünkü amaç her girişte
+    // bütün mağazayı değil önce firma ürünlerini görmek. Varsayılan
+    // seçim FİRMA — sayfa firma ürünleriyle açılıyor.
+    m_segFirma->setChecked(true);
     serit->addWidget(m_segFirma);
     serit->addWidget(m_segDrop);
+    serit->addWidget(m_segTumu);
     serit->addStretch(1);
 
     // VARYANT SAYACI BOŞSA HİÇ YAZILMIYOR: her pazaryeri bu sayıyı
@@ -1015,6 +1054,12 @@ void UnlinkedListingsPage::tabloKur()
     // okunmaz yapıyor.
     m_tablo->setSelectionMode(QAbstractItemView::NoSelection);
     m_tablo->setFocusPolicy(Qt::NoFocus);
+    // BARKOD / STOK KODU HÜCRESİ TIKLANINCA TAM HÂLİNİ AÇIYOR.
+    // Hücreler kırpılmış gösteriliyor; tıklama tam değeri kopyalanabilir
+    // kutuda açar (öteki kolonlar pencere taşıyor, tıklamayı kendileri
+    // yutuyor, bu yüzden yalnız bu iki kolon için iş yapıyor).
+    connect(m_tablo, &QTableWidget::cellClicked, this,
+            &UnlinkedListingsPage::kodHucresineTiklandi);
     m_tablo->setShowGrid(false);
     m_tablo->setAlternatingRowColors(false);
     // SATIR BOYU SABİT: ilan başlığı ve ana ürün adı en çok iki satır
@@ -1268,10 +1313,11 @@ void UnlinkedListingsPage::kanallariCiz()
     }
 
     baslikTazele();
-    // MENŞE SIFIRLANIYOR: pazaryeri/satıcı değişince segment "Toplam
-    // İlanlar"a dönüyor; her pazaryerinin kendi dağılımı var.
-    m_origin.clear();
-    if (m_segTumu) m_segTumu->setChecked(true);
+    // MENŞE FİRMAYA DÖNÜYOR: pazaryeri/satıcı değişince segment "Firma
+    // Ürünleri"ne dönüyor; sayfa her girişte önce firma ürünleriyle
+    // açılıyor.
+    m_origin = QStringLiteral("firma");
+    if (m_segFirma) m_segFirma->setChecked(true);
     yuklemeDurumunuGoster();
     m_offset = 0;
     ilanlariYukle();
@@ -1317,10 +1363,11 @@ void UnlinkedListingsPage::pazaryeriSec(const QString &kanal)
     }
 
     baslikTazele();
-    // MENŞE SIFIRLANIYOR: pazaryeri/satıcı değişince segment "Toplam
-    // İlanlar"a dönüyor; her pazaryerinin kendi dağılımı var.
-    m_origin.clear();
-    if (m_segTumu) m_segTumu->setChecked(true);
+    // MENŞE FİRMAYA DÖNÜYOR: pazaryeri/satıcı değişince segment "Firma
+    // Ürünleri"ne dönüyor; sayfa her girişte önce firma ürünleriyle
+    // açılıyor.
+    m_origin = QStringLiteral("firma");
+    if (m_segFirma) m_segFirma->setChecked(true);
     yuklemeDurumunuGoster();
     m_offset = 0;
     ilanlariYukle();
@@ -2049,9 +2096,9 @@ void UnlinkedListingsPage::ilanlariCiz(const QJsonObject &yanit)
         m_tablo->setCellWidget(satir, KolonBaslik, baslikHucresi(i));
 
         m_tablo->setItem(satir, KolonBarkod,
-                         metinHucresi(i["barcode"].toString()));
+                         kodHucresi(i["barcode"].toString()));
         m_tablo->setItem(satir, KolonStokKodu,
-                         metinHucresi(i["stock_code"].toString()));
+                         kodHucresi(i["stock_code"].toString()));
 
         // STOK: alan hiç gelmediyse çizgi, sıfır geldiyse sıfır. İkisi
         // aynı şey değil.
@@ -2238,22 +2285,24 @@ void UnlinkedListingsPage::tabloyuSigdir()
     // Daralabilen kolonlar ve tabanları.
     // TABANLAR OKUNABİLİRLİK SINIRI.
     //
-    // Altına inildiğinde kod ortadan kesiliyor ("360…") ve fiyat iki
-    // satıra düşüyor ("150… ₺"). Oniki kolon dar pencereye gerçekten
-    // sığmıyor; sıkıştırıp okunmaz yapmaktansa yana kaydırmayı kabul
-    // ediyoruz — kullanıcının kendi pazaryeri panelinde de öyle.
+    // Barkod ve satıcı stok kodu artık yalnız ilk dört karakteri
+    // gösteriyor (tam hâli hücreye tıklanınca açılıyor), bu yüzden
+    // tabanları eskisinin yarısı: başlığın en uzun kelimesi ("BARKOD",
+    // "SATICI") ile dört karakter + "…" sığacak kadar. Altına inildiğinde
+    // başlık ortadan kesiliyor. Fiyat tabanının altında iki satıra
+    // düşüyor ("150… ₺").
     struct Daralan { int kolon; int taban; };
     const Daralan daralanlar[] = {
-        {KolonStokKodu, 150},
-        {KolonBarkod, 132},
+        {KolonStokKodu, 92},
+        {KolonBarkod, 92},
     };
 
     // TABAN AYNI ZAMANDA ALT SINIR.
     //
     // İçeriğe göre ölçüm kolonu tabanın ALTINDA bırakabiliyor: kısa
-    // bir başlık ("SKU") ve kırpılmış bir değer gördüğünde altmış
-    // piksel yetiyor sanıyor. Sonuç ekranda "KOR… KRB" ve iki satıra
-    // düşen "389… ₺". Önce taban zorlanıyor, daraltma ondan sonra.
+    // bir başlık kelimesi ve dört karakter gördüğünde çok dar bir ölçü
+    // yetiyor sanıyor ve başlık "BARKO…" diye kesiliyor. Önce taban
+    // zorlanıyor, daraltma ondan sonra.
     for (const Daralan &d : daralanlar) {
         if (m_tablo->columnWidth(d.kolon) < d.taban) {
             m_tablo->setColumnWidth(d.kolon, d.taban);
@@ -2486,16 +2535,184 @@ QWidget *UnlinkedListingsPage::pazaryeriIslemHucresi(const QJsonObject &ilan)
             : sebep);
     }
 
-    if (menu->isEmpty()) {
-        QAction *eylem = menu->addAction(QString::fromUtf8(
-            "Bu durumda yapılabilecek işlem yok"));
-        eylem->setEnabled(false);
-        btn->setEnabled(false);
+    // ── MENŞE: FİRMA / DROPSHIPPING ELLE TANIMLAMA ──
+    //
+    // HER ZAMAN VAR — bütün satıcılar, bütün pazaryerleri, bütün
+    // statüler. Menşe normalde satıcı kodu ve barkoddaki önek/sonek
+    // kuralından türüyor ama o kural her ilanı doğru ayıramıyor
+    // (YCP-YT gibi). Kullanıcı buradan elle düzeltiyor. Pazaryeri
+    // işlemlerinden AYRI ve en altta: bu bizim defterimize yazılan bir
+    // karar, pazaryerine hiçbir istek gitmiyor.
+    if (!menu->isEmpty()) menu->addSeparator();
+
+    const QString mevcutMense = ilan["origin"].toString();
+    const QString barkod = ilan["barcode"].toString();
+    const QString stokKodu = ilan["merchant_sku"].toString();
+
+    const struct {
+        QString etiket;
+        QString kod;
+    } menseler[] = {
+        {QString::fromUtf8("Firma Ürünü Olarak Tanımla"), "firma"},
+        {QString::fromUtf8("Dropshipping Ürünü Olarak Tanımla"),
+         "dropshipping"},
+    };
+    for (const auto &m : menseler) {
+        QAction *eylem = menu->addAction(m.etiket);
+        eylem->setCheckable(true);
+        if (mevcutMense == m.kod) {
+            // ZATEN O MENŞE: işaretli ve pasif. Tekrar tıklamanın anlamı
+            // yok ama kullanıcı mevcut durumu menüde görüyor.
+            eylem->setChecked(true);
+            eylem->setEnabled(false);
+            continue;
+        }
+        const QString kod = m.kod;
+        connect(eylem, &QAction::triggered, this,
+                [this, barkod, stokKodu, kod] {
+            menseAta(barkod, stokKodu, kod);
+        });
     }
 
     btn->setMenu(menu);
     lay->addWidget(btn);
     return hucreKabi(lay);
+}
+
+// menseAta, bir ilanın menşesini elle tanımlar ve listeyi tazeler.
+//
+// KODLARLA GİDİYOR: satır kimliği değil (kanal, barkod, stok kodu).
+// Başarınca liste yeniden yükleniyor — segment sayıları ve kovalar yeni
+// menşeye göre güncelleniyor.
+void UnlinkedListingsPage::menseAta(const QString &barkod,
+                                    const QString &stokKodu,
+                                    const QString &kod)
+{
+    if (!m_api || m_firmaId.isEmpty() || m_kanal.isEmpty()) return;
+
+    m_api->setSellerListingOrigin(
+        m_firmaId, m_kanal, barkod, stokKodu, kod,
+        [this, kendim = QPointer<UnlinkedListingsPage>(this)]
+        (bool ok, QString hata) {
+        if (!kendim) return;
+        if (!ok) {
+            uyariKutusu(this, QString::fromUtf8("Menşe tanımlanamadı"),
+                        hata.isEmpty()
+                            ? QString::fromUtf8(
+                                  "İşlem tamamlanamadı. Tekrar deneyin.")
+                            : hata);
+            return;
+        }
+        // LİSTE TAZELENİYOR: kovalar ve segment sayıları yeni menşeyi
+        // yansıtsın.
+        ilanlariYukle();
+    });
+}
+
+// kodHucresineTiklandi, barkod / stok kodu hücresine tıklamayı karşılar.
+//
+// Yalnız bu iki kolon için iş yapıyor; değer boşsa (düz çizgi) sessizce
+// dönüyor. Tam değer hücrenin Qt::UserRole'unda duruyor.
+void UnlinkedListingsPage::kodHucresineTiklandi(int satir, int kolon)
+{
+    if (kolon != KolonBarkod && kolon != KolonStokKodu) return;
+    QTableWidgetItem *h = m_tablo ? m_tablo->item(satir, kolon) : nullptr;
+    if (!h) return;
+    const QString deger = h->data(Qt::UserRole).toString();
+    if (deger.trimmed().isEmpty()) return;
+    kodKutusuGoster(kolon == KolonBarkod
+                        ? QString::fromUtf8("Barkod")
+                        : QString::fromUtf8("Satıcı Stok Kodu"),
+                    deger);
+}
+
+// kodKutusuGoster, bir kodun tam hâlini kopyalanabilir kutuda açar.
+//
+// SİSTEMİN KENDİ TASARIMI, QT'NİN HAZIR GÖRÜNÜMÜ DEĞİL: beyaz kutu,
+// yuvarlatılmış köşeler, mavi birincil düğme — uygulamanın öteki
+// kutularıyla (metinKutusu, miktarDuzeltKutusu) aynı dil. Kod tek
+// aralıklı yazıyla okunuyor; baştan seçili geliyor, kullanıcı elle de
+// seçebiliyor. "Kopyala" panoya alıp yeşil onaya dönüyor
+// (dugmeBasariGoster). Kutu KALICI DEĞİL — tıklanınca açılıyor, kapanınca
+// siliniyor (WA_DeleteOnClose).
+void UnlinkedListingsPage::kodKutusuGoster(const QString &baslik,
+                                           const QString &deger)
+{
+    auto *pencere = new QDialog(this);
+    pencere->setWindowTitle(baslik);
+    pencere->setMinimumWidth(440);
+    pencere->setAttribute(Qt::WA_DeleteOnClose);
+    pencere->setStyleSheet(QStringLiteral(R"(
+        QDialog { background:#FFFFFF; }
+        #kodBaslik { color:#1A2332; font-size:17px; font-weight:800; }
+        #kodAlt    { color:#64748B; font-size:12px; }
+        QLineEdit#kodKutu {
+            background:#F6F8FA; border:1px solid #D8DEE6;
+            border-radius:9px; padding:11px 13px;
+            color:#1A2332; font-size:15px; font-weight:700;
+            letter-spacing:0.5px;
+            font-family:'Consolas','Courier New',monospace;
+        }
+        QLineEdit#kodKutu:focus { border:1px solid #2F6FED; }
+        QPushButton#kodKopyala {
+            background:#2F6FED; color:#FFFFFF; border:none;
+            border-radius:9px; padding:9px 22px;
+            font-size:13px; font-weight:700;
+        }
+        QPushButton#kodKopyala:hover { background:#2a63d4; }
+        QPushButton#kodKapat {
+            background:#FFFFFF; color:#475569;
+            border:1px solid #D8DEE6; border-radius:9px;
+            padding:9px 20px; font-size:13px; font-weight:700;
+        }
+        QPushButton#kodKapat:hover { background:#F3F6FA; }
+    )"));
+
+    auto *lay = new QVBoxLayout(pencere);
+    lay->setContentsMargins(26, 22, 26, 20);
+    lay->setSpacing(12);
+
+    auto *bas = new QLabel(baslik);
+    bas->setObjectName("kodBaslik");
+    lay->addWidget(bas);
+
+    auto *alt = new QLabel(QString::fromUtf8(
+        "Tam kodu seçip kopyalayabilirsin."));
+    alt->setObjectName("kodAlt");
+    lay->addWidget(alt);
+
+    auto *kutu = new QLineEdit(deger);
+    kutu->setObjectName("kodKutu");
+    kutu->setReadOnly(true);
+    kutu->setCursorPosition(0);
+    kutu->selectAll();
+    lay->addWidget(kutu);
+
+    auto *bar = new QHBoxLayout;
+    bar->addStretch();
+
+    auto *kapat = new QPushButton(QString::fromUtf8("Kapat"));
+    kapat->setObjectName("kodKapat");
+    kapat->setCursor(Qt::PointingHandCursor);
+    connect(kapat, &QPushButton::clicked, pencere, &QDialog::reject);
+    bar->addWidget(kapat);
+
+    auto *kopyala = new QPushButton(QString::fromUtf8("Kopyala"));
+    kopyala->setObjectName("kodKopyala");
+    kopyala->setCursor(Qt::PointingHandCursor);
+    kopyala->setDefault(true);
+    connect(kopyala, &QPushButton::clicked, pencere, [deger, kopyala, pencere] {
+        QApplication::clipboard()->setText(deger);
+        // YEŞİL ONAY: uygulamanın öteki düğmelerindeki "Kaydedildi"
+        // geri bildirimiyle aynı. Sonraki dokunuşta eski hâline dönüyor.
+        dugmeBasariGoster(kopyala, QString::fromUtf8("Kopyalandı"), pencere);
+    });
+    bar->addWidget(kopyala);
+
+    lay->addLayout(bar);
+
+    kutu->setFocus();
+    pencere->show();
 }
 
 // ─────────────────────────────────────────────────────────────────────

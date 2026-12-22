@@ -433,6 +433,19 @@ public:
         const QString &publicationId, const QString &sellerId,
         std::function<void(bool ok, QString hata)> callback);
 
+    // setSellerListingOrigin, ilanin mensesini (firma / dropshipping)
+    // ELLE tanimlar. Mense kuralinin yanildigi ilanlarda kullanicinin
+    // karari burada sunucuya yaziliyor; pazaryerine istek gitmiyor.
+    //
+    // KODLARLA ESLESIYOR: satir kimligi degil (kanal, barkod, stok kodu)
+    // gidiyor — ayni ilan baglaninca kimligi degisiyor ama kodlari
+    // degismiyor.
+    virtual void setSellerListingOrigin(
+        const QString &sellerId, const QString &channel,
+        const QString &barcode, const QString &merchantSku,
+        const QString &origin,
+        std::function<void(bool ok, QString hata)> callback);
+
     // listCatalogChannelAttributes, kanal kategorisinin Ã¶znitelik formunu
     // getirir: zorunlular ve opsiyoneller AYRI listede.
     // listCatalogChannelRules, pazaryerlerinin ALAN KURALLARININ
