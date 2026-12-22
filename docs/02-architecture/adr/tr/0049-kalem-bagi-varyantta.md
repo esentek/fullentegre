@@ -17,7 +17,7 @@
   satılabilirliğin kalemden doğmaması — yürürlüktedir.
 - **İlgili:** [ADR-0041](0041-katalog-kalem-modeli.md),
   [ADR-0043](0043-urun-kaydi.md), [ADR-0048](0048-katalog-firmanin-ilan-saticinin.md),
-  [05-sozluk](../../../01-domain-design/05-sozluk/05-sozluk.md)
+  [05-sozluk](../../../01-domain-design/tr/05-sozluk/05-sozluk.md)
 
 ## Bağlam
 

@@ -53,8 +53,8 @@ Her context bir modül klasörü ve bir veritabanı şeması.
 | Kimlik | `Identity & Access` | `identity` | Kullanıcı ve erişim yetkileri |
 
 Sınırların nasıl çizildiği ve aralarındaki bağlar
-[`01-domain-design/03-bounded-contexts/`](01-domain-design/03-bounded-contexts/03-bounded-contexts.md)
-ve [`01-domain-design/04-context-map/`](01-domain-design/04-context-map/04-context-map.md)
+[`01-domain-design/tr/03-bounded-contexts/`](01-domain-design/tr/03-bounded-contexts/03-bounded-contexts.md)
+ve [`01-domain-design/tr/04-context-map/`](01-domain-design/tr/04-context-map/04-context-map.md)
 içinde.
 
 ---
@@ -117,9 +117,9 @@ ikisi kullanmak için.
   fullentegre/                 kod
   docs/
     README.md                  bu dosya
-    01-domain-design/          isin kendisi — problem uzayi
+    01-domain-design/          isin kendisi — problem uzayi (tr ve en)
     02-architecture/           mimari kararlar, adr/tr ve adr/en
-    03-development-stages/     projenin gelistirme asamalari
+    03-development-stages/     projenin gelistirme asamalari (tr ve en)
     04-api/                    API dokumantasyonu
     05-user-guide/             kullanim kilavuzu, ekran basina
   openspec/                    degisikliklerin yurudugu yer

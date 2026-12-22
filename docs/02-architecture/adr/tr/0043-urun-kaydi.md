@@ -20,7 +20,7 @@
   modunda madde olduğu gibi geçerlidir. Bu ADR'nin diğer kararları (ürünün
   ayrı kayıt olması, stoğunun saklanmaması, kaleme miktarıyla bağlanması,
   satılabilirliğin kalemden doğmaması) değişmedi.
-- **İlgili:** [ADR-0041](0041-katalog-kalem-modeli.md), [ADR-0042](0042-al-sat-kalem-turu.md), [ADR-0012](0012-gateway.md), [ADR-0016](0016-veritabani.md), [ADR-0044](0044-kategori-kaynagi.md), [05-sozluk](../../../01-domain-design/05-sozluk/05-sozluk.md)
+- **İlgili:** [ADR-0041](0041-katalog-kalem-modeli.md), [ADR-0042](0042-al-sat-kalem-turu.md), [ADR-0012](0012-gateway.md), [ADR-0016](0016-veritabani.md), [ADR-0044](0044-kategori-kaynagi.md), [05-sozluk](../../../01-domain-design/tr/05-sozluk/05-sozluk.md)
 
 ## Bağlam
 

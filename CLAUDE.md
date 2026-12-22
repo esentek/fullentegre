@@ -85,11 +85,11 @@ eşlemesi yalnızca yorum satırlarında yaşar.
 |---|---|
 | Paket, tip, fonksiyon, değişken, veritabanı şeması | İngilizce |
 | Kod içindeki yorum satırları, `ROL` / `KALIP` başlıkları | Türkçe |
-| ADR ve `docs/01-domain-design/` belgeleri | Türkçe |
+| ADR ve `docs/01-domain-design/tr/` belgeleri | Türkçe |
 | Log ve kullanıcıya dönen hata mesajları | Türkçe |
 
 İş teriminin İngilizce karşılığı kodda tek başına seçilmez; önce
-`docs/01-domain-design/05-sozluk/` içine yazılır. Ayrıntı:
+`docs/01-domain-design/tr/05-sozluk/` içine yazılır. Ayrıntı:
 [ADR-0037](docs/02-architecture/adr/tr/0037-kod-ve-belge-dili.md).
 
 ## Kütüphane kuralı
@@ -147,7 +147,7 @@ izlemeden geliyor.
   yazılır, altına ekleme yapılmaz.
 - Terimler İngilizce, anlatım Türkçe.
 - Diyagramlar Mermaid olarak yaşar. Otomatik yerleşim okları birbirine
-  sokuyorsa elle yazılmış SVG kullanılır (`docs/01-domain-design/04-context-map/`).
+  sokuyorsa elle yazılmış SVG kullanılır (`docs/01-domain-design/tr/04-context-map/`).
 - Aforizma, vurucu tek cümle, benzetme zinciri yazılmaz. Düz teknik anlatım.
 
 `docs/03-development-stages/` insan için tutulur; başka hiçbir işte okunmaz.

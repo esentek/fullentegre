@@ -17,13 +17,13 @@
   bir kayıt. **`StockItem`'in düşmesi ve kaleme "ürün / ham madde" tip
   alanı konulmaması yürürlüktedir**; satılabilirlik hâlâ kalemin bir
   alanından doğmuyor.
-- **İlgili:** [ADR-0002](0002-moduler-monolit.md), [ADR-0012](0012-gateway.md), [ADR-0016](0016-veritabani.md), [ADR-0020](0020-urun-ve-ilan-gecmisi.md), [ADR-0037](0037-kod-ve-belge-dili.md), [03-bounded-contexts](../../../01-domain-design/03-bounded-contexts/03-bounded-contexts.md)
+- **İlgili:** [ADR-0002](0002-moduler-monolit.md), [ADR-0012](0012-gateway.md), [ADR-0016](0016-veritabani.md), [ADR-0020](0020-urun-ve-ilan-gecmisi.md), [ADR-0037](0037-kod-ve-belge-dili.md), [03-bounded-contexts](../../../01-domain-design/tr/03-bounded-contexts/03-bounded-contexts.md)
 
 ## Bağlam
 
 [ADR-0002](0002-moduler-monolit.md) on bounded context sayıyor ve `Stok` onlardan
 biri. O liste
-[03-bounded-contexts](../../../01-domain-design/03-bounded-contexts/03-bounded-contexts.md)
+[03-bounded-contexts](../../../01-domain-design/tr/03-bounded-contexts/03-bounded-contexts.md)
 adımından geliyor; orada `Üretim` beşinci kriterle (birlikte değişme) `Stok`un
 içine alınmıştı.
 

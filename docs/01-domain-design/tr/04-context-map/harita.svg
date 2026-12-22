@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 780" width="1120" height="780" role="img" aria-label="FullEntegre context map: dokuz bounded context ve aralarındaki on dört bağ, her bağda upstream ve downstream uçları ile ilişki tipi">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8f8fb0"/>
+    </marker>
+    <style>
+      .panel { fill:#13112a; stroke:#2a2748; stroke-width:1; }
+      .box   { fill:#0d0b1f; stroke:#4a4770; stroke-width:1.4; }
+      .core  { stroke:#e8613c; stroke-width:2; }
+      .nm    { font:600 15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#f0f0f5; text-anchor:middle; }
+      .rl    { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#9a9ab5; text-anchor:middle; }
+      .rlc   { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#e8613c; text-anchor:middle; }
+      .ln    { stroke:#8f8fb0; stroke-width:1.5; fill:none; }
+      .chip  { fill:#13112a; stroke:#4a4770; stroke-width:1; }
+      .cht   { font:10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#d6d6e4; text-anchor:middle; }
+      .ud    { font:600 11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#e8613c; text-anchor:middle; }
+      .lg    { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#7d7d9c; }
+      .ttl   { font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#c9c9da; }
+      .note  { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#9a9ab5; text-anchor:middle; }
+    </style>
+  </defs>
+
+  <rect class="panel" x="8" y="8" width="1104" height="764" rx="12"/>
+  <text class="ttl" x="32" y="36">FullEntegre context map · dokuz bounded context, on dört bağ</text>
+
+  <!-- ============ kenarlar ============ -->
+  <!-- 1 Katalog -> Listeleme -->
+  <path class="ln" d="M 260 231 L 300 231 L 300 295 L 328 295" marker-end="url(#a)"/>
+  <!-- 3 Stoksuz tedarik -> Katalog -->
+  <path class="ln" d="M 160 420 L 160 268" marker-end="url(#a)"/>
+  <!-- 4 Stoksuz tedarik -> Listeleme -->
+  <path class="ln" d="M 260 451 L 300 451 L 300 327 L 328 327" marker-end="url(#a)"/>
+  <!-- 6 Listeleme -> Sipariş -->
+  <path class="ln" d="M 540 311 L 614 311" marker-end="url(#a)"/>
+  <!-- 7 Sipariş <-> Katalog  (x=120, x=160 ve x=680 noktalarında alttaki okların üstünden atlıyor) -->
+  <path class="ln" d="M 60 231 L 32 231 L 32 600 L 108 600 Q 120 586 132 600 L 148 600 Q 160 586 172 600 L 668 600 Q 680 586 692 600 L 760 600 L 760 342" marker-start="url(#a)" marker-end="url(#a)"/>
+  <!-- 8 Sipariş -> Kargo -->
+  <path class="ln" d="M 720 280 L 720 261 L 854 261" marker-end="url(#a)"/>
+  <!-- 9 Sipariş -> Faturalandırma -->
+  <path class="ln" d="M 820 311 L 845 311 L 845 451 L 854 451" marker-end="url(#a)"/>
+  <!-- 10 Sipariş -> Stoksuz tedarik -->
+  <path class="ln" d="M 680 342 L 680 680 L 160 680 L 160 488" marker-end="url(#a)"/>
+  <!-- 11 Kargo -> Stoksuz tedarik -->
+  <path class="ln" d="M 1060 245 L 1098 245 L 1098 720 L 120 720 L 120 488" marker-end="url(#a)"/>
+  <!-- 12 Hesap bağlantıları -> Listeleme -->
+  <path class="ln" d="M 460 122 L 460 160 L 400 160 L 400 274" marker-end="url(#a)"/>
+  <!-- 13 Hesap bağlantıları -> Sipariş -->
+  <path class="ln" d="M 520 122 L 520 180 L 660 180 L 660 274" marker-end="url(#a)"/>
+  <!-- 14 Hesap bağlantıları -> Kargo (x=740 noktasında 15 numaralı okun üstünden atlıyor) -->
+  <path class="ln" d="M 580 122 L 580 160 L 728 160 Q 740 146 752 160 L 920 160 L 920 224" marker-end="url(#a)"/>
+  <!-- 15 İş ortakları -> Sipariş -->
+  <path class="ln" d="M 780 91 L 740 91 L 740 274" marker-end="url(#a)"/>
+  <!-- 16 İş ortakları -> Faturalandırma -->
+  <path class="ln" d="M 980 100 L 1075 100 L 1075 451 L 1066 451" marker-end="url(#a)"/>
+  <!-- Kimlik stub -->
+  <path class="ln" d="M 160 122 L 160 152" marker-end="url(#a)"/>
+
+  <!-- ============ upstream / downstream imleri ============ -->
+  <text class="ud" x="272" y="222">U</text><text class="ud" x="318" y="287">D</text>
+  <text class="ud" x="174" y="412">U</text><text class="ud" x="174" y="282">D</text>
+  <text class="ud" x="272" y="443">U</text><text class="ud" x="318" y="319">D</text>
+  <text class="ud" x="552" y="302">U</text><text class="ud" x="602" y="302">D</text>
+  <text class="ud" x="734" y="274">U</text><text class="ud" x="838" y="252">D</text>
+  <text class="ud" x="808" y="301">U</text><text class="ud" x="838" y="443">D</text>
+  <text class="ud" x="694" y="336">U</text><text class="ud" x="174" y="498">D</text>
+  <text class="ud" x="1046" y="236">U</text><text class="ud" x="106" y="498">D</text>
+  <text class="ud" x="474" y="116">U</text><text class="ud" x="414" y="284">D</text>
+  <text class="ud" x="534" y="116">U</text><text class="ud" x="674" y="284">D</text>
+  <text class="ud" x="594" y="116">U</text><text class="ud" x="934" y="216">D</text>
+  <text class="ud" x="792" y="82">U</text> <text class="ud" x="754" y="284">D</text>
+  <text class="ud" x="968" y="92">U</text> <text class="ud" x="1058" y="443">D</text>
+
+  <!-- ============ ilişki tipi kutucukları ============ -->
+  <g><rect class="chip" x="274" y="253" width="52" height="20" rx="4"/><text class="cht" x="300" y="267">C/S</text></g>
+  <g><rect class="chip" x="134" y="334" width="52" height="20" rx="4"/><text class="cht" x="160" y="348">C/S</text></g>
+  <g><rect class="chip" x="274" y="379" width="52" height="20" rx="4"/><text class="cht" x="300" y="393">C/S</text></g>
+  <g><rect class="chip" x="551" y="301" width="52" height="20" rx="4"/><text class="cht" x="577" y="315">C/S</text></g>
+  <g><rect class="chip" x="383" y="590" width="34" height="20" rx="4"/><text class="cht" x="400" y="604">P</text></g>
+  <g><rect class="chip" x="764" y="251" width="52" height="20" rx="4"/><text class="cht" x="790" y="265">C/S</text></g>
+  <g><rect class="chip" x="819" y="380" width="52" height="20" rx="4"/><text class="cht" x="845" y="394">C/S</text></g>
+  <g><rect class="chip" x="394" y="670" width="52" height="20" rx="4"/><text class="cht" x="420" y="684">C/S</text></g>
+  <g><rect class="chip" x="534" y="710" width="52" height="20" rx="4"/><text class="cht" x="560" y="724">C/S</text></g>
+  <g><rect class="chip" x="374" y="220" width="52" height="20" rx="4"/><text class="cht" x="400" y="234">OHS</text></g>
+  <g><rect class="chip" x="634" y="220" width="52" height="20" rx="4"/><text class="cht" x="660" y="234">OHS</text></g>
+  <g><rect class="chip" x="824" y="150" width="52" height="20" rx="4"/><text class="cht" x="850" y="164">OHS</text></g>
+  <g><rect class="chip" x="714" y="220" width="52" height="20" rx="4"/><text class="cht" x="740" y="234">OHS</text></g>
+  <g><rect class="chip" x="1049" y="290" width="52" height="20" rx="4"/><text class="cht" x="1075" y="304">OHS</text></g>
+  <g><rect class="chip" x="196" y="117" width="76" height="20" rx="4"/><text class="cht" x="234" y="131">OHS / PL</text></g>
+
+  <!-- ============ kutular ============ -->
+  <g><rect class="box" x="60" y="60" width="200" height="62" rx="8"/>
+     <text class="nm" x="160" y="88">Kimlik</text><text class="rl" x="160" y="107">generic</text></g>
+  <text class="note" x="160" y="172">dokuz context'in hepsine</text>
+
+  <g><rect class="box core" x="420" y="60" width="200" height="62" rx="8"/>
+     <text class="nm" x="520" y="88">Hesap bağlantıları</text><text class="rlc" x="520" y="107">core</text></g>
+
+  <g><rect class="box" x="780" y="60" width="200" height="62" rx="8"/>
+     <text class="nm" x="880" y="88">İş ortakları</text><text class="rl" x="880" y="107">supporting</text></g>
+
+  <g><rect class="box core" x="60" y="200" width="200" height="62" rx="8"/>
+     <text class="nm" x="160" y="228">Katalog</text><text class="rlc" x="160" y="247">core</text></g>
+
+  <g><rect class="box core" x="340" y="280" width="200" height="62" rx="8"/>
+     <text class="nm" x="440" y="308">Listeleme</text><text class="rlc" x="440" y="327">core</text></g>
+
+  <g><rect class="box core" x="620" y="280" width="200" height="62" rx="8"/>
+     <text class="nm" x="720" y="308">Sipariş</text><text class="rlc" x="720" y="327">core</text></g>
+
+  <g><rect class="box" x="860" y="230" width="200" height="62" rx="8"/>
+     <text class="nm" x="960" y="258">Kargo</text><text class="rl" x="960" y="277">generic</text></g>
+
+  <g><rect class="box" x="60" y="420" width="200" height="62" rx="8"/>
+     <text class="nm" x="160" y="448">Stoksuz tedarik</text><text class="rl" x="160" y="467">supporting</text></g>
+
+  <g><rect class="box" x="860" y="420" width="200" height="62" rx="8"/>
+     <text class="nm" x="960" y="448">Faturalandırma</text><text class="rl" x="960" y="467">generic</text></g>
+
+  <text class="lg" x="32" y="750">U: upstream · D: downstream · kutucuk: ilişkinin tipi · C/S Customer–Supplier · P Partnership · OHS Open Host Service · PL Published Language</text>
+  <text class="lg" x="32" y="766">Dört yerde ok, üstünden geçtiği okla kesişmediğini göstermek için küçük bir kavis yapıyor.</text>
+</svg>

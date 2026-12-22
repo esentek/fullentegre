@@ -44,7 +44,7 @@ Kural tek cümle: **koda giren her şey İngilizce, kodu açıklayan her şey T�
 ### Bounded context adları
 
 On context'in İngilizce adı
-[03-bounded-contexts](../../../01-domain-design/03-bounded-contexts/03-bounded-contexts.md)
+[03-bounded-contexts](../../../01-domain-design/tr/03-bounded-contexts/03-bounded-contexts.md)
 içinde belirlendi; burada o adların modül klasörü ve veritabanı şeması
 karşılığı sabitleniyor:
 
@@ -122,7 +122,7 @@ Migration dosya adları da İngilizce: `0001_orders.up.sql`.
 `SELECT` içindeki yorumlar ve migration dosyasının başındaki açıklama Türkçe
 kalır.
 
-**İş terimlerinin karşılığı sözlükte tutulur.** `docs/01-domain-design/05-sozluk/`
+**İş terimlerinin karşılığı sözlükte tutulur.** `docs/01-domain-design/tr/05-sozluk/`
 Türkçe iş terimini İngilizce kod adına eşler. Bir terimin İngilizce karşılığı
 kodda tek başına seçilmez; önce sözlüğe yazılır.
 

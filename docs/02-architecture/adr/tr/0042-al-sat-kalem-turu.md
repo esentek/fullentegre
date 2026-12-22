@@ -4,7 +4,7 @@
 - **Tarih:** 2026-12-12
 - **Karar sahibi:** Yazılım geliştirici ve Claude
 - **Karar türü:** iş gereksinimi
-- **İlgili:** [ADR-0041](0041-katalog-kalem-modeli.md), [ADR-0037](0037-kod-ve-belge-dili.md), [05-sozluk](../../../01-domain-design/05-sozluk/05-sozluk.md)
+- **İlgili:** [ADR-0041](0041-katalog-kalem-modeli.md), [ADR-0037](0037-kod-ve-belge-dili.md), [05-sozluk](../../../01-domain-design/tr/05-sozluk/05-sozluk.md)
 
 ## Bağlam
 
